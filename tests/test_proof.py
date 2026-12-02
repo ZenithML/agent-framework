@@ -341,7 +341,7 @@ class CheckTests(ProofTestCase):
     def test_invalid_manifests_fail(self):
         cases = {
             "unknown version": manifest(entry("P001"), version=2),
-            "missing field": manifest({"id": "P001", "scenario": "Add an item", "kind": "output",
+            "missing field": manifest({"id": "P001", "scenario": "Add an item",
                                        "phase": "single", "file": "P001-x-single.txt",
                                        "created": "2026-12-02T10:00:00Z"}),
             "duplicate id": manifest(entry("P001"), entry("P001", scenario="Other")),
@@ -425,7 +425,7 @@ class ConcurrencyTests(ProofTestCase):
         reads = 0
         deadline = time.monotonic() + 120
         path = manifest_path(self.root)
-        while any(p.poll() is None for p in procs):
+        while True:  # read at least once, then keep reading until every add has exited
             self.assertLess(time.monotonic(), deadline, "adds did not finish")
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
@@ -433,6 +433,8 @@ class ConcurrencyTests(ProofTestCase):
                 self.fail(f"manifest read while adds ran was not valid JSON: {exc}")
             self.assertIsInstance(data["entries"], list)
             reads += 1
+            if all(p.poll() is not None for p in procs):
+                break
         for p in procs:
             _, err = p.communicate(timeout=120)
             self.assertEqual(p.returncode, 0, err)
