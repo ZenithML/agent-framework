@@ -204,6 +204,46 @@ class GroupingTests(RecallTestCase):
         sample = self.scan_json(str(self.dir))["groups"][0]["samples"][0]
         self.assertEqual(sample, long_text[:300])
 
+    def test_grouping_compares_against_the_seed_only(self):
+        # Seed A {use, sed, config, file}; B {use, sed, config, files} joins it (0.6).
+        # X {sed, config, files, repo, tree} is 0.5 from B but 0.29 from the seed, so it must not join.
+        write(self.dir / "a.jsonl", claude_line(A_TEXT, ts=hours_ago(3)))
+        write(self.dir / "b.jsonl", claude_line(B_TEXT, ts=hours_ago(2)))
+        write(self.dir / "x.jsonl", claude_line("no, sed config files repo tree", ts=hours_ago(1)))
+        data = self.scan_json(str(self.dir), "--min-count", "1")
+        self.assertEqual(len(data["groups"]), 2)
+        self.assertEqual(data["groups"][0]["count"], 2)
+        self.assertEqual(sorted(data["groups"][0]["samples"]), sorted([A_TEXT, B_TEXT]))
+        self.assertEqual(data["groups"][1]["samples"], ["no, sed config files repo tree"])
+
+    def test_similar_to_two_seeds_joins_the_first_group(self):
+        # Seeds {alpha, beta, gamma, delta} and {gamma, delta, epsilon, zeta} are 0.33 apart,
+        # so they start two groups. Y {beta, gamma, delta, epsilon, zeta} is 0.5 from the first
+        # seed and 0.8 from the second; first-match joins the first group.
+        a = write(self.dir / "a.jsonl", claude_line("no, alpha beta gamma delta", ts=hours_ago(3)))
+        b = write(self.dir / "b.jsonl", claude_line("no, gamma delta epsilon zeta", ts=hours_ago(2)))
+        c = write(self.dir / "c.jsonl", claude_line("no, beta gamma delta epsilon zeta", ts=hours_ago(1)))
+        data = self.scan_json(str(self.dir), "--min-count", "1")
+        self.assertEqual(len(data["groups"]), 2)
+        self.assertEqual(data["groups"][0]["count"], 2)
+        self.assertEqual(data["groups"][0]["refs"], [f"{a}#1", f"{c}#1"])
+        self.assertEqual(data["groups"][1]["refs"], [f"{b}#1"])
+
+    def test_threshold_is_inclusive(self):
+        write(self.dir / "a.jsonl", claude_line(A_TEXT, ts=hours_ago(2)))
+        write(self.dir / "b.jsonl", claude_line(A_TEXT, ts=hours_ago(1)))
+        data = self.scan_json(str(self.dir), "--threshold", "1.0")
+        self.assertEqual(len(data["groups"]), 1)
+        self.assertEqual(data["groups"][0]["count"], 2)
+
+    def test_groups_are_sorted_by_count_descending(self):
+        write(self.dir / "u.jsonl", claude_line(U_TEXT, ts=hours_ago(5)))  # starts the first group
+        write(self.dir / "a.jsonl", claude_line(A_TEXT, ts=hours_ago(3)))
+        write(self.dir / "b.jsonl", claude_line(B_TEXT, ts=hours_ago(2)))
+        data = self.scan_json(str(self.dir), "--min-count", "1")
+        self.assertEqual([g["count"] for g in data["groups"]], [2, 1])
+        self.assertEqual(data["groups"][1]["samples"], [U_TEXT])
+
 
 class TimeAndScopeTests(RecallTestCase):
     def test_since_filters_by_timestamp(self):  # AC6.3
@@ -234,6 +274,14 @@ class TimeAndScopeTests(RecallTestCase):
         data = self.scan_json(str(self.dir), "--cwd", "/repo", "--min-count", "1")
         self.assertEqual(len(data["groups"]), 1)
         self.assertEqual(data["groups"][0]["count"], 1)
+        self.assertEqual(data["groups"][0]["refs"], [f"{self.dir / 'a.jsonl'}#2"])
+
+    def test_cwd_is_read_from_codex_turn_context(self):
+        write(self.dir / "a.jsonl", json.dumps({"type": "turn_context", "payload": {"cwd": "/repo/app"}}),
+              codex_line(A_TEXT))
+        write(self.dir / "b.jsonl", claude_line(B_TEXT, cwd="/elsewhere"))
+        data = self.scan_json(str(self.dir), "--cwd", "/repo", "--min-count", "1")
+        self.assertEqual(len(data["groups"]), 1)
         self.assertEqual(data["groups"][0]["refs"], [f"{self.dir / 'a.jsonl'}#2"])
 
 
