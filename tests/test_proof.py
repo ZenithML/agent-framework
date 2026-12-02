@@ -363,6 +363,21 @@ class CheckTests(ProofTestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("OK:", r.stdout)
 
+    def test_entry_side_prefix_is_ignored_when_matching(self):
+        self.add(scenario="Scenario 1: Checkout")
+        self.add(scenario="QA2: Remove an item")
+        design = self.write_design("## QA Scenarios\n\n### Checkout\n\n### Remove an item\n")
+        r = run(["check", "--design", str(design)], self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("OK: 2 entries", r.stdout)
+
+    def test_internal_whitespace_runs_are_collapsed_when_matching(self):
+        self.add(scenario="Add an item")
+        self.add(scenario="Remove   an  item")
+        design = self.write_design("## QA Scenarios\n\n### Add  an   item\n\n### Remove an item\n")
+        r = run(["check", "--design", str(design)], self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_design_without_qa_scenarios_requires_nothing(self):
         self.add()
         design = self.write_design("# Design\n\n## QA Scenarios\n\nNone.\n")
