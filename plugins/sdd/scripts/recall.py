@@ -4,7 +4,7 @@
 Harness-agnostic (python3 standard library only). Reads Claude Code and Codex JSONL transcripts,
 keeps the user's messages that look like corrections ("no, don't ...", "never ...", "stop ..."),
 groups similar ones (word-set Jaccard index), and prints the groups seen in at least --min-count
-sessions. Each group is a candidate for /sdd:codify.
+sessions. Each group is a candidate for codify (`/sdd:codify` when installed as a plugin).
 
 Usage:
   recall.py scan [--since N] [--min-count N] [--threshold X] [--format md|json]

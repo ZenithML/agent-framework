@@ -69,6 +69,9 @@ library. Use no GNU-only flags, so it runs the same on macOS and Linux. It has t
 - `down`: stop what `up` started.
 - `open <reach>`: go to the reach (a URL path or a command) and print what is there.
 - `shot <name> [--scenario S]`: take a capture named `<name>` and record it with `proof.py add --scenario S --kind screenshot --file <capture>`.
+  The script finds `proof.py` at `.claude/scripts/proof.py` (a flat install) first. When that file is absent, it runs the
+  plugin copy at `${CLAUDE_PLUGIN_ROOT}/scripts/proof.py`. The skill resolves that plugin path once, when it writes the
+  script, and writes the resolved path into the script as a literal string. The script never searches for it at run time.
 - `run <command>`: run a command in the app's environment and print its output and exit code.
 
 Read credentials from the variables named in `devServer.credentialEnv`. Never write a credential value

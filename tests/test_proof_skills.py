@@ -31,6 +31,14 @@ def frontmatter(name):
     return keys
 
 
+def section(name, number):
+    """The raw text of one '## Step N' section of a skill, up to the next '## ' heading."""
+    lines = (PLUGIN / f"skills/{name}/SKILL.md").read_text().splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith(f"## Step {number}:"))
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return "\n".join(lines[start:end])
+
+
 class FrontmatterTests(unittest.TestCase):
     def test_strict_schema_on_both_skills(self):
         expected = {"version": "1.0.0", "owner": "zenithml", "updated": "2026-12-02",
@@ -76,6 +84,32 @@ class CodifySkillTests(unittest.TestCase):
         text = skill("codify")
         self.assertIn("one testable sentence", text)
         self.assertIn("count", text)
+
+    def test_report_only_mode_comes_first(self):
+        raw = (PLUGIN / "skills/codify/SKILL.md").read_text()
+        self.assertIn("## Report-only mode", raw)
+        self.assertLess(raw.index("## Report-only mode"), raw.index("## Step 1:"))
+
+    def test_every_step_states_report_only_behaviour(self):
+        for number in range(1, 10):
+            with self.subTest(step=number):
+                self.assertIn("report-only", section("codify", number).lower())
+
+    def test_report_only_writes_proposal_and_scratch_not_project(self):
+        self.assertIn(".review/codify/<slug>/", section("codify", 4))
+        five = section("codify", 5)
+        self.assertIn(".review/codify/scratch/", five)
+        self.assertIn("--root .review/codify/scratch", five)
+        self.assertIn("The project is never planted", five)
+        self.assertIn("write no baseline", section("codify", 6).lower())
+
+    def test_human_gate_runs_before_any_write(self):
+        raw = (PLUGIN / "skills/codify/SKILL.md").read_text()
+        self.assertLess(raw.index("## Step 3:"), raw.index("## Human gate"))
+        self.assertLess(raw.index("## Human gate"), raw.index("## Step 4:"))
+        gate = " ".join(raw[raw.index("## Human gate"):raw.index("## Step 4:")].split())
+        self.assertIn("rule, the violation count, the chosen layer and any new tool", gate)
+        self.assertIn("even under `--autonomous`", gate)
 
     def test_plant_and_remove_proof(self):
         text = skill("codify")
@@ -148,6 +182,12 @@ class VerifyKitSkillTests(unittest.TestCase):
                        "`shot <name> [--scenario S]`", "proof.py add", "`run <command>`"]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
+
+    def test_shot_finds_proof_py_explicitly(self):
+        text = skill("verify-kit")
+        self.assertIn(".claude/scripts/proof.py", text)
+        self.assertIn("writes the resolved path into the script as a literal string", text)
+        self.assertIn("never searches for it at run time", text)
 
     def test_config_keys_and_checks(self):
         text = skill("verify-kit")
@@ -234,6 +274,11 @@ class RoutingTests(unittest.TestCase):
             for name in ["/sdd:codify", "/sdd:verify-kit"]:
                 with self.subTest(file=f, skill=name):
                     self.assertIn(name, text)
+
+    def test_lint_harness_reference_regex_knows_both_skills(self):
+        text = (PLUGIN / "skills/lint-harness/SKILL.md").read_text()
+        self.assertIn("branching-model|codify|", text)
+        self.assertIn("triage-pr|verify-kit)", text)
 
     def test_plugins_doc_names_the_scripts(self):
         text = (ROOT / "docs/plugins.md").read_text()

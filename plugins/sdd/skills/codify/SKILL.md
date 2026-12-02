@@ -28,17 +28,23 @@ Turn a correction into the strongest check the project can run, prove the check 
 ship it, so the next agent cannot repeat the mistake.
 
 ```
-state the rule → count violations → walk the layers → write the check
-  → prove it (plant, fail, remove, pass) → baseline → report → [Human gate] → /sdd:ship
+state the rule → count violations → walk the layers → [Human gate] → write the check
+  → prove it (plant, fail, remove, pass) → baseline → report → /sdd:ship
 ```
 
 | Flag | Effect |
 |---|---|
-| (none) | One correction. Report, Human gate, then open the change through `/sdd:ship` |
-| `--report-only` | Write `.review/codify/` only. Change nothing else, open nothing |
-| `--autonomous` | No Human gate. With `--recall`, codify every group. Never install a tool: stop and report instead |
+| (none) | One correction. Human gate after the layer is chosen, then write, prove, report and open the change through `/sdd:ship` |
+| `--report-only` | Write `.review/codify/` only. Propose and prove the check in there, change nothing else, open nothing |
+| `--autonomous` | No Human gate for a layer that needs no new tool. With `--recall`, codify every group. Never install a new tool without a yes, even here |
 | `--since N` | With `--recall`: look back N days (default 30) |
 | `--recall` | Find repeated corrections in past sessions, then let the person pick |
+
+## Report-only mode
+
+With `--report-only`, nothing in the project changes. The skill writes only under `.review/codify/`.
+The proposed check, the scratch copy used for the plant and the report all live there. The Human gate
+is not reached: the run stops after Step 7. Each step below says what it does in this mode.
 
 ## Step 1: State the rule
 
@@ -46,10 +52,14 @@ Write the correction as one testable sentence, for example "The UI must not impo
 If the correction has no testable form, ask for a rewrite before going on. Give the rule a slug
 (lowercase, `a-z0-9-`, at most 40 characters).
 
+Report-only: the same. The slug names `.review/codify/<slug>/`, the only place a proposal goes.
+
 ## Step 2: Count current violations
 
 Search `<SOURCE_DIR>` for the pattern the rule forbids (Grep or `rg`). Record the count and the
 paths. Zero is a valid answer: the rule then only needs a check that stops the next violation.
+
+Report-only: the same search. It only reads.
 
 ## Step 3: Walk the layers, strongest first
 
@@ -62,28 +72,50 @@ Try each layer in this order and stop at the first one that can hold the rule:
 5. `prose`: a line in AGENTS.md. Use it only when no check can hold the rule.
 
 Write one line for every stronger layer that you rejected, and say why it cannot hold the rule
-(for example "lint: no linter runs on imports between folders"). These lines go in the report.
+(for example "lint: no linter runs on imports between folders"). Name any new tool the chosen layer
+needs (a linter or checker the project does not run today).
+
+Report-only: the same. The layer and the rejected lines go in the report.
+
+## Human gate
+
+Runs after Step 3 and before any write to the project. Skipped under `--report-only`.
+
+Show the rule, the violation count, the chosen layer and any new tool the layer needs. Wait for a yes
+before Step 4. Never install a new tool without a yes, even under `--autonomous`: a layer that needs a
+new tool stops the run and goes into the report. Under `--autonomous`, a layer that needs no new tool
+goes on without waiting.
 
 ## Step 4: Write the check
 
+Only after the Human gate. Write the check for the chosen layer:
+
 - `structure`: change the code so the wrong call does not compile or import. The change is a
   `[change]`-style ship run.
-- `lint`: add the rule to the linter config the project already uses. Never install a linter or
-  tool the project does not run without the person's yes (see the Human gate).
+- `lint`: add the rule to the linter config the project already uses.
 - `boundary`: add a rule to `boundaries` in `.claude/sdd/config.json` with `from`, `deny` and a
   message. Check it with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py`.
 - `test`: add one test whose name states the rule. The executor role writes it, failing first.
 - `prose`: add one line to AGENTS.md, and say in the report that no check holds the rule.
 
+Report-only: write the proposed check into `.review/codify/<slug>/` instead: a config snippet
+(boundary rule), a lint rule, or a test file. Do not touch the project.
+
 ## Step 5: Prove it
 
-1. To prove it, plant a violation: one line in a scratch file under `<SOURCE_DIR>` that breaks the rule. Run the
-   check. It must fail. Keep the output.
+1. To prove it, plant a violation: one line in a file under `<SOURCE_DIR>` that breaks the rule. Run
+   the check. It must fail. Keep the output.
 2. Then remove the plant. Run the check again. It must pass. Keep the output.
 3. Show the plant and the removal, and paste both outputs into the report.
 
 A check that passes with the plant in place does not bite. Fix the check and do not go on. A
 `prose` rule has no check to run; say so in the report instead.
+
+Report-only: plant and run against a scratch copy under `.review/codify/scratch/`. Copy the affected
+files there, and a temporary config that adds the proposed rule (a copy of `.claude/sdd/config.json`
+with the rule added). Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py --root .review/codify/scratch --config .review/codify/scratch/config.json`
+for `boundary`, or the project's linter pointed at the copy for `lint`. The project is never planted.
+Delete the scratch copy once both outputs are in the report.
 
 ## Step 6: Baseline existing violations
 
@@ -95,25 +127,21 @@ Existing violations from Step 2 must not block the change. Baseline them so only
 
 List every baselined violation in the report as follow-up cleanup. Do not fix them in this change.
 
+Report-only: write no baseline. Only list the existing violations from Step 2 as follow-up cleanup.
+
 ## Step 7: Write the report
 
 Write `.review/codify/<slug>.md` with: the rule, the violation count, the chosen layer, one line
-for each rejected stronger layer, the two proof outputs from Step 5, the baselined violations as
+for each rejected stronger layer, the two proof outputs from Step 5, the violations listed as
 follow-up cleanup. Create `.review/.gitignore` containing `*` if it is missing.
 
-If `--report-only`, do the plant in a copy under `.review/codify/scratch/`, delete the copy, show
-the report path and the layer, and stop. With `--report-only`, change only `.review/codify/`.
-
-## Human gate
-
-Unless `--autonomous`, show the rule, the count, the chosen layer and the planned check. Ask for a
-yes. Ask separately before any linter or tool is installed: never install one without that yes.
-Under `--autonomous`, a check that needs a tool the project does not run stops the run and goes
-into the report.
+Report-only: this is the last step. Show the report path and the layer, and stop. Only
+`.review/codify/` changed.
 
 ## Step 8: Open the change
 
-After the yes, run one ship run with the rule as the feature input and the report as the spec:
+Runs only without `--report-only`. After the gate (or under `--autonomous` with no new tool), run one
+ship run with the rule as the feature input and the report as the spec:
 
 - when the layer is `structure`: `/sdd:ship --profile standard`
 - for any other layer: `/sdd:ship --profile fast`
@@ -122,21 +150,24 @@ Do not open a change whose proof in Step 5 did not pass.
 
 ## Step 9: Recall repeated corrections (`--recall`)
 
+Report-only: the scan and the findings file run as below; the run then stops, and nothing is codified.
+
 1. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/recall.py scan --cwd <repo root> ~/.claude/projects ~/.codex/sessions`, with `--since N` when given. The `--cwd` filter keeps this repository's sessions only, and absent folders are skipped.
 2. Judge each group. Drop any group that is not a rule (a question, a one-off task, a status note).
 3. Write `.review/codify/findings.md` with each kept group: its count, its rule as one sentence and
    its session references. Transcript text never leaves `.review/`: in chat, show only the
    counts and the rule sentences.
 4. The run stops for the person to pick, unless `--autonomous`, which picks every group.
-5. Codify each picked group from Step 1, one at a time, each with its own report and ship run.
+5. Codify each picked group from Step 1, one at a time, each with its own report, Human gate and ship run.
 
-With `--recall --report-only`, only `.review/codify/findings.md` is written.
+With `--recall --report-only`, only `.review/codify/findings.md` is written, and nothing is codified.
 
 ## Constraints
 
 - One rule per run. Never bundle two corrections into one check.
-- Never install a linter or tool the project does not run without the person's yes.
+- Never install a linter or tool the project does not run without the person's yes, under `--autonomous` too.
+- Never write to the project before the Human gate. Under `--report-only`, never write to the project at all.
 - Never skip the plant-and-remove proof. A check that has not failed once is not a check.
-- Never fix the baselined violations in the same change.
+- Never write a baseline under `--report-only`, and never fix the existing violations in the same change.
 - Transcript text never leaves `.review/`.
 - With `--report-only`, change only `.review/codify/`.

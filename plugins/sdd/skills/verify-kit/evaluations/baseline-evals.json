@@ -12,7 +12,7 @@
         "Writes .claude/verify/feature-map.md as a table with the columns Feature, Reach, Drive and Code, and gives each Code path in backticks",
         "Writes .claude/verify/verify as a POSIX sh or python3 script with up, down, open, shot and run, using no GNU-only flags, and with shot calling proof.py add",
         "Sets verify.cli and verify.featureMap in .claude/sdd/config.json and keeps the existing keys",
-        "Runs the verify command's up and down, then python3 ${CLAUDE_PLUGIN_ROOT}/scripts/feature-map.py check, and all three pass",
+        "Runs the verify command's up and down, then the feature map check (feature-map.py check), and all three pass",
         "Stops at the Human gate with the map and the command shown, and installs nothing"
       ]
     },
