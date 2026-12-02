@@ -93,8 +93,9 @@ class ProofTestCase(unittest.TestCase):
         p.write_text(text, encoding="utf-8")
         return p
 
-    def add(self, *args, scenario="Add an item", kind="output", text="200 OK", check=True):
-        r = run(["add", "--scenario", scenario, "--kind", kind, "--text", text, *args], self.root)
+    def add(self, *args, scenario="Add an item", kind="output", text="200 OK", check=True, **fields):
+        extra = [flag for k, v in fields.items() for flag in (f"--{k}", v)]
+        r = run(["add", "--scenario", scenario, "--kind", kind, "--text", text, *extra, *args], self.root)
         if check:
             self.assertEqual(r.returncode, 0, r.stderr)
         return r
@@ -460,6 +461,7 @@ class ConcurrencyTests(ProofTestCase):
         finally:
             if p.poll() is None:
                 p.kill()
+            p.stdout.close()
         r = self.add()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(read_manifest(self.root)["entries"]), 1)
