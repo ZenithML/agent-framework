@@ -177,18 +177,22 @@ as exactly one of:
    **for the right reason** — the bug's symptom, not a typo, a missing import, a selector that
    matches nothing, or a timeout.
    Once the bug reproduces, record the `before` proof: the screenshot or the saved output that
-   shows the failure. `<id>` is the bug's id (`B1`, `B2`…).
+   shows the failure. In normal fix mode, number bugs B1, B2… in the order found; use that same
+   id in the report, in both commit messages and in both proof calls.
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py add --agent qa-engineer --bug <id> --phase before --kind screenshot --file <before.png> --scenario "<bug title>"
    ```
 3. **Root cause.** Read the relevant source (`Read`, `Grep`, `Glob`) until you can say why the
    bug happens in one sentence.
 4. **Green.** Apply the minimal fix. No drive-by refactors, no renames, no unrelated cleanup.
-   Rerun the test and confirm it passes. Then record the `after` proof with the same `<id>`,
-   from the passing run (`--kind output` for command output, `--kind screenshot` for a browser):
+   Rerun the test and confirm it passes. Do not record `after` yet: step 6.6 may still revert the
+   fix. Record `after` only after step 6.6 confirms the fix stays, from the passing run
+   (`--kind output` for command output, `--kind screenshot` for a browser):
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py add --agent qa-engineer --bug <id> --phase after --kind output --file <after.txt> --scenario "<bug title>"
    ```
+   If the orchestrator reverts a fix after you recorded `after`, the orchestrator records the
+   reverted state with `--phase after --note "reverted: NOT FIXED"`, so the pair stays complete.
 5. **Prove the test bites.** Revert only the fix, rerun, see it fail again for the original
    reason, then restore:
    ```bash

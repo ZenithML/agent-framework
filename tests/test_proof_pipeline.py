@@ -12,6 +12,10 @@ SCRIPTS = PLUGIN / "scripts"
 PROOF_SCRIPTS = ["proof.py", "gate-boundaries.py", "recall.py", "feature-map.py"]
 
 
+def flat(text):
+    return " ".join(text.split())
+
+
 def frontmatter_tools(text):
     head = text.split("---", 2)[1]
     line = next(l for l in head.splitlines() if l.startswith("tools:"))
@@ -54,14 +58,14 @@ class ProofPipelineRoleTests(unittest.TestCase):
         self.assertIn("proof.py add --agent qa-engineer --bug <id> --phase after", qa)
 
     def test_qa_engineer_numbers_bugs_in_order_found(self):
-        qa = (PLUGIN / "agents/qa-engineer.md").read_text()
+        qa = flat((PLUGIN / "agents/qa-engineer.md").read_text())
         self.assertIn("number bugs B1, B2", qa)
         self.assertIn("in the order found", qa)
         self.assertIn("same id", qa)
 
     def test_qa_engineer_records_after_only_when_fix_stands(self):
         qa = (PLUGIN / "agents/qa-engineer.md").read_text()
-        self.assertIn("record `after` only after step 6.6 confirms the fix stays", qa)
+        self.assertIn("Record `after` only after step 6.6 confirms the fix stays", qa)
         self.assertIn('--note "reverted: NOT FIXED"', qa)
 
     def test_qa_engineer_uses_verify_cli_and_feature_map(self):
@@ -77,13 +81,14 @@ class ProofPipelineRoleTests(unittest.TestCase):
         self.assertIn("skip reason", publisher)
 
     def test_publisher_uses_full_list_command_and_exempts_proof_from_skipping(self):
-        publisher = (PLUGIN / "agents/publisher.md").read_text()
+        publisher = flat((PLUGIN / "agents/publisher.md").read_text())
         self.assertIn("python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md", publisher)
         self.assertIn("under Testing", publisher)
         self.assertIn("no Proof heading", publisher)
         self.assertIn("always included", publisher)
-        self.assertIn('"No proof recorded."', publisher)
-        self.assertIn('"Proof skipped: ..."', publisher)
+        self.assertIn("`No proof recorded.`", publisher)
+        self.assertIn("`Proof skipped: <reason>`", publisher)
+        self.assertIn("When the template has no Proof heading, put the Proof section under Testing", publisher)
 
 
 class ProofPipelineRunbookTests(unittest.TestCase):
@@ -91,14 +96,14 @@ class ProofPipelineRunbookTests(unittest.TestCase):
         self.runbook = (PLUGIN / "standards/ship-runbook.md").read_text()
 
     def test_stage_3_runs_boundary_gate_when_configured(self):
-        stage3 = self.runbook.split("## Stage 3: Implement", 1)[1].split("## Code Critique", 1)[0]
+        stage3 = flat(self.runbook.split("## Stage 3: Implement", 1)[1].split("## Code Critique", 1)[0])
         self.assertIn("gate-boundaries.py", stage3)
         self.assertIn("`boundaries`", stage3)
         self.assertIn("like a red test", stage3)
         self.assertIn("an exit 1 goes back to the executor, max 2 cycles, then escalate.", stage3)
 
     def test_stage_4b_skip_and_blocked_paths_go_to_proof_gate(self):
-        stage4b = self.runbook.split("## Stage 4b: Explore (optional)", 1)[1].split("### Proof Gate", 1)[0]
+        stage4b = flat(self.runbook.split("## Stage 4b: Explore (optional)", 1)[1].split("### Proof Gate", 1)[0])
         self.assertIn("log `[Orchestrator] Explore: off` and go to the Proof Gate.", stage4b)
         self.assertIn("treat the stage as blocked: keep `Exploratory QA skipped: <its reason>` for the publisher and go to the Proof Gate.", stage4b)
         self.assertNotIn("go to Stage 4c", stage4b)
@@ -117,21 +122,22 @@ class ProofPipelineRunbookTests(unittest.TestCase):
 
     def test_proof_gate_routes_scenario_failures_to_tester(self):
         gate = self.runbook.split("### Proof Gate", 1)[1].split("\n## Stage 4c", 1)[0]
-        bullet = gate.split("- **Scenario failure**", 1)[1].split("\n- **", 1)[0]
+        bullet = flat(gate.split("- **Scenario failure**", 1)[1].split("\n- **", 1)[0])
         self.assertIn("back to the `tester`", bullet)
         self.assertIn('proof.py add --agent tester --scenario "<exact QA scenario title>"', bullet)
         self.assertNotIn("orchestrator", bullet)
 
     def test_proof_gate_routes_bug_pair_failures_to_orchestrator(self):
         gate = self.runbook.split("### Proof Gate", 1)[1].split("\n## Stage 4c", 1)[0]
-        bullet = gate.split("- **Bug-pair failure**", 1)[1].split("\n- **", 1)[0]
+        bullet = flat(gate.split("- **Bug-pair failure**", 1)[1].split("\n- **", 1)[0])
         self.assertIn("the orchestrator records the missing side", bullet)
         self.assertIn("--phase <side>", bullet)
         self.assertNotIn("tester", bullet)
 
     def test_proof_gate_retries_once_then_stops(self):
-        gate = self.runbook.split("### Proof Gate", 1)[1].split("\n## Stage 4c", 1)[0]
-        self.assertIn("The gate gets one retry: if the second run exits 1, stop the run.", gate)
+        gate = flat(self.runbook.split("### Proof Gate", 1)[1].split("\n## Stage 4c", 1)[0])
+        self.assertIn("The gate gets one retry.", gate)
+        self.assertIn("If the second run exits 1, stop the run", gate)
         self.assertIn("tell the user which scenarios lack proof", gate)
         self.assertIn("do not go to Stage 4c", gate)
         self.assertIn("Under `fast` it is skipped", gate)

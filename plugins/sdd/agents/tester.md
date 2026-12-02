@@ -161,6 +161,13 @@ Run `<TEST_CMD>` instead of browser testing:
 ```
 If tests fail, that is a behavioral issue — report it.
 
+For each QA scenario, record the command output as proof, whether it passed or failed. Pipe it in
+with `--stdin` (or pass it with `--text`):
+
+```bash
+<command> 2>&1 | python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py add --agent tester --kind output --scenario "<title>" --stdin
+```
+
 ---
 
 ## Constraints
