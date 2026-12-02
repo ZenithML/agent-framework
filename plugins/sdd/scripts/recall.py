@@ -147,6 +147,15 @@ def read_session(path):
     return messages, cwd, skipped
 
 
+def inside(path, folder):
+    """True when path is folder or inside it (Path.is_relative_to needs Python 3.9)."""
+    try:
+        path.relative_to(folder)
+    except ValueError:
+        return False
+    return True
+
+
 def collect_files(paths):
     files = []
     for raw in paths:
@@ -193,7 +202,7 @@ def scan(args):
         scanned += 1
         messages, cwd, bad_lines = session
         skipped += bad_lines
-        if args.cwd is not None and not (cwd and Path(cwd).is_relative_to(Path(args.cwd))):
+        if args.cwd is not None and not (cwd and inside(Path(cwd), Path(args.cwd))):
             continue
         mtime = path.stat().st_mtime
         for number, ts, text in messages:

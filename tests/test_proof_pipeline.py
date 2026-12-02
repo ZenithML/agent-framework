@@ -256,6 +256,8 @@ class ProofPipelineSchemaTests(unittest.TestCase):
 
 class ProofPipelineStdlibTests(unittest.TestCase):
     def test_proof_scripts_import_only_stdlib(self):
+        if not hasattr(sys, "stdlib_module_names"):
+            self.skipTest("sys.stdlib_module_names needs Python 3.10+")
         for name in PROOF_SCRIPTS:
             path = SCRIPTS / name
             self.assertTrue(path.is_file(), f"missing script {name}")

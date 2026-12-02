@@ -189,7 +189,7 @@
     },
     "boundaries": {
       "type": "array",
-      "description": "Import rules checked by scripts/gate-boundaries.py in Stage 3. Omit or leave empty for no rules. Each rule bans imports from files matching `from` into files matching `deny`.",
+      "description": "Import rules checked by scripts/gate-boundaries.py in Stage 3. Omit or leave empty for no rules. Each rule stops files matching `from` from importing files matching `deny`.",
       "items": {
         "type": "object",
         "properties": {

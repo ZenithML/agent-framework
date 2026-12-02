@@ -77,6 +77,8 @@ class CliTests(RepoCase):
         self.assertIn("Usage:", mod.__doc__)
 
     def test_imports_only_standard_library(self):
+        if not hasattr(sys, "stdlib_module_names"):
+            self.skipTest("sys.stdlib_module_names needs Python 3.10+")
         tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
         names = set()
         for node in ast.walk(tree):

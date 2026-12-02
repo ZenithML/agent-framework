@@ -501,6 +501,10 @@ class CheckTests(ProofTestCase):
                 self.expect_single_fail(manifest(entry(bad, file=f"{bad}-x-single.txt")),
                                         "id must be P followed by three or more digits")
 
+    def test_non_string_id_fails(self):
+        self.expect_single_fail(manifest(entry(1, file="P001-x-single.txt")),
+                                "id must be a string")
+
     def test_each_manifest_problem_gets_its_own_fail_line(self):
         self.touch_files(manifest(entry("P001"), entry("P001", scenario="Other")))
         write_manifest(self.root, manifest(entry("P001"), entry("P001", scenario="Other"), version=2))

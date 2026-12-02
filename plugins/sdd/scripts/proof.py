@@ -263,6 +263,8 @@ def manifest_problems(data, proof_dir):
         for field in REQUIRED:
             if field not in e:
                 problems.append(f"{label}: missing field {field}")
+        if "id" in e and not isinstance(e["id"], str):
+            problems.append(f"{label}: id must be a string")
         if isinstance(e.get("id"), str):
             if not ID_RE.fullmatch(e["id"]):
                 problems.append(f"{label}: id must be P followed by three or more digits")
