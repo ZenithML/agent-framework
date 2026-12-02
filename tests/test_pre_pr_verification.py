@@ -4,12 +4,14 @@ Spec: docs/specs/pre-pr-verification/design.md. Skills are executed by a model, 
 pin the contract text (order, caps, rules, template sections) the way tests/test_refactoring.py does.
 """
 import json
+import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/sdd"
 SCHEMA = PLUGIN / "config/config.schema.json"
+RUNBOOK = PLUGIN / "standards/ship-runbook.md"
 
 
 def raw(name):
@@ -146,6 +148,55 @@ class CreatePrTests(unittest.TestCase):
         rules = collapsed(section(self.raw, "## Rules"))
         self.assertIn("Never push with a red check unless the user said so.", rules)
         self.assertIn("Never report the change as working without the steps run and what was seen.", rules)
+
+
+class RiskBlockAndCiTests(unittest.TestCase):
+    RISK = re.compile(r"## Risk\n\n\*\*Tier:\*\*[^\n]*\n\*\*How to undo:\*\*[^\n]*\n\*\*Written by:\*\*[^\n]*")
+    FILES = {
+        "create-pr": PLUGIN / "skills/create-pr/SKILL.md",
+        "publisher": PLUGIN / "agents/publisher.md",
+        "sdd-init": PLUGIN / "skills/sdd-init/SKILL.md",
+        "repo template": ROOT / ".github/pull_request_template.md",
+    }
+
+    def test_risk_block_is_identical_in_all_four_places(self):
+        blocks = {}
+        for name, path in self.FILES.items():
+            with self.subTest(file=name):
+                m = self.RISK.search(path.read_text())
+                self.assertIsNotNone(m, f"no Risk block in {path}")
+                blocks[name] = m.group(0)
+        self.assertEqual(len(set(blocks.values())), 1, blocks)
+
+    def test_publisher_testing_is_filled_by_create_pr(self):
+        t = collapsed(self.FILES["publisher"].read_text())
+        self.assertIn("filled by `/create-pr` from the pre-PR evidence", t)
+        self.assertIn("the publisher supplies the QA Scenarios in `design.md` that were exercised and the exploratory QA report", t)
+
+    def test_publisher_fill_table_has_risk(self):
+        self.assertIn("| Risk |", self.FILES["publisher"].read_text())
+
+    def test_publisher_ci_failures_are_code_or_infrastructure(self):
+        t = collapsed(self.FILES["publisher"].read_text())
+        for needle in ["infrastructure failure (no test ran", "re-run once", "A failing test, build error or lint error is a code issue",
+                       "At most three CI_FAIL fix rounds per PR", "same definition of a round as create-pr Step 9",
+                       "never re-run to green"]:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, t)
+        self.assertNotIn("infra/flake", t)
+
+    def test_runbook_state_machine_caps_code_rounds_and_reruns_infrastructure_once(self):
+        t = collapsed(RUNBOOK.read_text())
+        for needle in ["CI_FAIL (code, round < 3) → IMPLEMENTATION(fix) → PUBLISHING",
+                       "CI_FAIL (code, round = 3) → ESCALATION",
+                       "CI_FAIL (infrastructure) → re-run once → DONE | ESCALATION"]:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, t)
+
+    def test_runbook_stage5_reuses_findings_and_checks_final_head(self):
+        t = collapsed(RUNBOOK.read_text())
+        self.assertIn("create-pr reuses the Stage 4c findings", t)
+        self.assertIn("runs the checks once at the final HEAD", t)
 
 
 class SchemaTests(unittest.TestCase):

@@ -77,6 +77,12 @@ If a template is found, its headings are the description's headings, in its orde
 
 **After:** <what they see once this merges; screenshots go here for UI changes>
 
+## Risk
+
+**Tier:** <low | medium | high>: <one-line reason>
+**How to undo:** <revert this PR | turn off <flag> | <migration down step>>
+**Written by:** <agent (prompted by <person>) | person | both>
+
 ## Changes
 
 ### <Area> (<task ids, e.g. T1–T3, when there is a spec>)
@@ -89,10 +95,8 @@ If a template is found, its headings are the description's headings, in its orde
 
 ## Testing
 
-- [ ] Unit tests: <command> — <result>
-- [ ] Lint / typecheck: <command> — <result>
-- [ ] Build: <not run — reason>
-- [ ] Manual / QA: <scenarios run, or why not>
+- [ ] QA scenarios: <design.md QA Scenarios exercised, or why not>
+- [ ] Exploratory QA: <Stage 4b report, or the skip reason>
 
 ## Review notes
 
@@ -116,7 +120,8 @@ If a template is found, its headings are the description's headings, in its orde
 | Summary, Before / After | `requirements.md` goals and user stories |
 | Changes | completed tasks in `tasks.md`, grouped by area with their task ids |
 | Not in this PR | tasks in `tasks.md` that are not complete, if this PR delivers only part of the domain |
-| Testing | the test, lint, typecheck and build results from this run, and the QA Scenarios in `design.md` that were exercised |
+| Testing | filled by `/create-pr` from the pre-PR evidence; the publisher supplies the QA Scenarios in `design.md` that were exercised and the exploratory QA report |
+| Risk | `design.md` decisions, the diff and `review.sensitivePaths` in `.claude/sdd/config.json`; the tier rule is in `/create-pr` Step 5 |
 | Review notes | design decisions in `design.md` a reviewer should check first, and anything the critic flagged |
 | Exploratory QA (only when `--explore` was on; under Testing in a repo template) | the Stage 4b report (bugs fixed with their tests, friction noted, not fixed and why), or the skip reason |
 | Deploy notes | migrations, config or env changes, and breaking changes in the diff |
@@ -151,10 +156,10 @@ Wait for all checks to complete.
 
 **A check fails:**
 1. Fetch the failure log: `gh run view <run-id> --log-failed`
-2. Analyze the failure — is it a test regression, build error, or flaky infra?
-3. If it's a code issue: hand off to the orchestrator (the `/ship` session) with failure details for executor routing
-4. If it's an infra/flake issue: re-trigger the run and re-poll (max 1 retry)
-5. After 1 retry or if cause is unclear: escalate to user with run ID, log excerpt, and diagnosis
+2. Analyze the failure. A failing test, build error or lint error is a code issue. An infrastructure failure (no test ran: runner or job lost, stuck or cancelled, registry unreachable; GitHub Actions or GitLab CI) is not.
+3. If it's a code issue: hand off to the orchestrator (the `/ship` session) with failure details for executor routing. At most three CI_FAIL fix rounds per PR, then escalate (same definition of a round as create-pr Step 9). A failing test is never re-run to green.
+4. If it's an infrastructure failure: re-run once and re-poll. A second failure escalates.
+5. If the cause is unclear, or the re-run fails again: escalate to user with run ID, log excerpt, and diagnosis
 
 ---
 
