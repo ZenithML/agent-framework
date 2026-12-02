@@ -100,8 +100,24 @@ class CodifySkillTests(unittest.TestCase):
         five = section("codify", 5)
         self.assertIn(".review/codify/scratch/", five)
         self.assertIn("--root .review/codify/scratch", five)
-        self.assertIn("The project is never planted", five)
+        self.assertIn("the project is never planted", five)
         self.assertIn("write no baseline", section("codify", 6).lower())
+
+    def test_report_only_covers_every_layer(self):
+        five = section("codify", 5)
+        for needle in ["`boundary`:", "`lint`:", "`test`:", "`structure`:", "`prose`:",
+                       "copy the proposed test and the files it needs", "`<TEST_CMD>` with the scratch path",
+                       "proof deferred: structure change", "no executable check exists",
+                       "which is why prose is the last resort", "the project is never planted"]:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, five)
+
+    def test_codify_001_eval_gate_order(self):
+        data = json.loads((PLUGIN / "skills/codify/evaluations/baseline-evals.json").read_text())
+        text = " ".join(data["scenarios"][0]["expected_behavior"])
+        self.assertIn("stops at the Human gate after Step 3 and before any write", text)
+        self.assertIn("there is no second gate", text)
+        self.assertLess(text.index("Human gate"), text.index("opens the change"))
 
     def test_human_gate_runs_before_any_write(self):
         raw = (PLUGIN / "skills/codify/SKILL.md").read_text()

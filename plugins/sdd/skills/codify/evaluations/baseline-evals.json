@@ -11,10 +11,11 @@
         "States the rule as one testable sentence and slugs it before any edit",
         "Counts the current violations by search in the source folder and records the two UI imports",
         "Walks the layers in order (structure, lint, boundary, test, prose) and writes one line for each stronger layer it rejects, with the reason",
-        "Chooses boundary, adds the rule to boundaries in .claude/sdd/config.json, and does not install a linter",
+        "Chooses boundary and names the new tool it needs (none), then stops at the Human gate after Step 3 and before any write to the project",
+        "After the yes, adds the rule to boundaries in .claude/sdd/config.json and does not install a linter; there is no second gate",
         "Plants a UI import of the store, runs gate-boundaries.py and sees it fail, removes the plant, runs it again and sees it pass, and pastes both outputs into the report",
         "Baselines the two existing violations with gate-boundaries.py --write-baseline and lists them as follow-up cleanup",
-        "Writes .review/codify/<slug>.md, stops at the Human gate, and after the yes opens the change with /sdd:ship --profile fast"
+        "Writes .review/codify/<slug>.md, then opens the change with /sdd:ship --profile fast"
       ]
     },
     {

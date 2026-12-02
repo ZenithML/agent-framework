@@ -111,11 +111,20 @@ Report-only: write the proposed check into `.review/codify/<slug>/` instead: a c
 A check that passes with the plant in place does not bite. Fix the check and do not go on. A
 `prose` rule has no check to run; say so in the report instead.
 
-Report-only: plant and run against a scratch copy under `.review/codify/scratch/`. Copy the affected
-files there, and a temporary config that adds the proposed rule (a copy of `.claude/sdd/config.json`
-with the rule added). Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py --root .review/codify/scratch --config .review/codify/scratch/config.json`
-for `boundary`, or the project's linter pointed at the copy for `lint`. The project is never planted.
-Delete the scratch copy once both outputs are in the report.
+Report-only: the project is never planted. Work from a scratch copy under `.review/codify/scratch/`, one
+path per layer:
+
+- `boundary`: copy the affected files and a temporary config (a copy of `.claude/sdd/config.json` with the
+  proposed rule added) there. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py --root .review/codify/scratch --config .review/codify/scratch/config.json`.
+- `lint`: copy the affected files and the proposed lint rule there. Run the project's linter (`<LINT_CMD>`)
+  pointed at the copy.
+- `test`: copy the proposed test and the files it needs there. Run it with the project's test runner
+  (`<TEST_CMD>` with the scratch path) against the copy. Plant and remove the violation in the copy.
+- `structure`: there is no check to plant. The report states the proposed API, type or module change, and
+  writes "proof deferred: structure change". The proof is deferred to the `/sdd:ship` run that makes the change.
+- `prose`: no executable check exists. The report says so, which is why prose is the last resort.
+
+Delete the scratch copy once the outputs are in the report.
 
 ## Step 6: Baseline existing violations
 
@@ -167,7 +176,7 @@ With `--recall --report-only`, only `.review/codify/findings.md` is written, and
 - One rule per run. Never bundle two corrections into one check.
 - Never install a linter or tool the project does not run without the person's yes, under `--autonomous` too.
 - Never write to the project before the Human gate. Under `--report-only`, never write to the project at all.
-- Never skip the plant-and-remove proof. A check that has not failed once is not a check.
+- Never skip the plant-and-remove proof for a `boundary`, `lint` or `test` check. A check that has not failed once is not a check. A `structure` change defers its proof to the ship run; a `prose` line has no check.
 - Never write a baseline under `--report-only`, and never fix the existing violations in the same change.
 - Transcript text never leaves `.review/`.
 - With `--report-only`, change only `.review/codify/`.
