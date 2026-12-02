@@ -3,6 +3,7 @@ import ast
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,10 @@ def run(args, cwd, stdin=None, timeout=60):
     """Run the CLI as a subprocess in cwd."""
     return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd, input=stdin,
                           capture_output=True, text=True, timeout=timeout)
+
+
+def reset_store(root):
+    shutil.rmtree(Path(root) / ".review", ignore_errors=True)
 
 
 def manifest_path(root):
@@ -103,6 +108,20 @@ class ProofTestCase(unittest.TestCase):
     def proof_dir_names(self):
         return sorted(p.name for p in (self.root / ".review/proof").iterdir())
 
+    def touch_files(self, data):
+        """Create the proof file each entry names, so only the defect under test can fail."""
+        for e in data.get("entries", []) if isinstance(data, dict) else []:
+            name = e.get("file") if isinstance(e, dict) else None
+            if isinstance(name, str) and name and "/" not in name and "\\" not in name \
+                    and name not in (".", ".."):
+                folder = self.root / ".review/proof"
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_bytes(b"x")
+
+    def check_fails(self, *extra):
+        r = run(["check", *extra], self.root)
+        return r.returncode, [line for line in r.stdout.splitlines() if line.startswith("FAIL:")]
+
 
 class AddTests(ProofTestCase):
     def test_add_copies_file_and_appends_entry(self):
@@ -144,6 +163,49 @@ class AddTests(ProofTestCase):
         self.add()
         ids = [e["id"] for e in read_manifest(self.root)["entries"]]
         self.assertEqual(ids, ["P002", "P005", "P006"])
+
+    def test_text_or_stdin_requires_kind_output(self):
+        self.add()
+        before = manifest_path(self.root).read_bytes()
+        for kind in ("screenshot", "recording", "trace"):
+            for source in (["--text", "x"], ["--stdin"]):
+                with self.subTest(kind=kind, source=source):
+                    r = run(["add", "--scenario", "Add an item", "--kind", kind, *source], self.root,
+                            stdin="x")
+                    self.assertEqual(r.returncode, 2)
+                    self.assertEqual(manifest_path(self.root).read_bytes(), before)
+
+    def test_blank_scenario_and_optional_fields_are_rejected(self):
+        cases = [["--scenario", ""], ["--scenario", "   "],
+                 ["--note", ""], ["--note", "  "], ["--bug", ""], ["--agent", " "],
+                 ["--command", ""]]
+        for extra in cases:
+            with self.subTest(extra=extra):
+                args = ["add", "--scenario", "Add an item", "--kind", "output", "--text", "x"]
+                if extra[0] == "--scenario":
+                    args[2] = extra[1]
+                else:
+                    args += extra
+                r = run(args, self.root)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertFalse(manifest_path(self.root).exists())
+
+    def test_unwritable_store_exits_2_with_message(self):
+        (self.root / ".review").write_text("not a folder", encoding="utf-8")  # blocks mkdir, even as root
+        for args in (["add", "--scenario", "Add an item", "--kind", "output", "--text", "x"],
+                     ["skip", "--reason", "docs only"]):
+            with self.subTest(cmd=args[0]):
+                r = run(args, self.root)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("cannot write", r.stderr)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores directory permissions")
+    def test_read_only_root_exits_2_with_message(self):
+        os.chmod(self.root, 0o555)
+        self.addCleanup(os.chmod, self.root, 0o755)
+        r = run(["skip", "--reason", "docs only"], self.root)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("cannot write", r.stderr)
 
     def test_text_and_stdin_write_txt_for_output(self):
         self.add(scenario="Login works", text="200 OK")
@@ -265,6 +327,19 @@ class SkipTests(ProofTestCase):
 
 
 class CheckTests(ProofTestCase):
+    def test_check_without_manifest_fails(self):
+        rc, fails = self.check_fails()
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(fails), 1, fails)
+
+    def test_empty_proof_file_fails(self):
+        self.add()
+        (self.root / ".review/proof/P001-add-an-item-single.txt").write_bytes(b"")
+        rc, fails = self.check_fails()
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(fails), 1, fails)
+        self.assertIn("file is empty", fails[0])
+
     def test_valid_manifest_without_design_passes(self):
         self.add()
         r = run(["check"], self.root)
@@ -276,8 +351,8 @@ class CheckTests(ProofTestCase):
         design = self.write_design()
         r = run(["check", "--design", str(design)], self.root)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("FAIL:", r.stdout)
-        self.assertIn("Remove an item", r.stdout)
+        self.assertIn('FAIL: no proof for QA scenario "Remove an item"', r.stdout.splitlines())
+        self.assertEqual(r.stdout.count("FAIL:"), 1)
         self.assertNotIn("Component A", r.stdout)
         self.assertNotIn("Not a scenario", r.stdout)
 
@@ -339,27 +414,84 @@ class CheckTests(ProofTestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("FAIL:", r.stdout)
 
-    def test_invalid_manifests_fail(self):
-        cases = {
-            "unknown version": manifest(entry("P001"), version=2),
-            "missing field": manifest({"id": "P001", "scenario": "Add an item",
-                                       "phase": "single", "file": "P001-x-single.txt",
-                                       "created": "2026-12-02T10:00:00Z"}),
-            "duplicate id": manifest(entry("P001"), entry("P001", scenario="Other")),
-            "file outside proof folder": manifest(entry("P001", file="../escape.txt")),
-        }
-        for label, data in cases.items():
-            with self.subTest(label=label):
-                write_manifest(self.root, data)
-                r = run(["check"], self.root)
-                self.assertEqual(r.returncode, 1)
-                self.assertIn("FAIL:", r.stdout)
+    def expect_single_fail(self, data, expected):
+        """Only the targeted defect may fail: the proof files exist, so exactly one FAIL line."""
+        self.touch_files(data)
+        write_manifest(self.root, data)
+        rc, fails = self.check_fails()
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(fails), 1, fails)
+        self.assertIn(expected, fails[0])
+
+    def test_unknown_version_fails(self):
+        self.expect_single_fail(manifest(entry("P001"), version=2), "unknown manifest version")
+
+    def test_duplicate_id_fails(self):
+        self.expect_single_fail(manifest(entry("P001"), entry("P001", scenario="Other")),
+                                "duplicate id P001")
+
+    def test_missing_field_fails(self):
+        e = entry("P001")
+        del e["kind"]
+        self.expect_single_fail(manifest(e), "missing field kind")
+
+    def test_file_outside_proof_folder_fails(self):
+        for name in ("sub/P001.txt", "../P001.txt", "..", "/etc/passwd"):
+            with self.subTest(name=name):
+                reset_store(self.root)
+                self.expect_single_fail(manifest(entry("P001", file=name)),
+                                        "file must be a name inside .review/proof/")
+
+    def test_missing_proof_file_fails(self):
+        write_manifest(self.root, manifest(entry("P001")))
+        rc, fails = self.check_fails()
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(fails), 1, fails)
+        self.assertIn("file is missing", fails[0])
+
+    def test_empty_proof_file_in_manifest_fails(self):
+        write_manifest(self.root, manifest(entry("P001")))
+        folder = self.root / ".review/proof"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "P001-add-an-item-single.txt").write_bytes(b"")
+        rc, fails = self.check_fails()
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(fails), 1, fails)
+        self.assertIn("file is empty", fails[0])
+
+    def test_unknown_kind_fails(self):
+        self.expect_single_fail(manifest(entry("P001", kind="video")), "unknown kind 'video'")
+
+    def test_unknown_phase_fails(self):
+        self.expect_single_fail(manifest(entry("P001", phase="during")), "unknown phase 'during'")
+
+    def test_non_iso_created_fails(self):
+        self.expect_single_fail(manifest(entry("P001", created="yesterday")),
+                                "created is not an ISO-8601 time")
+
+    def test_empty_or_non_string_scenario_fails(self):
+        for scenario in ("", "   ", 5):
+            with self.subTest(scenario=scenario):
+                reset_store(self.root)
+                self.expect_single_fail(manifest(entry("P001", scenario=scenario)),
+                                        "scenario must not be empty")
+
+    def test_empty_bug_fails(self):
+        self.expect_single_fail(manifest(entry("P001", bug="")), "bug must not be empty")
+
+    def test_malformed_id_fails(self):
+        for bad in ("P12", "X001", "p001", "P1a"):
+            with self.subTest(id=bad):
+                reset_store(self.root)
+                self.expect_single_fail(manifest(entry(bad, file=f"{bad}-x-single.txt")),
+                                        "id must be P followed by three or more digits")
 
     def test_each_manifest_problem_gets_its_own_fail_line(self):
+        self.touch_files(manifest(entry("P001"), entry("P001", scenario="Other")))
         write_manifest(self.root, manifest(entry("P001"), entry("P001", scenario="Other"), version=2))
-        r = run(["check"], self.root)
-        self.assertEqual(r.returncode, 1)
-        self.assertGreaterEqual(r.stdout.count("FAIL:"), 2)
+        rc, fails = self.check_fails()
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(fails), 2, fails)
 
     def test_non_json_manifest_prints_one_fail(self):
         write_manifest(self.root, "{ not json")
@@ -376,8 +508,9 @@ class ListTests(ProofTestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         rows = [line for line in r.stdout.splitlines() if line.startswith("|")]
         self.assertGreaterEqual(len(rows), 4)  # header, separator, two entries
-        self.assertIn("P001", r.stdout)
-        self.assertIn("P002", r.stdout)
+        self.assertEqual(rows[0], "| Scenario | Kind | Phase | Bug | File | Note |")
+        self.assertIn("Add an item", r.stdout)
+        self.assertIn("Remove an item", r.stdout)
 
     def test_empty_list_prints_no_proof_recorded(self):
         for args in (["list"], ["list", "--md"]):
