@@ -24,7 +24,8 @@ def frontmatter(name):
         m = re.match(r"^([a-z_]+):\s*(.*)$", line)
         if m:
             current = m.group(1)
-            keys[current] = m.group(2).strip()
+            value = m.group(2).strip()
+            keys[current] = "" if value in (">", "|", ">-", "|-") else value
         elif current and line.startswith(" "):
             keys[current] = (keys[current] + " " + line.strip()).strip()
     return keys

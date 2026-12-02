@@ -47,6 +47,12 @@ jobs:
           python3 -m unittest discover -s tests -p test_ship_explore.py
           python3 -m unittest discover -s tests -p test_evidence.py
           python3 -m unittest discover -s tests -p test_refactoring.py
+          python3 -m unittest discover -s tests -p test_proof.py
+          python3 -m unittest discover -s tests -p test_boundaries.py
+          python3 -m unittest discover -s tests -p test_recall.py
+          python3 -m unittest discover -s tests -p test_feature_map.py
+          python3 -m unittest discover -s tests -p test_proof_pipeline.py
+          python3 -m unittest discover -s tests -p test_proof_skills.py
 
   learn:
     runs-on: ubuntu-latest
