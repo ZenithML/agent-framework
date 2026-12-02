@@ -251,8 +251,11 @@ class ResolutionTests(RepoCase):
 
 class GlobTests(RepoCase):
     def flagged(self, from_glob, importer, deny=("src/store/**",)):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)  # each probe gets its own repo so earlier files cannot leak in
         rule = {"name": "r", "from": [from_glob], "deny": list(deny), "message": "m"}
-        self.repo({importer: 'import x from "../store/db";\n', "src/store/db.ts": ""}, boundaries=[rule])
+        self.repo({importer: 'import x from "src/store/db";\n'}, boundaries=[rule])
         proc = self.gate()
         return proc.returncode == 1
 
