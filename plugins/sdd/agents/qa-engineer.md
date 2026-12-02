@@ -191,8 +191,12 @@ as exactly one of:
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py add --agent qa-engineer --bug <id> --phase after --kind output --file <after.txt> --scenario "<bug title>"
    ```
-   If the orchestrator reverts a fix after you recorded `after`, the orchestrator records the
-   reverted state with `--phase after --note "reverted: NOT FIXED"`, so the pair stays complete.
+   Every bug that got a `before` always ends with exactly one `after`. Fixed: the proof of the fix,
+   as above. Not fixed for any reason (step 6.6 revert, a `NOT FIXED` in the report, user changes
+   in the way): record the `after` as NOT FIXED instead:
+   ```bash
+   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py add --agent qa-engineer --bug <id> --phase after --kind output --text "NOT FIXED: <reason>"
+   ```
 5. **Prove the test bites.** Revert only the fix, rerun, see it fail again for the original
    reason, then restore:
    ```bash

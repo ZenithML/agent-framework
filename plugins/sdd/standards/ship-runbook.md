@@ -100,7 +100,7 @@ scales the pipeline to the risk of the change. A stage marked `-` is skipped and
 | Code Critique | - | yes | yes |
 | 4 QA (tester) | - | yes | yes |
 | 4b Explore | only with `--explore` | yes | yes |
-| Proof Gate | - | yes | yes |
+| Proof Gate | only with `--explore`, no `--design` | yes | yes |
 | 4c Review | yes | yes | yes |
 | 5 Publish + CI | yes | yes | yes |
 
@@ -347,7 +347,7 @@ Exploratory QA is on under `standard` and `strict` and off under `fast`; `--expl
 `--no-explore` override the profile for one run, and `pipeline.explore` sets the repo default. Skip
 this stage when explore is off; log `[Orchestrator] Explore: off` and go to the Proof Gate. When explore
 is on but the change has nothing to run (docs, config or harness only), skip it too, go to the Proof Gate, and keep the
-line `Exploratory QA skipped: <reason>` for the publisher.
+line `Exploratory QA skipped: <reason>` for the publisher. Under `fast`, Stage 4c comes next. The Proof Gate needs Stage 4b to have run.
 
 **Before spawning:** the working tree must be clean — commit or discard anything earlier stages
 left uncommitted, because `qa-engineer` treats every dirty file as the user's work and will not
@@ -380,9 +380,9 @@ treat the stage as blocked: keep `Exploratory QA skipped: <its reason>` for the 
    re-explore from scratch). For each bug the critic rejects, revert
    both its `test:` and `fix:` commits (`git revert --no-edit <fix> <test>`, never a history rewrite; revert all of
    `<START>..HEAD` if the commits cannot be told apart) and move the bug to NOT FIXED with the
-   critic's reason.
+   critic's reason. Then record its `after` as NOT FIXED: `proof.py add --agent qa-engineer --bug <id> --phase after --kind output --text "NOT FIXED: <reason>"`.
 3. Run `<TEST_CMD>`. If it fails, revert the commits of the bug whose test or fix breaks it the
-   same way, and re-run until green; if it still fails, revert all of `<START>..HEAD`.
+   same way, and re-run until green; if it still fails, revert all of `<START>..HEAD`. Each bug reverted here gets the NOT FIXED `after` from step 2.
 4. Keep the final report, with those moves applied, for Stage 5.
 
 Exploration findings never send the pipeline back to the planner or the executor: a bug that
@@ -393,7 +393,9 @@ needs a product decision stays in the report.
 ### Proof Gate
 
 Runs after Stage 4b and before Stage 4c under `standard` and `strict`, also when Stage 4b was
-skipped or blocked. Under `fast` it is skipped: log `[Orchestrator] Proof Gate: skipped (profile fast)`.
+skipped or blocked. Under `fast` it runs only when Stage 4b ran (`--explore`), without `--design`:
+a fast change has no design, so only bug pairs and the manifest are checked. Under `fast` without
+`--explore` it is skipped: log `[Orchestrator] Proof Gate: skipped (profile fast)`.
 
 Run the gate from the repo root, in this order:
 
@@ -406,6 +408,10 @@ Run the gate from the repo root, in this order:
    ```
    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py check --design docs/specs/<domain>/design.md
    ```
+   Under `fast`, run `check` with no `--design`:
+   ```
+   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py check
+   ```
 
 On exit 0 the gate passes: go to Stage 4c. On exit 1, route each `FAIL:` line by its kind:
 
@@ -414,8 +420,9 @@ On exit 0 the gate passes: go to Stage 4c. On exit 1, route each `FAIL:` line by
   `proof.py add --agent tester --scenario "<exact QA scenario title>"`. Then run the gate again.
 - **Bug-pair failure** (a `FAIL:` line names a bug with only a `before` or only an `after`): the
   orchestrator records the missing side from the qa-engineer's report with `proof.py add --agent
-  qa-engineer --bug <id> --phase <side>`. If the report does not give the file, revert that bug's
-  `test:` and `fix:` commits and move it to NOT FIXED with "missing proof". Then run the gate again.
+  qa-engineer --bug <id> --phase <side>`. If the report gives no file for the fixed side, revert that
+  bug's `test:` and `fix:` commits and record its `after` as NOT FIXED: `proof.py add --agent qa-engineer --bug <id> --phase after --kind output --text "NOT FIXED: <reason>"`. Then run the
+  gate again.
 - **Manifest failure** (a `FAIL:` line names the manifest itself: not JSON, unknown version or a
   duplicate id): the orchestrator re-runs the failed `proof.py add` with the same arguments. Then
   run the gate again.
@@ -506,15 +513,23 @@ DESIGN_GATE      → exit 0           → IMPLEMENTATION(task 0)
                  → exit 1 (cycle<2) → PLANNING (revise design.md)
                  → exit 1 (cycle=2) → ESCALATION
 
-IMPLEMENTATION   → COMPLETE         → CODE_CRITIQUE(task N)
+IMPLEMENTATION   → COMPLETE         → BOUNDARY_GATE(task N)
                  → DESIGN_GAP       → SPEC or PLANNING (targeted revision)
+
+BOUNDARY_GATE    → not set            → CODE_CRITIQUE(task N)
+                 → exit 0             → CODE_CRITIQUE(task N)
+                 → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
+                 → exit 1 (cycle == 2) → ESCALATION
+                 → exit 2             → ESCALATION
+                 (fast) exit 0       → EXPLORING (--explore) | REVIEWING
+                 (fast) exit 1       → IMPLEMENTATION(task N, retry), then ESCALATION at cycle 2
 
 CODE_CRITIQUE    → PASS             → QA(task N)
                  → REVISE (cycle<2) → IMPLEMENTATION(task N, retry)
                  → REVISE (cycle=2) → ESCALATION
 
 QA               → PASS + more tasks → IMPLEMENTATION(task N+1)
-                 → PASS + done       → EXPLORING (explore on) | PROOF_GATE (explore off, standard or strict) | REVIEWING (fast)
+                 → PASS + done       → EXPLORING (explore on) | PROOF_GATE (explore off, standard or strict) | REVIEWING (fast without explore)
                  → FAIL (cycle < 3)  → IMPLEMENTATION(task N, retry)
                  → FAIL (cycle == 3) → ESCALATION
 

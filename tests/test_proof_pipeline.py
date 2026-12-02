@@ -70,7 +70,7 @@ class ProofPipelineRoleTests(unittest.TestCase):
 
     def test_qa_engineer_pairs_every_before_with_one_after(self):
         qa = flat((PLUGIN / "agents/qa-engineer.md").read_text())
-        self.assertIn("every bug that got a `before` always ends with exactly one `after`", qa)
+        self.assertIn("Every bug that got a `before` always ends with exactly one `after`", qa)
         self.assertIn('proof.py add --agent qa-engineer --bug <id> --phase after --kind output --text "NOT FIXED: <reason>"', qa)
 
     def test_qa_engineer_uses_verify_cli_and_feature_map(self):
