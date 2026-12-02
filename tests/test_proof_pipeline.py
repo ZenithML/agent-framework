@@ -64,9 +64,14 @@ class ProofPipelineRoleTests(unittest.TestCase):
         self.assertIn("same id", qa)
 
     def test_qa_engineer_records_after_only_when_fix_stands(self):
-        qa = (PLUGIN / "agents/qa-engineer.md").read_text()
+        qa = flat((PLUGIN / "agents/qa-engineer.md").read_text())
         self.assertIn("Record `after` only after step 6.6 confirms the fix stays", qa)
-        self.assertIn('--note "reverted: NOT FIXED"', qa)
+        self.assertNotIn('--note "reverted: NOT FIXED"', qa)
+
+    def test_qa_engineer_pairs_every_before_with_one_after(self):
+        qa = flat((PLUGIN / "agents/qa-engineer.md").read_text())
+        self.assertIn("every bug that got a `before` always ends with exactly one `after`", qa)
+        self.assertIn('proof.py add --agent qa-engineer --bug <id> --phase after --kind output --text "NOT FIXED: <reason>"', qa)
 
     def test_qa_engineer_uses_verify_cli_and_feature_map(self):
         qa = (PLUGIN / "agents/qa-engineer.md").read_text()
@@ -106,7 +111,12 @@ class ProofPipelineRunbookTests(unittest.TestCase):
         stage4b = flat(self.runbook.split("## Stage 4b: Explore (optional)", 1)[1].split("### Proof Gate", 1)[0])
         self.assertIn("log `[Orchestrator] Explore: off` and go to the Proof Gate.", stage4b)
         self.assertIn("treat the stage as blocked: keep `Exploratory QA skipped: <its reason>` for the publisher and go to the Proof Gate.", stage4b)
+        self.assertIn("Under `fast`, Stage 4c comes next.", stage4b)
         self.assertNotIn("go to Stage 4c", stage4b)
+
+    def test_stage_4b_revert_records_not_fixed_after(self):
+        stage4b = flat(self.runbook.split("## Stage 4b: Explore (optional)", 1)[1].split("### Proof Gate", 1)[0])
+        self.assertIn('proof.py add --agent qa-engineer --bug <id> --phase after --kind output --text "NOT FIXED: <reason>"', stage4b)
 
     def test_proof_gate_sits_between_explore_and_review(self):
         self.assertIn("### Proof Gate", self.runbook)
@@ -132,6 +142,7 @@ class ProofPipelineRunbookTests(unittest.TestCase):
         bullet = flat(gate.split("- **Bug-pair failure**", 1)[1].split("\n- **", 1)[0])
         self.assertIn("the orchestrator records the missing side", bullet)
         self.assertIn("--phase <side>", bullet)
+        self.assertIn('--phase after --kind output --text "NOT FIXED: <reason>"', bullet)
         self.assertNotIn("tester", bullet)
 
     def test_proof_gate_retries_once_then_stops(self):
@@ -140,15 +151,21 @@ class ProofPipelineRunbookTests(unittest.TestCase):
         self.assertIn("If the second run exits 1, stop the run", gate)
         self.assertIn("tell the user which scenarios lack proof", gate)
         self.assertIn("do not go to Stage 4c", gate)
-        self.assertIn("Under `fast` it is skipped", gate)
+
+    def test_proof_gate_under_fast_runs_only_after_explore_without_design(self):
+        gate = flat(self.runbook.split("### Proof Gate", 1)[1].split("\n## Stage 4c", 1)[0])
+        self.assertIn("Under `fast` it runs only when Stage 4b ran (`--explore`), without `--design`", gate)
+        self.assertIn("only bug pairs and the manifest are checked", gate)
+        self.assertIn("Under `fast` without `--explore` it is skipped", gate)
+        self.assertIn("Under `fast`, run `check` with no `--design`", gate)
 
     def test_pipeline_diagram_shows_proof_gate(self):
         diagram = self.runbook.split("## Pipeline", 1)[1].split("## Profiles", 1)[0]
         self.assertIn("Proof Gate", diagram)
 
-    def test_profiles_table_skips_proof_gate_under_fast(self):
+    def test_profiles_table_proof_gate_under_fast_needs_explore_and_no_design(self):
         profiles = self.runbook.split("## Profiles", 1)[1].split("`fast` is existing tests", 1)[0]
-        self.assertIn("| Proof Gate | - | yes | yes |", profiles)
+        self.assertIn("| Proof Gate | only with `--explore`, no `--design` | yes | yes |", profiles)
 
     def test_boundary_gate_row_follows_implement_and_runs_under_fast(self):
         profiles = self.runbook.split("## Profiles", 1)[1].split("`fast` is existing tests", 1)[0]
@@ -165,6 +182,24 @@ class ProofPipelineRunbookTests(unittest.TestCase):
         self.assertIn("FAIL (cycle < 2)", proof)
         self.assertIn("FAIL (cycle == 2)", proof)
         self.assertIn("ESCALATION", proof)
+        exploring = machine.split("\nEXPLORING ", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("skipped / blocked → PROOF_GATE (skip reason attached)", exploring)
+        self.assertIn("→ PROOF_GATE (report attached)", exploring)
+        self.assertIn("REVIEWING (fast without explore)", machine)
+
+    def test_state_machine_routes_boundary_gate(self):
+        machine = self.runbook.split("## State Machine", 1)[1].split("## Context Engineering Rules", 1)[0]
+        self.assertIn("IMPLEMENTATION   → COMPLETE         → BOUNDARY_GATE(task N)", machine)
+        block = machine.split("\nBOUNDARY_GATE ", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("not set", block)
+        self.assertIn("exit 0", block)
+        self.assertIn("exit 1 (cycle < 2)", block)
+        self.assertIn("IMPLEMENTATION(task N, retry)", block)
+        self.assertIn("exit 1 (cycle == 2)", block)
+        self.assertIn("exit 2", block)
+        self.assertIn("ESCALATION", block)
+        self.assertIn("(fast)", block)
+        self.assertIn("EXPLORING (--explore) | REVIEWING", block)
 
     def test_stage_4_tester_receives_verify_cli_only(self):
         stage4 = self.runbook.split("## Stage 4: QA", 1)[1].split("## Stage 4b", 1)[0]
