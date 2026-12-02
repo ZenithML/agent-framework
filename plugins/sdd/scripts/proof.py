@@ -215,7 +215,9 @@ def cmd_skip(args):
 
 
 def norm(text):
-    return text.strip().lower()
+    """Match key for a scenario title: no Scenario/QA prefix, single spaces, lower case."""
+    text = TITLE_PREFIX.sub("", text.strip(), count=1)
+    return " ".join(text.split()).lower()
 
 
 def qa_titles(text):
@@ -234,7 +236,7 @@ def qa_titles(text):
             break
         m = re.match(r"###\s+(.*)$", line)
         if m:
-            title = TITLE_PREFIX.sub("", m.group(1).strip(), count=1).strip()
+            title = " ".join(TITLE_PREFIX.sub("", m.group(1).strip(), count=1).split())
             if title:
                 titles.append(title)
     return titles
