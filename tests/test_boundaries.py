@@ -629,5 +629,41 @@ class JsonReportTests(RepoCase):
         })
 
 
+class RelativePythonDepthTests(RepoCase):
+    RULE = {"name": "r", "from": ["pkg/sub/**", "pkg/sub/deep/**"], "deny": ["pkg/store**"], "message": "m"}
+
+    def check(self, importer, text, files, expected_line):
+        self.repo({importer: text, **files}, boundaries=[self.RULE])
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn(expected_line, self.lines(proc))
+
+    def test_two_dots_resolves_to_module_file(self):
+        self.check("pkg/sub/a.py", "from ..store import x\n", {"pkg/store.py": ""},
+                   "FAIL: pkg/sub/a.py:1 imports pkg/store.py (r): m")
+
+    def test_two_dots_resolves_to_package_init(self):
+        self.check("pkg/sub/a.py", "from ..store import x\n", {"pkg/store/__init__.py": ""},
+                   "FAIL: pkg/sub/a.py:1 imports pkg/store/__init__.py (r): m")
+
+    def test_two_dots_unresolved_keeps_normalised_path(self):
+        self.check("pkg/sub/a.py", "from ..store import x\n", {}, "FAIL: pkg/sub/a.py:1 imports pkg/store (r): m")
+
+    def test_three_dots_resolves_to_module_file(self):
+        self.check("pkg/sub/deep/a.py", "from ...store import x\n", {"pkg/store.py": ""},
+                   "FAIL: pkg/sub/deep/a.py:1 imports pkg/store.py (r): m")
+
+    def test_three_dots_resolves_to_package_init(self):
+        self.check("pkg/sub/deep/a.py", "from ...store import x\n", {"pkg/store/__init__.py": ""},
+                   "FAIL: pkg/sub/deep/a.py:1 imports pkg/store/__init__.py (r): m")
+
+    def test_three_dots_unresolved_keeps_normalised_path(self):
+        self.check("pkg/sub/deep/a.py", "from ...store import x\n", {}, "FAIL: pkg/sub/deep/a.py:1 imports pkg/store (r): m")
+
+    def test_two_dots_module_with_submodule_path(self):
+        self.check("pkg/sub/a.py", "from ..store.db import x\n", {"pkg/store/db.py": ""},
+                   "FAIL: pkg/sub/a.py:1 imports pkg/store/db.py (r): m")
+
+
 if __name__ == "__main__":
     unittest.main()
