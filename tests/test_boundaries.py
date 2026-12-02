@@ -249,34 +249,67 @@ class ResolutionTests(RepoCase):
         self.assertEqual(proc.returncode, 0, proc.stdout)
 
 
+    def test_tsx_beats_js(self):
+        self.expect_target({"src/store/lib.js": "", "src/store/lib.tsx": ""}, "../store/lib", "src/store/lib.tsx")
+
+    def test_js_beats_mjs(self):
+        self.expect_target({"src/store/lib.mjs": "", "src/store/lib.js": ""}, "../store/lib", "src/store/lib.js")
+
+    def test_jsx_beats_mjs(self):
+        self.expect_target({"src/store/lib.mjs": "", "src/store/lib.jsx": ""}, "../store/lib", "src/store/lib.jsx")
+
+    def test_cjs_is_the_last_js_extension(self):
+        self.expect_target({"src/store/lib.cjs": ""}, "../store/lib", "src/store/lib.cjs")
+
+    def test_index_order_with_several_index_files(self):
+        self.expect_target({"src/store/lib/index.mjs": "", "src/store/lib/index.cjs": "",
+                            "src/store/lib/index.js": ""}, "../store/lib", "src/store/lib/index.js")
+        self.expect_target({"src/store/lib/index.js": "", "src/store/lib/index.tsx": ""}, "../store/lib",
+                           "src/store/lib/index.tsx")
+
+    def test_python_index_file_beats_init(self):
+        files = {"src/ui/a.py": "from store.lib import x\n", "src/store/lib/__init__.py": "",
+                 "src/store/lib/index.py": ""}
+        self.repo(files, boundaries=[PY_RULE], source="src")
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("FAIL: src/ui/a.py:1 imports src/store/lib/index.py (ui-no-store): go through the API",
+                      self.lines(proc))
+
+
 class GlobTests(RepoCase):
-    def flagged(self, from_glob, importer, deny=("src/store/**",)):
+    def exit_code(self, from_glob, importer, deny=("src/store/**",)):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)  # each probe gets its own repo so earlier files cannot leak in
         rule = {"name": "r", "from": [from_glob], "deny": list(deny), "message": "m"}
         self.repo({importer: 'import x from "src/store/db";\n'}, boundaries=[rule])
-        proc = self.gate()
-        return proc.returncode == 1
+        return self.gate().returncode
+
+    def assert_flagged(self, from_glob, importer):
+        self.assertEqual(self.exit_code(from_glob, importer), 1)
+
+    def assert_clean(self, from_glob, importer):
+        self.assertEqual(self.exit_code(from_glob, importer), 0)
 
     def test_star_matches_within_one_segment(self):
-        self.assertTrue(self.flagged("src/*/a.ts", "src/ui/a.ts"))
-        self.assertFalse(self.flagged("src/*/a.ts", "src/ui/deep/a.ts"))
+        self.assert_flagged("src/*/a.ts", "src/ui/a.ts")
+        self.assert_clean("src/*/a.ts", "src/ui/deep/a.ts")
 
     def test_double_star_slash_matches_zero_segments(self):
-        self.assertTrue(self.flagged("src/**/a.ts", "src/a.ts"))
-        self.assertTrue(self.flagged("src/**/a.ts", "src/ui/a.ts"))
-        self.assertTrue(self.flagged("src/**/a.ts", "src/ui/deep/a.ts"))
+        self.assert_flagged("src/**/a.ts", "src/a.ts")
+        self.assert_flagged("src/**/a.ts", "src/ui/a.ts")
+        self.assert_flagged("src/**/a.ts", "src/ui/deep/a.ts")
 
     def test_trailing_double_star_matches_any_depth(self):
-        self.assertTrue(self.flagged("src/ui/**", "src/ui/deep/x/a.ts"))
+        self.assert_flagged("src/ui/**", "src/ui/deep/x/a.ts")
 
     def test_question_mark_matches_one_character(self):
-        self.assertTrue(self.flagged("src/u?/a.ts", "src/ui/a.ts"))
-        self.assertFalse(self.flagged("src/u?/a.ts", "src/uii/a.ts"))
+        self.assert_flagged("src/u?/a.ts", "src/ui/a.ts")
+        self.assert_clean("src/u?/a.ts", "src/uii/a.ts")
 
     def test_globs_are_anchored_at_both_ends(self):
-        self.assertFalse(self.flagged("ui/**", "src/ui/a.ts"))
+        self.assert_clean("ui/**", "src/ui/a.ts")
 
     def test_deny_star_matches_within_one_segment(self):
         rule = {"name": "r", "from": ["src/ui/**"], "deny": ["src/store/*"], "message": "m"}
@@ -385,7 +418,11 @@ class MalformedRuleTests(RepoCase):
         self.check_rejected([rule, dict(rule)], "dup")
 
     def test_boundaries_not_a_list(self):
-        self.check_rejected({"name": "r7"})
+        self.repo({"src/ui/a.ts": 'import x from "../store/db";\n', "src/store/db.ts": ""}, boundaries=None)
+        write(self.root, ".claude/sdd/config.json", json.dumps({"boundaries": {"name": "r7"}}))
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertIn("boundaries must be a list", proc.stderr)
 
 
 class BaselineTests(RepoCase):
@@ -481,6 +518,115 @@ class BaselineTests(RepoCase):
         proc = self.gate()
         self.assertEqual(proc.returncode, 2, proc.stdout)
         self.assertIn("baseline", proc.stderr.lower())
+
+
+class DiscoveryTests(RepoCase):
+    def test_jsx_mjs_cjs_tsx_are_scanned(self):
+        bad = 'import x from "../store/db";\n'
+        self.repo({"src/ui/a.jsx": bad, "src/ui/b.mjs": bad, "src/ui/c.cjs": bad, "src/ui/d.tsx": bad,
+                   "src/store/db.ts": ""})
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        for name in ("a.jsx", "b.mjs", "c.cjs", "d.tsx"):
+            self.assertIn(f"FAIL: src/ui/{name}:1 imports src/store/db.ts (ui-no-store): go through the API",
+                          self.lines(proc))
+        self.assertIn("boundaries: 5 files, 4 failing, 0 allowed, 0 fixed, 0 unreadable", self.lines(proc))
+
+    def test_git_venv_and_venv_folders_are_skipped(self):
+        bad = 'import x from "src/store/db";\n'
+        self.repo({"src/ui/a.ts": bad, "src/store/db.ts": "", ".git/x.ts": bad, ".venv/x.py": bad,
+                   "venv/x.ts": bad})
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual([l for l in self.lines(proc) if l.startswith("FAIL")],
+                         ["FAIL: src/ui/a.ts:1 imports src/store/db (ui-no-store): go through the API"])
+        self.assertIn("boundaries: 2 files, 1 failing, 0 allowed, 0 fixed, 0 unreadable", self.lines(proc))
+
+    def test_non_utf8_file_is_skipped_and_counted_as_unreadable(self):
+        self.repo({"src/store/db.ts": ""})
+        (self.root / "src/ui").mkdir(parents=True)
+        (self.root / "src/ui/a.ts").write_bytes(b'\xff\xfe import x from "../store/db";\n')
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("boundaries: 2 files, 0 failing, 0 allowed, 0 fixed, 1 unreadable", self.lines(proc))
+        proc = self.gate("--json")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["unreadable"], 1)
+        self.assertEqual(report["violations"], [])
+
+
+class ConfigErrorTests(RepoCase):
+    def check_config(self, text, message):
+        write(self.root, ".claude/sdd/config.json", text)
+        write(self.root, "src/ui/a.ts", 'import x from "../store/db";\n')
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertIn(message, proc.stderr)
+
+    def test_config_not_json(self):
+        self.check_config("{not json", "cannot read config")
+
+    def test_config_not_an_object(self):
+        self.check_config("[]", "must be a JSON object")
+
+    def test_source_dir_not_a_string(self):
+        self.check_config(json.dumps({"boundaries": [UI_RULE], "source": {"dir": 5}}), "source.dir must be a string")
+
+
+class CommentAndStringTests(RepoCase):
+    def test_trailing_js_comment_after_import_still_reads_import(self):
+        self.repo({"src/ui/a.ts": 'import x from "../store/db" // note\n', "src/store/db.ts": ""})
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn(FAIL_DB, self.lines(proc))
+
+    def test_double_slash_inside_string_is_not_a_comment(self):
+        rule = {"name": "r", "from": ["src/ui/**"], "deny": ["http://*"], "message": "m"}
+        self.repo({"src/ui/a.ts": 'import x from "http://x";\n'}, boundaries=[rule])
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("FAIL: src/ui/a.ts:1 imports http://x (r): m", self.lines(proc))
+
+    def test_trailing_python_comment_after_import_still_reads_import(self):
+        files = {"src/ui/a.py": "import os.path  # note\n", "src/store/db.py": "", "src/ui/x.py": ""}
+        self.repo(files, boundaries=[PY_RULE], source="src")
+        proc = self.gate()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("FAIL: src/ui/a.py:1 imports os.path (ui-no-store): go through the API", self.lines(proc))
+
+
+class JsonReportTests(RepoCase):
+    def test_no_rules_json_payload(self):
+        self.repo({"src/ui/a.ts": 'import x from "../store/db";\n'}, boundaries=None)
+        proc = self.gate("--json")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(json.loads(proc.stdout), {"violations": [], "fixed": [], "files": 0, "unreadable": 0})
+
+    def test_allowed_violation_has_allowed_true(self):
+        self.repo({"src/ui/a.ts": 'import x from "../store/db";\n', "src/store/db.ts": ""})
+        self.assertEqual(self.gate("--write-baseline").returncode, 0)
+        proc = self.gate("--json")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["violations"], [{
+            "rule": "ui-no-store", "file": "src/ui/a.ts", "line": 1, "target": "src/store/db.ts",
+            "message": "go through the API", "allowed": True,
+        }])
+        self.assertEqual(report["fixed"], [])
+
+    def test_fixed_list_shape_in_json(self):
+        self.repo({"src/ui/a.ts": 'import x from "../store/db";\n', "src/store/db.ts": ""})
+        self.assertEqual(self.gate("--write-baseline").returncode, 0)
+        write(self.root, "src/ui/a.ts", "export const a = 1;\n")
+        proc = self.gate("--json")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(json.loads(proc.stdout), {
+            "violations": [],
+            "fixed": [{"rule": "ui-no-store", "file": "src/ui/a.ts", "target": "src/store/db.ts"}],
+            "files": 2,
+            "unreadable": 0,
+        })
 
 
 if __name__ == "__main__":
