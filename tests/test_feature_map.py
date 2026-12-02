@@ -182,6 +182,63 @@ class FeatureMapCheckTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("OK: 1 features", proc.stdout)
 
+    def test_empty_feature_reach_or_drive_cell_fails(self):
+        self.write("src/a.py", "")
+        for column, bad in [("Feature", "|  | /login | `app open` | `src/a.py` |"),
+                            ("Reach", "| Login |  | `app open` | `src/a.py` |"),
+                            ("Drive", "| Login | /login |  | `src/a.py` |")]:
+            with self.subTest(column=column):
+                self.write(".claude/verify/feature-map.md", HEADER + bad + "\n")
+                proc = self.check()
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                lines = self.fail_lines(proc)
+                self.assertEqual(len(lines), 1, proc.stdout)
+                self.assertIn(".claude/verify/feature-map.md:3", lines[0])
+
+    def test_empty_backticked_path_fails(self):
+        self.write("src/a.py", "")
+        self.write(".claude/verify/feature-map.md", HEADER + row("Empty", "``"))
+        proc = self.check()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        lines = self.fail_lines(proc)
+        self.assertEqual(len(lines), 1, proc.stdout)
+        self.assertIn("Empty", lines[0])
+
+    def test_row_with_too_many_cells_fails_naming_the_row(self):
+        self.write("src/a.py", "")
+        self.write(".claude/verify/feature-map.md",
+                   HEADER + "| Crowded | /login | `app open` | `src/a.py` | extra |\n")
+        proc = self.check()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        lines = self.fail_lines(proc)
+        self.assertEqual(len(lines), 1, proc.stdout)
+        self.assertIn('feature "Crowded"', lines[0])
+        self.assertIn(".claude/verify/feature-map.md:3", lines[0])
+
+    def test_question_mark_and_bracket_paths_are_not_paths(self):
+        self.write("src/a.py", "")
+        for glob in ["src/a?.py", "src/[ab].py"]:
+            with self.subTest(glob=glob):
+                self.write(".claude/verify/feature-map.md", HEADER + row("Globby", f"`{glob}`"))
+                proc = self.check()
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                lines = self.fail_lines(proc)
+                self.assertEqual(len(lines), 1, proc.stdout)
+                self.assertIn("is a glob, not a path", lines[0])
+
+    def test_only_first_table_is_checked(self):
+        self.write("src/a.py", "")
+        self.write(".claude/verify/feature-map.md",
+                   HEADER + row("Login", "`src/a.py`") + "\nNotes.\n\n"
+                   + "| Other | Table | Here | `src/gone.py` |\n|---|---|---|---|\n")
+        proc = self.check()
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("OK: 1 features", proc.stdout)
+
+    def test_no_subcommand_is_usage_error(self):
+        proc = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+
     def test_help_exits_zero(self):
         proc = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0)
