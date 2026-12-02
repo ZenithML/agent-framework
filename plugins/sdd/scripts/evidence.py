@@ -22,7 +22,8 @@ Usage:
                        [--max-metric-regression PCT] [--md FILE] [--json]
 Exit:  0 pass, 1 regression (compare) or a check that could not run (snapshot), 2 usage.
 
-Commands come from `commands.<name>` in the config. A `{changed_files}` placeholder (used by
+Checks: typecheck, lint, build, test, coverage, mutate, bench, verify (`commands.verify` runs the
+change end to end). Commands come from `commands.<name>` in the config. A `{changed_files}` placeholder (used by
 `commands.mutate`) is filled with --paths; without --paths that command is skipped and noted.
 `commands.bench` runs --bench-runs times (default 5) and records the median wall time.
 --metric-cmd runs an extra command only for the `METRIC` lines it prints (for example a count of
@@ -43,7 +44,7 @@ import time
 from pathlib import Path
 
 VERSION = 1
-CHECKS = ["typecheck", "lint", "build", "test", "coverage", "mutate", "bench"]
+CHECKS = ["typecheck", "lint", "build", "test", "coverage", "mutate", "bench", "verify"]
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 METRIC = re.compile(r"^\s*METRIC\s+([A-Za-z0-9_.:-]+)\s*=\s*(-?\d+(?:\.\d+)?)", re.M)
 SKIP_DIRS = {".git", "node_modules", "dist", "build", "__pycache__", ".venv", "venv", ".next",
