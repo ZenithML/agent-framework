@@ -72,6 +72,8 @@ class CreatePrTests(unittest.TestCase):
             "stop and ask",
             "Medium and low findings go to Review notes",
             "The review is not repeated after later fix commits",
+            "then `gate-review.py .review/findings.json` and read its verdict",
+            "goes to the orchestrator, which routes it to the executor",
         ]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, t)
