@@ -29,6 +29,7 @@
 | refactoring: `/sdd:productionize`, `/sdd:migrate`, executor `characterize`/`tidy`, `evidence.py` (0.21.0) | [`requirements.md`](specs/refactoring/requirements.md), [`design.md`](specs/refactoring/design.md), [`tasks.md`](specs/refactoring/tasks.md) | Approved |
 | ship-orchestration: inline /ship, planning and publishing in the calling session (0.15.0, 0.16.0; architect mode removed in 0.19.0) | [`requirements.md`](specs/ship-orchestration/requirements.md), [`design.md`](specs/ship-orchestration/design.md), [`tasks.md`](specs/ship-orchestration/tasks.md) | Approved |
 | flat-skill-prefix: `sdd-`/`render-` prefix for flat-installed skills, with upgrade migration (0.20.0) | [`requirements.md`](specs/flat-skill-prefix/requirements.md), [`design.md`](specs/flat-skill-prefix/design.md), [`tasks.md`](specs/flat-skill-prefix/tasks.md) | Approved |
+| proof-and-checks: proof record and gate, boundary gate, `/sdd:codify` with recall, `/sdd:verify-kit` (0.22.0) | [`requirements.md`](specs/proof-and-checks/requirements.md), [`design.md`](specs/proof-and-checks/design.md), [`tasks.md`](specs/proof-and-checks/tasks.md) | Review |
 
 ## Research
 

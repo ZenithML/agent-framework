@@ -70,7 +70,8 @@ it; give agents one reusable verification tool and a feature map.
   free number after the highest existing id, zero-padded to three digits (`P001`), allocated while
   holding a lock file `.review/proof/.lock`. The file name slug is the scenario lower-cased, with
   every run of characters other than `a-z0-9` replaced by `-`, trimmed of `-`, cut to 40
-  characters. `bug` and `agent` are free non-empty strings.
+  characters, or `entry` when that leaves nothing. A file with no extension keeps none. `bug`
+  and `agent` are free non-empty strings.
 - **QA scenario title.** In design.md, the text of each `###` heading under the `## QA Scenarios`
   heading (up to the next `##`), with a leading `Scenario <n>:` or `QA<n>:` prefix and
   surrounding whitespace removed. A manifest entry matches when its `scenario` equals the title,
