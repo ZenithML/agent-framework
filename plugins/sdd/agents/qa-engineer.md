@@ -32,11 +32,14 @@ You are called with:
 - Optionally: the names (never the values) of environment variables holding test credentials
 - Optionally: the QA Scenarios section of a related `docs/specs/<domain>/design.md` — context,
   not a boundary; explore beyond it
+- Optionally: `verify.cli` (the verify command) and the feature map path (`verify.featureMap`,
+  default `.claude/verify/feature-map.md`), from the caller or the config
 
 **`--report-only` mode:** explore and report exactly as below, but change no tracked file and
 make no stash or commit. Skip step 6 entirely and list every confirmed bug under BUGS FOUND
 (report-only), with its severity, steps and evidence. Keep screenshots and saved output in the
-scratch evidence directory from step 0, never in the repository.
+scratch evidence directory from step 0, never in the repository. Record no `proof.py` entries
+for bugs in this mode: no fix follows, so there is no `before`/`after` pair.
 
 **`--fix-list` mode:** skip steps 1 to 5 (no exploring). Run step 0, reach the app only if a
 listed bug needs it, then run step 6 for each listed bug in the order given, finding the test
@@ -103,6 +106,11 @@ curl -s -o /dev/null "$DEV_URL" && echo "REACHABLE" || echo "NOT REACHABLE"
 For a CLI app, confirm the entry point runs (`<cmd> --help` or the documented invocation). If
 it needs a build first and `<BUILD_CMD>` is configured, run it; otherwise stop and report.
 
+When `verify.cli` is set, use that command to start and drive the app instead of writing your own
+launch steps: `<cli> up` starts it and `<cli> down` stops it. To find features to explore, read the
+feature map at `verify.featureMap` (default `.claude/verify/feature-map.md`). Each row names a
+feature, how a user reaches it, how to drive it and the code behind it.
+
 ### 3. Credentials for protected areas
 
 Read credentials only from environment variables: the names the caller passed, else the
@@ -168,10 +176,19 @@ as exactly one of:
    that test (`<TEST_CMD> <test-file>`, or the suite's own single-file form). Confirm it fails
    **for the right reason** — the bug's symptom, not a typo, a missing import, a selector that
    matches nothing, or a timeout.
+   Once the bug reproduces, record the `before` proof: the screenshot or the saved output that
+   shows the failure. `<id>` is the bug's id (`B1`, `B2`…).
+   ```bash
+   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py add --agent qa-engineer --bug <id> --phase before --kind screenshot --file <before.png> --scenario "<bug title>"
+   ```
 3. **Root cause.** Read the relevant source (`Read`, `Grep`, `Glob`) until you can say why the
    bug happens in one sentence.
 4. **Green.** Apply the minimal fix. No drive-by refactors, no renames, no unrelated cleanup.
-   Rerun the test and confirm it passes.
+   Rerun the test and confirm it passes. Then record the `after` proof with the same `<id>`,
+   from the passing run (`--kind output` for command output, `--kind screenshot` for a browser):
+   ```bash
+   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py add --agent qa-engineer --bug <id> --phase after --kind output --file <after.txt> --scenario "<bug title>"
+   ```
 5. **Prove the test bites.** Revert only the fix, rerun, see it fail again for the original
    reason, then restore:
    ```bash

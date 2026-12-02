@@ -94,6 +94,10 @@ If a template is found, its headings are the description's headings, in its orde
 - [ ] Build: <not run — reason>
 - [ ] Manual / QA: <scenarios run, or why not>
 
+## Proof
+
+<The output of `proof.py list --md`, unchanged.>
+
 ## Review notes
 
 <Where to start reading, the risky parts, anything you are unsure about.>
@@ -119,6 +123,7 @@ If a template is found, its headings are the description's headings, in its orde
 | Testing | the test, lint, typecheck and build results from this run, and the QA Scenarios in `design.md` that were exercised |
 | Review notes | design decisions in `design.md` a reviewer should check first, and anything the critic flagged |
 | Exploratory QA (only when `--explore` was on; under Testing in a repo template) | the Stage 4b report (bugs fixed with their tests, friction noted, not fixed and why), or the skip reason |
+| Proof | the output of `proof.py list --md`, pasted unchanged; it prints the skip reason when proof was skipped |
 | Deploy notes | migrations, config or env changes, and breaking changes in the diff |
 | Related | `Closes #N` for each issue in `tasks.md`, the spec path, and overlapping open PRs |
 
