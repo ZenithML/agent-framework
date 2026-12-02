@@ -174,20 +174,25 @@ def cmd_add(args):
             if not value.strip():
                 raise UsageError(f"--{field} must not be empty")
             optional[field] = value.strip()
+    if (args.text is not None or args.stdin) and args.kind != "output":
+        raise UsageError("--text and --stdin need --kind output")
     data, ext = read_source(args)
     proof_dir = store_dir(args.root)
-    with locked(proof_dir):
-        ensure_store(proof_dir)
-        manifest = load_manifest_strict(proof_dir / "manifest.json")
-        entry_id = next_id(manifest["entries"])
-        name = f"{entry_id}-{slugify(scenario)}-{args.phase}{ext}"
-        (proof_dir / name).write_bytes(data)
-        entry = {"id": entry_id, "scenario": scenario, "kind": args.kind, "phase": args.phase,
-                 "file": name, "created": utc_now()}
-        entry.update(optional)
-        manifest["entries"].append(entry)
-        manifest["skipped"] = None  # proof now exists
-        save_manifest(proof_dir, manifest)
+    try:
+        with locked(proof_dir):
+            ensure_store(proof_dir)
+            manifest = load_manifest_strict(proof_dir / "manifest.json")
+            entry_id = next_id(manifest["entries"])
+            name = f"{entry_id}-{slugify(scenario)}-{args.phase}{ext}"
+            (proof_dir / name).write_bytes(data)
+            entry = {"id": entry_id, "scenario": scenario, "kind": args.kind, "phase": args.phase,
+                     "file": name, "created": utc_now()}
+            entry.update(optional)
+            manifest["entries"].append(entry)
+            manifest["skipped"] = None  # proof now exists
+            save_manifest(proof_dir, manifest)
+    except OSError as exc:
+        raise UsageError(f"cannot write proof under {proof_dir}: {exc}")
     print(f"{entry_id}: {name}")
     return 0
 
@@ -197,11 +202,14 @@ def cmd_skip(args):
     if not reason:
         raise UsageError("--reason must not be empty")
     proof_dir = store_dir(args.root)
-    with locked(proof_dir):
-        ensure_store(proof_dir)
-        manifest = load_manifest_strict(proof_dir / "manifest.json")
-        manifest["skipped"] = reason
-        save_manifest(proof_dir, manifest)
+    try:
+        with locked(proof_dir):
+            ensure_store(proof_dir)
+            manifest = load_manifest_strict(proof_dir / "manifest.json")
+            manifest["skipped"] = reason
+            save_manifest(proof_dir, manifest)
+    except OSError as exc:
+        raise UsageError(f"cannot write proof under {proof_dir}: {exc}")
     print(f"skipped: {reason}")
     return 0
 
@@ -277,6 +285,8 @@ def manifest_problems(data, proof_dir):
                 problems.append(f"{label}: file must be a name inside .review/proof/: {f!r}")
             elif not (proof_dir / f).is_file():
                 problems.append(f"{label}: file is missing: {f}")
+            elif (proof_dir / f).stat().st_size == 0:
+                problems.append(f"{label}: file is empty: {f}")
         if "bug" in e:
             bug = e["bug"]
             if not (isinstance(bug, str) and bug.strip()):
@@ -301,20 +311,20 @@ def coverage_problems(design, entries):
         return ["design has no ## QA Scenarios heading"]
     covered = {norm(e["scenario"]) for e in entries
                if isinstance(e, dict) and isinstance(e.get("scenario"), str)}
-    return [f"no proof for QA scenario: {t}" for t in titles if norm(t) not in covered]
+    return [f'no proof for QA scenario "{t}"' for t in titles if norm(t) not in covered]
 
 
 def cmd_check(args):
     proof_dir = store_dir(args.root)
     path = proof_dir / "manifest.json"
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            print("FAIL: manifest is not valid JSON")
-            return 1
-    else:
-        data = empty_manifest()
+    if not path.exists():
+        print(f"FAIL: no manifest at {path}")
+        return 1
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        print("FAIL: manifest is not valid JSON")
+        return 1
     problems = manifest_problems(data, proof_dir)
     entries = data.get("entries") if isinstance(data, dict) else None
     entries = entries if isinstance(entries, list) else []
@@ -345,10 +355,10 @@ def cmd_list(args):
     if not entries and not m.get("skipped"):
         lines.append("No proof recorded.")
     if args.md and entries:
-        lines.append("| ID | Scenario | Kind | Phase | Bug | File | Note |")
-        lines.append("|---|---|---|---|---|---|---|")
+        lines.append("| Scenario | Kind | Phase | Bug | File | Note |")
+        lines.append("|---|---|---|---|---|---|")
         for e in entries:
-            cells = [e.get(k) for k in ("id", "scenario", "kind", "phase", "bug", "file", "note")]
+            cells = [e.get(k) for k in ("scenario", "kind", "phase", "bug", "file", "note")]
             lines.append("| " + " | ".join(md_cell(c) for c in cells) + " |")
     elif entries:
         for e in entries:
