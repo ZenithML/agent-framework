@@ -38,10 +38,31 @@ class ProofPipelineRoleTests(unittest.TestCase):
             self.assertNotIn(banned, tools)
         self.assertIn("Bash", tools)
 
+    def test_tester_never_mentions_feature_map(self):
+        tester = (PLUGIN / "agents/tester.md").read_text()
+        self.assertNotIn("featureMap", tester)
+        self.assertNotIn("feature map", tester.lower())
+
+    def test_tester_non_ui_path_records_command_output(self):
+        tester = (PLUGIN / "agents/tester.md").read_text()
+        non_ui = tester.split("## For Non-UI Features", 1)[1].split("## Constraints", 1)[0]
+        self.assertIn('proof.py add --agent tester --kind output --scenario "<title>" --stdin', non_ui)
+
     def test_qa_engineer_records_before_and_after_per_bug(self):
         qa = (PLUGIN / "agents/qa-engineer.md").read_text()
         self.assertIn("proof.py add --agent qa-engineer --bug <id> --phase before", qa)
-        self.assertIn("--phase after", qa)
+        self.assertIn("proof.py add --agent qa-engineer --bug <id> --phase after", qa)
+
+    def test_qa_engineer_numbers_bugs_in_order_found(self):
+        qa = (PLUGIN / "agents/qa-engineer.md").read_text()
+        self.assertIn("number bugs B1, B2", qa)
+        self.assertIn("in the order found", qa)
+        self.assertIn("same id", qa)
+
+    def test_qa_engineer_records_after_only_when_fix_stands(self):
+        qa = (PLUGIN / "agents/qa-engineer.md").read_text()
+        self.assertIn("record `after` only after step 6.6 confirms the fix stays", qa)
+        self.assertIn('--note "reverted: NOT FIXED"', qa)
 
     def test_qa_engineer_uses_verify_cli_and_feature_map(self):
         qa = (PLUGIN / "agents/qa-engineer.md").read_text()
@@ -55,6 +76,15 @@ class ProofPipelineRoleTests(unittest.TestCase):
         self.assertIn("proof.py list --md", publisher)
         self.assertIn("skip reason", publisher)
 
+    def test_publisher_uses_full_list_command_and_exempts_proof_from_skipping(self):
+        publisher = (PLUGIN / "agents/publisher.md").read_text()
+        self.assertIn("python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md", publisher)
+        self.assertIn("under Testing", publisher)
+        self.assertIn("no Proof heading", publisher)
+        self.assertIn("always included", publisher)
+        self.assertIn('"No proof recorded."', publisher)
+        self.assertIn('"Proof skipped: ..."', publisher)
+
 
 class ProofPipelineRunbookTests(unittest.TestCase):
     def setUp(self):
@@ -65,23 +95,46 @@ class ProofPipelineRunbookTests(unittest.TestCase):
         self.assertIn("gate-boundaries.py", stage3)
         self.assertIn("`boundaries`", stage3)
         self.assertIn("like a red test", stage3)
+        self.assertIn("an exit 1 goes back to the executor, max 2 cycles, then escalate.", stage3)
+
+    def test_stage_4b_skip_and_blocked_paths_go_to_proof_gate(self):
+        stage4b = self.runbook.split("## Stage 4b: Explore (optional)", 1)[1].split("### Proof Gate", 1)[0]
+        self.assertIn("log `[Orchestrator] Explore: off` and go to the Proof Gate.", stage4b)
+        self.assertIn("treat the stage as blocked: keep `Exploratory QA skipped: <its reason>` for the publisher and go to the Proof Gate.", stage4b)
+        self.assertNotIn("go to Stage 4c", stage4b)
 
     def test_proof_gate_sits_between_explore_and_review(self):
         self.assertIn("### Proof Gate", self.runbook)
         self.assertLess(self.runbook.index("## Stage 4b"), self.runbook.index("### Proof Gate"))
         self.assertLess(self.runbook.index("### Proof Gate"), self.runbook.index("## Stage 4c"))
 
-    def test_proof_gate_routing_and_retry(self):
+    def test_proof_gate_skip_comes_before_check(self):
         gate = self.runbook.split("### Proof Gate", 1)[1].split("\n## Stage 4c", 1)[0]
-        self.assertIn("proof.py check --design docs/specs/<domain>/design.md", gate)
         self.assertIn('proof.py skip --reason "<reason>"', gate)
-        self.assertIn("QA Scenarios", gate)
-        self.assertIn("tester", gate)
-        self.assertIn("orchestrator", gate)
-        self.assertIn("FAIL:", gate)
-        self.assertIn("once", gate)
-        self.assertIn("lack proof", gate)
-        self.assertIn("fast", gate)
+        self.assertIn("proof.py check --design docs/specs/<domain>/design.md", gate)
+        self.assertLess(gate.index('proof.py skip --reason "<reason>"'), gate.index("proof.py check --design"))
+        self.assertIn("prints `SKIPPED: <reason>` and exits 0", gate)
+
+    def test_proof_gate_routes_scenario_failures_to_tester(self):
+        gate = self.runbook.split("### Proof Gate", 1)[1].split("\n## Stage 4c", 1)[0]
+        bullet = gate.split("- **Scenario failure**", 1)[1].split("\n- **", 1)[0]
+        self.assertIn("back to the `tester`", bullet)
+        self.assertIn('proof.py add --agent tester --scenario "<exact QA scenario title>"', bullet)
+        self.assertNotIn("orchestrator", bullet)
+
+    def test_proof_gate_routes_bug_pair_failures_to_orchestrator(self):
+        gate = self.runbook.split("### Proof Gate", 1)[1].split("\n## Stage 4c", 1)[0]
+        bullet = gate.split("- **Bug-pair failure**", 1)[1].split("\n- **", 1)[0]
+        self.assertIn("the orchestrator records the missing side", bullet)
+        self.assertIn("--phase <side>", bullet)
+        self.assertNotIn("tester", bullet)
+
+    def test_proof_gate_retries_once_then_stops(self):
+        gate = self.runbook.split("### Proof Gate", 1)[1].split("\n## Stage 4c", 1)[0]
+        self.assertIn("The gate gets one retry: if the second run exits 1, stop the run.", gate)
+        self.assertIn("tell the user which scenarios lack proof", gate)
+        self.assertIn("do not go to Stage 4c", gate)
+        self.assertIn("Under `fast` it is skipped", gate)
 
     def test_pipeline_diagram_shows_proof_gate(self):
         diagram = self.runbook.split("## Pipeline", 1)[1].split("## Profiles", 1)[0]
@@ -90,6 +143,14 @@ class ProofPipelineRunbookTests(unittest.TestCase):
     def test_profiles_table_skips_proof_gate_under_fast(self):
         profiles = self.runbook.split("## Profiles", 1)[1].split("`fast` is existing tests", 1)[0]
         self.assertIn("| Proof Gate | - | yes | yes |", profiles)
+
+    def test_boundary_gate_row_follows_implement_and_runs_under_fast(self):
+        profiles = self.runbook.split("## Profiles", 1)[1].split("`fast` is existing tests", 1)[0]
+        self.assertIn("| Boundary Gate | when `boundaries` is set, after `<TEST_CMD>` |", profiles)
+        self.assertLess(profiles.index("| 3 Implement |"), profiles.index("| Boundary Gate |"))
+        self.assertLess(profiles.index("| Boundary Gate |"), profiles.index("| Mutation Gate |"))
+        fast_para = self.runbook.split("`fast` is existing tests", 1)[1].split("Explicit flags", 1)[0]
+        self.assertIn("gate-boundaries.py", fast_para)
 
     def test_state_machine_routes_proof_gate(self):
         machine = self.runbook.split("## State Machine", 1)[1].split("## Context Engineering Rules", 1)[0]
