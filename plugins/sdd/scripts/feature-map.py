@@ -84,6 +84,10 @@ def check_map(root, rel, text):
         if len(cells) != len(COLUMNS):
             problems.append(f"FAIL: {where}: expected {len(COLUMNS)} cells, found {len(cells)}")
             continue
+        empty = [column for column, cell in zip(COLUMNS, cells) if not cell]
+        if empty:
+            problems.append(f"FAIL: {where}: empty {', '.join(empty)} cell")
+            continue
         paths = [p.strip() for p in BACKTICKED.findall(cells[3])]
         if not paths or not all(paths):
             problems.append(f"FAIL: {where}: Code has no backticked path")
