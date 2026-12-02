@@ -163,6 +163,11 @@ class ProofPipelineRunbookTests(unittest.TestCase):
         diagram = self.runbook.split("## Pipeline", 1)[1].split("## Profiles", 1)[0]
         self.assertIn("Proof Gate", diagram)
 
+    def test_pipeline_diagram_matches_profiles_for_explore_and_proof_gate(self):
+        diagram = self.runbook.split("## Pipeline", 1)[1].split("## Profiles", 1)[0]
+        self.assertIn("Stage 4b: Explore → qa-engineer (once; standard and strict, fast only with --explore)", diagram)
+        self.assertIn("Proof Gate → proof.py check (standard, strict: with --design; fast: only after 4b, without --design)", diagram)
+
     def test_profiles_table_proof_gate_under_fast_needs_explore_and_no_design(self):
         profiles = self.runbook.split("## Profiles", 1)[1].split("`fast` is existing tests", 1)[0]
         self.assertIn("| Proof Gate | only with `--explore`, no `--design` | yes | yes |", profiles)
@@ -198,8 +203,10 @@ class ProofPipelineRunbookTests(unittest.TestCase):
         self.assertIn("exit 1 (cycle == 2)", block)
         self.assertIn("exit 2", block)
         self.assertIn("ESCALATION", block)
-        self.assertIn("(fast)", block)
-        self.assertIn("EXPLORING (--explore) | REVIEWING", block)
+        self.assertIn("BOUNDARY_GATE (standard, strict)", block)
+        self.assertIn("BOUNDARY_GATE (fast) → not set or exit 0 → EXPLORING (--explore) | REVIEWING", block)
+        self.assertIn("(fast) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)", block)
+        self.assertIn("(fast) → exit 1 (cycle == 2) or exit 2 → ESCALATION", block)
 
     def test_stage_4_tester_receives_verify_cli_only(self):
         stage4 = self.runbook.split("## Stage 4: QA", 1)[1].split("## Stage 4b", 1)[0]
