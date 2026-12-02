@@ -71,9 +71,9 @@ Stage 3: Implement → executor (per task)         → strict: Prosecutor (faili
          Code Critique → critic (code context)   → PASS / REVISE
          ↓
 Stage 4: QA      → tester (per task)             → PASS / FAIL
-Stage 4b: Explore → qa-engineer (once; standard and strict) → fixes + friction report
+Stage 4b: Explore → qa-engineer (once; standard and strict, fast only with --explore) → fixes + friction report
          ↓
-         Proof Gate → proof.py check --design (standard, strict) → missing proof back to tester, once
+         Proof Gate → proof.py check (standard, strict: with --design; fast: only after 4b, without --design) → missing proof back to tester, once
 Stage 4c: Review → /sdd:review-diff + scripts/gate-review.py → proof-of-bug findings, two passes at most
 Stage 5: Publish → publisher*                    → docs verified, PR opened, CI passing
 ```
@@ -516,13 +516,13 @@ DESIGN_GATE      → exit 0           → IMPLEMENTATION(task 0)
 IMPLEMENTATION   → COMPLETE         → BOUNDARY_GATE(task N)
                  → DESIGN_GAP       → SPEC or PLANNING (targeted revision)
 
-BOUNDARY_GATE    → not set            → CODE_CRITIQUE(task N)
-                 → exit 0             → CODE_CRITIQUE(task N)
+BOUNDARY_GATE (standard, strict) → not set or exit 0 → CODE_CRITIQUE(task N)
                  → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
                  → exit 1 (cycle == 2) → ESCALATION
-                 → exit 2             → ESCALATION
-                 (fast) exit 0       → EXPLORING (--explore) | REVIEWING
-                 (fast) exit 1       → IMPLEMENTATION(task N, retry), then ESCALATION at cycle 2
+                 → exit 2 → ESCALATION
+BOUNDARY_GATE (fast) → not set or exit 0 → EXPLORING (--explore) | REVIEWING
+                 (fast) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
+                 (fast) → exit 1 (cycle == 2) or exit 2 → ESCALATION
 
 CODE_CRITIQUE    → PASS             → QA(task N)
                  → REVISE (cycle<2) → IMPLEMENTATION(task N, retry)

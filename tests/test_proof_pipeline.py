@@ -203,8 +203,8 @@ class ProofPipelineRunbookTests(unittest.TestCase):
         self.assertIn("exit 1 (cycle == 2)", block)
         self.assertIn("exit 2", block)
         self.assertIn("ESCALATION", block)
-        self.assertIn("BOUNDARY_GATE (standard, strict)", block)
-        self.assertIn("BOUNDARY_GATE (fast) → not set or exit 0 → EXPLORING (--explore) | REVIEWING", block)
+        self.assertIn("BOUNDARY_GATE (standard, strict) → not set or exit 0 → CODE_CRITIQUE(task N)", machine)
+        self.assertIn("BOUNDARY_GATE (fast) → not set or exit 0 → EXPLORING (--explore) | REVIEWING", machine)
         self.assertIn("(fast) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)", block)
         self.assertIn("(fast) → exit 1 (cycle == 2) or exit 2 → ESCALATION", block)
 
