@@ -216,9 +216,12 @@ commit, and CI to fail when that record is missing a stage or is out of date.
 As a maintainer, I want the rule that keeps the Defender away from the Prosecutor's tests enforced
 by a script, and a second opinion from another model family when I ask for one.
 
-- **VI-4.1** Given `--tests-commit C`, When `gate-tests.py readonly` runs, Then it fails once for
-  each file added or modified in C that `git diff --name-status -M C HEAD` shows as modified,
-  deleted or renamed.
+- **VI-4.1** Given `--tests-commit C` (repeatable, one per task's Prosecutor commit), When
+  `gate-tests.py readonly` runs, Then it fails once for each file added or modified in C that
+  `git diff --name-status -M C HEAD` shows as deleted or renamed, or as modified with at least one
+  line removed or changed (`git diff C HEAD -- <file>` has a `-` line). A modification that only
+  adds lines, such as a kill-mutant or regression test appended later, passes; skip markers in
+  those added lines are still caught (VI-4.2).
 - **VI-4.2** Then it also fails once for each line added in `C..HEAD` to a test file that matches a
   skip marker: `.skip(`, `xit(`, `xdescribe(`, `xtest(`, `@pytest.mark.skip`, `pytest.skip(`,
   `@unittest.skip`, `.skipTest(`, `t.Skip(`, `@Disabled`, `@Ignore`, `#[ignore]`. A marker matches
@@ -229,7 +232,9 @@ by a script, and a second opinion from another model family when I ask for one.
 - **VI-4.4 (pipeline)** Under `strict`, the ship runbook runs `readonly` after each Defender and
   `kill-mutant` commit and records it as `tests-readonly`; exit 1 goes back to the executor once,
   then escalates.
-- **VI-4.5** Given `review.secondOpinion.command` and the diff base, When `second-opinion.py run
+- **VI-4.5** Given a findings file whose `pass_mode` is `verification`, Then `second-opinion.py`
+  prints `SKIPPED: second opinion runs on the audit pass only`, exits 0 and leaves the file
+  unchanged. Given `review.secondOpinion.command` and the diff base, When `second-opinion.py run
   --base B` runs, Then it writes the prompt (review rules plus `git diff B...HEAD`) to
   `.review/second-opinion/prompt.md`, runs the command with the prompt on stdin, and takes the
   first JSON object in stdout that has a `findings` list.
@@ -241,8 +246,8 @@ by a script, and a second opinion from another model family when I ask for one.
 - **VI-4.7** Given the command is unset, exits non-zero, times out (`review.secondOpinion.timeout`,
   default 600 seconds) or prints no JSON object with a `findings` list, Then `.review/findings.json`
   is unchanged, it prints `SKIPPED: <reason>` and exits 0.
-- **VI-4.8 (pipeline)** `/sdd:review-diff` runs `second-opinion.py` after its own pass under
-  `strict` or with `--second-opinion`, then records `review-second` as `ran` or `skipped` with the
+- **VI-4.8 (pipeline)** `/sdd:review-diff` runs `second-opinion.py` after its own audit pass (pass
+  1 only, never the verification pass) under `strict` or with `--second-opinion`, then records `review-second` as `ran` or `skipped` with the
   printed reason. `gate-review.py` then runs as today.
 
 ### Story 5: Learning from escapes
