@@ -272,7 +272,7 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 | Escapes trace a fix to its origin; Escape tags and spec origins; Old or missing origins; Test-only fix is not an escape; Escapes reject a missing branch | `escapes.py` | VI-5.1 to VI-5.6 |
 | Pipeline text wires the gates | runbook, ship, create-pr, publisher, review-diff, codify, sdd-init | VI-1.8, VI-2.8, VI-3.9, VI-4.4, VI-4.8, VI-5.7 |
 
-### QA Scenarios
+## QA Scenarios
 
 - **QA 1: Readiness in a bare repo.** In a temporary git repo with `{"commands": {"test": "true"}}`, run `gate-readiness.py --profile strict`; see the FAIL line for mutation and exit 1. Add `commands.mutate` and see exit 0.
 - **QA 2: An unrun test is caught.** In a temporary Python repo with `commands.test` set to `python3 -m unittest discover -s tests`, snapshot, add `tests/test_new.py` in a directory the command does not discover (`other/test_new.py`), snapshot again, run `gate-tests.py ran --added other/test_new.py`; see FAIL. Move it into `tests/`, snapshot, and see OK.
