@@ -592,5 +592,42 @@ class WindowTests(Base):
         self.assertTrue(self.report().startswith("1 fixes;"))
 
 
+
+class DefaultTestPatternTests(Base):
+    def test_fix_touching_only_a_spec_file_is_not_an_escape(self):
+        self.init_repo()
+        self.commit("feat: add cart (#3)", {"src/cart.ts": "cart = 1\n"}, ago(5))
+        self.commit("fix: correct the cart spec assertion", {"src/cart.spec.ts": "expect(1)\n"},
+                    ago(2))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(data["escapes"], [])
+
+    def test_spec_file_with_code_change_is_adds_test(self):
+        self.init_repo()
+        self.commit("feat: add cart (#3)", {"src/cart.ts": "cart = 1\n"}, ago(5))
+        self.commit("fix(cart): total", {
+            "src/cart.ts": "cart = 2\n",
+            "src/cart.spec.ts": "expect(2)\n",
+        }, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(data["escapes"][0]["tags"], ["adds-test"])
+
+    def test_pycache_test_named_file_is_not_a_test(self):
+        self.init_repo()
+        self.commit("feat: add cart (#3)", {"src/cart.py": "cart = 1\n"}, ago(5))
+        self.commit("fix(cart): total", {
+            "src/cart.py": "cart = 2\n",
+            "src/__pycache__/test_cart.py": "cached\n",
+        }, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(data["escapes"][0]["tags"], ["no-check"])
+
+
 if __name__ == "__main__":
     unittest.main()
