@@ -38,6 +38,8 @@ def load_config(path):
         text = Path(path).read_text(encoding="utf-8")
     except OSError as e:
         raise UsageError(f"cannot read config {path}: {e.strerror}")
+    except UnicodeDecodeError as e:
+        raise UsageError(f"config {path} is not UTF-8: {e.reason}")
     try:
         config = json.loads(text)
     except json.JSONDecodeError as e:

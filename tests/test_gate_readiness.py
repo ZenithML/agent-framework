@@ -316,12 +316,15 @@ class BddScenarioTests(ReadinessTests):
                         if status == "WARN" else status
                 self.assertEqual(rows, shapes(plain))
 
-    def test_markdown_fail_lines_follow_the_table(self):
+    def test_markdown_fail_lines_follow_a_blank_line_after_the_table(self):
         code, md, _ = self.readiness(BARE, "--profile", "strict", "--md")
         lines = md.splitlines()
         self.assertEqual(code, 1)
-        self.assertIn("FAIL: strict requires mutation: set commands.mutate", lines)
-        self.assertEqual(lines[-1], "FAIL: strict requires mutation: set commands.mutate")
+        self.assertEqual(len(lines), 15)
+        self.assertEqual(lines[12], "| risk | WARN | every PR is tiered by judgement "
+                                    "(set review.sensitivePaths) |")
+        self.assertEqual(lines[13], "")
+        self.assertEqual(lines[14], "FAIL: strict requires mutation: set commands.mutate")
 
     def test_bad_config_json_exits_2(self):
         code, out, err = self.readiness("{not json", "--profile", "standard")
@@ -359,6 +362,98 @@ class BddScenarioTests(ReadinessTests):
         code, _, err = self.readiness({"commands": {"test": "t"}, "pipeline": {"profile": "turbo"}})
         self.assertEqual(code, 2)
         self.assertIn("turbo", err)
+
+
+def set_path(config, dotted, value):
+    node = config
+    *parents, leaf = dotted.split(".")
+    for part in parents:
+        node = node.setdefault(part, {})
+    node[leaf] = value
+    return config
+
+
+class PinTests(ReadinessTests):
+    def test_non_utf8_config_exits_2_without_traceback(self):
+        path = self.dir / "config.json"
+        path.write_bytes(b'{"commands": {"test": "\xff\xfe"}}')
+        code, out, err = self.run_script("--config", path)
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("config", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_blank_string_values_are_not_set(self):
+        cases = [
+            ({"commands": {"test": "npm test"}}, "commands.lint", "standard", "lint",
+             "WARN commands.lint"),
+            ({"commands": {"test": "npm test"}}, "commands.mutate", "strict", "mutation",
+             "WARN commands.mutate"),
+            ({"commands": {"test": "npm test"}}, "verify.cli", "standard", "qa",
+             "WARN verify.cli"),
+            ({"commands": {"test": "npm test"}}, "verify.cli", "standard", "explore",
+             "WARN verify.cli"),
+            ({"commands": {"test": "npm test"}}, "review.secondOpinion.command", "strict",
+             "review-second", "WARN review.secondOpinion.command"),
+            ({}, "commands.test", "standard", "test", "WARN commands.test"),
+        ]
+        for base, dotted, profile, gate, expected in cases:
+            for value in ("", "   "):
+                with self.subTest(key=dotted, value=value, profile=profile):
+                    config = set_path(json.loads(json.dumps(base)), dotted, value)
+                    _, out, _ = self.readiness(config, "--profile", profile)
+                    self.assertEqual(shapes(out)[gate], expected)
+
+    def test_verify_cli_alone_makes_explore_and_qa_run_under_standard(self):
+        config = {"commands": {"test": "npm test"}, "verify": {"cli": ".claude/verify/verify"}}
+        code, out, _ = self.readiness(config, "--profile", "standard")
+        self.assertIn("RUN explore", out.splitlines())
+        self.assertIn("RUN qa", out.splitlines())
+        self.assertEqual(code, 0)
+
+    def test_exact_plain_lines_for_named_rows(self):
+        cases = [
+            (BARE, "standard", "RUN test"),
+            (BARE, "standard", "WARN lint: no lint command (set commands.lint)"),
+            (BARE, "standard", "WARN boundaries: no import rules (set boundaries)"),
+            (BARE, "standard", "SKIP mutation: profile standard and pipeline.mutate not set"),
+            (BARE, "standard", "WARN qa: the tester writes its own launch steps (set verify.cli)"),
+            (BARE, "standard",
+             "WARN explore: no verify.cli, devServer.url or commands.devHost (set verify.cli)"),
+            (BARE, "standard", "SKIP review-second: profile standard"),
+            (BARE, "fast", "SKIP mutation: profile fast and pipeline.mutate not set"),
+            (BARE, "fast", "SKIP qa: profile fast"),
+            (BARE, "strict", "WARN mutation: asked for but no mutate command (set commands.mutate)"),
+            (BARE, "strict", "WARN review-second: no second reviewer "
+                             "(set review.secondOpinion.command)"),
+            (FULL, "standard", "RUN explore"),
+            (FULL, "standard", "RUN qa"),
+            (FULL, "strict", "RUN review-second"),
+            (FULL, "strict", "RUN mutation"),
+        ]
+        for config, profile, expected in cases:
+            with self.subTest(line=expected, profile=profile):
+                _, out, _ = self.readiness(config, "--profile", profile)
+                self.assertIn(expected, out.splitlines())
+
+    def test_markdown_notes_equal_the_plain_reasons_for_every_row(self):
+        for config_name, config in CONFIGS.items():
+            for profile in ("fast", "standard", "strict"):
+                with self.subTest(config=config_name, profile=profile):
+                    _, plain, _ = self.readiness(config, "--profile", profile)
+                    _, md, _ = self.readiness(config, "--profile", profile, "--md")
+                    expected = {}
+                    for line in gate_lines(plain):
+                        gate = line.split(" ", 1)[1].split(":", 1)[0]
+                        status = line.split(" ", 1)[0]
+                        expected[gate] = (status, line.split(": ", 1)[1] if ": " in line else "")
+                    actual = {}
+                    for line in md.splitlines()[2:]:
+                        if not line.startswith("| "):
+                            break
+                        gate, status, note = [c.strip() for c in line.strip("|").split("|")]
+                        actual[gate] = (status, note)
+                    self.assertEqual(actual, expected)
 
 
 class ProfileDefaultTests(ReadinessTests):
