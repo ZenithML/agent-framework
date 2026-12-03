@@ -10,6 +10,9 @@ Harness-agnostic (python3 standard library only). Subcommands:
   known   every failing test named with --failing has a valid entry in
           .claude/sdd/known-failures.json, and every entry is well formed and not expired
           (an entry is still valid on its `expires` day, in UTC).
+  readonly  the Prosecutor's test files are unchanged since --tests-commit C: no file C added
+          or modified is modified, deleted or renamed (old path) after C, and no line added
+          after C to a test file is a skip marker (it.skip(, xit(, @pytest.mark.skip, ...).
 
 Test file: a repo-relative path matching a glob of test.filePattern (comma-separated; default
 `**/*.test.*, **/*_test.*, **/test_*.py, tests/**`). A glob matches with fnmatch (`*` crosses
@@ -20,6 +23,7 @@ Usage: gate-tests.py ran --before B.json --after A.json [--added FILE ...]
        gate-tests.py listed [--config PATH]        (default config: .claude/sdd/config.json)
        gate-tests.py known [--failing NAME ...] [--file PATH]
                                                    (default file: .claude/sdd/known-failures.json)
+       gate-tests.py readonly --tests-commit C [--config PATH]
 Exit:  0 pass, skipped or unknown; 1 gate failed; 2 usage or unreadable input.
 """
 import argparse
@@ -272,6 +276,111 @@ def cmd_known(args):
     return 1 if failed else 0
 
 
+# ---------------------------------------------------------------- readonly
+
+# A skip marker must start a token, so `sys.exit(` (an `xit(` suffix), `process.exit(` and
+# `@IgnoreRest` are not markers.
+SKIP_MARKERS = [
+    (r"(?<![\w.])xit\(", "xit("),
+    (r"(?<![\w])xdescribe\(", "xdescribe("),
+    (r"(?<![\w])xtest\(", "xtest("),
+    (r"\.skip\(", ".skip("),
+    (r"@pytest\.mark\.skip\b", "@pytest.mark.skip"),
+    (r"\bpytest\.skip\(", "pytest.skip("),
+    (r"@unittest\.skip\b", "@unittest.skip"),
+    (r"\bt\.Skip\(", "t.Skip("),
+    (r"@Disabled\b", "@Disabled"),
+    (r"@Ignore\b", "@Ignore"),
+    (r"#\[ignore\]", "#[ignore]"),
+]
+SKIP_RES = [(re.compile(pattern), label) for pattern, label in SKIP_MARKERS]
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def short_sha(commit):
+    return git("rev-parse", "--verify", "--short", f"{commit}^{{commit}}").strip()
+
+
+def is_ancestor(commit):
+    try:
+        r = subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], capture_output=True)
+    except OSError as e:
+        raise UsageError(f"cannot run git: {e}")
+    return r.returncode == 0
+
+
+def parse_name_status(text):
+    """(status, old path, new path) rows from `git diff --name-status -z`."""
+    tokens = text.split("\0")
+    rows, i = [], 0
+    while i < len(tokens) and tokens[i]:
+        status = tokens[i]
+        if status[0] in "RC":
+            rows.append((status, norm(tokens[i + 1]), norm(tokens[i + 2])))
+            i += 3
+        else:
+            rows.append((status, norm(tokens[i + 1]), norm(tokens[i + 1])))
+            i += 2
+    return rows
+
+
+def added_marker_lines(patch, is_test):
+    """(path, line number, marker label, line text) for each added line of a test file that
+    holds a skip marker. Header lines are recognised only outside hunks, so an added line
+    that begins with `++` is still scanned."""
+    found, path, in_hunk, line_no = [], None, False, 0
+    for raw in patch.splitlines():
+        if raw.startswith("diff --git "):
+            path, in_hunk = None, False
+        elif not in_hunk and raw.startswith("+++ "):
+            name = raw[4:]
+            path = None if name == "/dev/null" else norm(name[2:] if name.startswith("b/") else name)
+        elif raw.startswith("@@"):
+            hunk = HUNK.match(raw)
+            in_hunk = hunk is not None
+            line_no = int(hunk.group(1)) if hunk else 0
+        elif in_hunk and raw.startswith("+"):
+            if path is not None and is_test(path):
+                text = raw[1:]
+                for regex, label in SKIP_RES:
+                    if regex.search(text):
+                        found.append((path, line_no, label, text.strip()))
+                        break
+            line_no += 1
+        elif in_hunk and raw.startswith(" "):
+            line_no += 1
+    return found
+
+
+def cmd_readonly(args):
+    settings = test_settings(load_config(args.config))
+    commit = args.tests_commit
+    if not is_ancestor(commit):
+        raise UsageError(f"tests commit {commit} is not an ancestor of HEAD (or is not a commit)")
+    short = short_sha(commit)
+    c_files = [norm(p) for p in git("diff-tree", "--no-commit-id", "-r", "--root", "-z",
+                                    "--name-only", "--diff-filter=AM", commit).split("\0") if p]
+    c_set = set(c_files)
+    problems = []
+    for status, old, new in parse_name_status(git("diff", "--name-status", "-M", "-z", commit, "HEAD")):
+        if status == "M" and old in c_set:
+            problems.append(f"FAIL: {old} was modified after the Prosecutor's commit {short}")
+        elif status == "D" and old in c_set:
+            problems.append(f"FAIL: {old} was deleted after the Prosecutor's commit {short}")
+        elif status[0] == "R" and old in c_set:
+            problems.append(f"FAIL: {old} was renamed to {new} after the Prosecutor's commit {short}")
+    patch = git("diff", "-U0", "--no-renames", commit, "HEAD")
+    for path, line_no, label, text in added_marker_lines(patch,
+                                                         lambda p: matches_any(p, settings["pattern"])):
+        problems.append(f"FAIL: {path}:{line_no} adds a skip marker ({label}): {text}")
+    for problem in problems:
+        print(problem)
+    if problems:
+        return 1
+    print(f"OK: {len(c_files)} test files unchanged since {short}")
+    return 0
+
+
 # ---------------------------------------------------------------- entry point
 
 def build_parser():
@@ -292,6 +401,12 @@ def build_parser():
     p.add_argument("--failing", nargs="*", default=[], help="names of the failing tests")
     p.add_argument("--file", default=DEFAULT_KNOWN, help=f"known failures (default {DEFAULT_KNOWN})")
     p.set_defaults(func=cmd_known)
+
+    p = sub.add_parser("readonly", help="the Prosecutor's tests are unchanged since their commit")
+    p.add_argument("--tests-commit", required=True, dest="tests_commit",
+                   help="the commit that added the Prosecutor's tests")
+    p.add_argument("--config", default=DEFAULT_CONFIG, help=f"config file (default {DEFAULT_CONFIG})")
+    p.set_defaults(func=cmd_readonly)
     return ap
 
 
