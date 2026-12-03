@@ -95,7 +95,7 @@ The section:
 ```markdown
 ## Risk
 
-**Tier:** <low | medium | high> — <one-line reason>
+**Tier:** <low | medium | high>: <one-line reason>
 **How to undo:** <revert this PR | turn off <flag> | <migration down step>>
 **Written by:** <agent (prompted by <person>) | person | both>
 ```
