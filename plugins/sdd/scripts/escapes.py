@@ -10,6 +10,10 @@ out. Each fix gets tags: adds-test (it changed a test file), changes-spec (it ch
 docs.root) and no-check (neither). A fix that changes only test files or documentation is not an
 escape. A root commit has no parent to blame and is skipped.
 
+Contract: `adds-test` means the fix added or modified a test file (VI-5.3). The window keeps
+fixes whose committer time is within --since days of now, judged per commit.
+With --json, the JSON goes to stdout; the Markdown report is still written to --out.
+
 The report goes to .review/codify/escapes.md (or --out). Config keys: docs.root (default docs),
 test.filePattern (the test-file glob rule of gate-tests.py) and branching.mainBranch (default
 main); the config file is .claude/sdd/config.json unless --config is given, and a missing file
@@ -25,6 +29,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 DEFAULT_CONFIG = ".claude/sdd/config.json"
@@ -252,11 +257,14 @@ def trace_fix(sha, parent, subject, fix_time, cfg, max_age):
 
 
 def fix_commits(branch, since):
-    out = git("log", "--first-parent", f"--since={since}.days",
-              "--format=%H%x00%P%x00%s%x00%ct", branch)
+    """Fix commits on the first-parent line whose committer time is inside the window. The
+    history is walked whole and each commit is filtered on its own time: `git log --since`
+    stops at the first older commit, which would hide recent fixes behind an old one."""
+    cutoff = int(time.time()) - since * DAY
+    out = git("log", "--first-parent", "--format=%H%x00%P%x00%s%x00%ct", branch)
     for line in out.splitlines():
         sha, parents, subject, when = line.split("\0")
-        if FIX.match(subject):
+        if int(when) >= cutoff and FIX.match(subject):
             yield sha, parents.split(), subject, int(when)
 
 
