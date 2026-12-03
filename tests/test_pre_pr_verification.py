@@ -96,8 +96,8 @@ class CreatePrTests(unittest.TestCase):
                        ".review/evidence/run.md", "Nothing runnable: say why."]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, t)
-        first = [t.index(x) for x in [".claude/skills/verify/SKILL.md", "`commands.verify` is set",
-                                      "screenshot step for a UI change"]]
+        first = [t.index(x) for x in [".claude/skills/verify/SKILL.md", "`<verify.cli> up`",
+                                      "`commands.verify` is set", "screenshot step for a UI change"]]
         self.assertEqual(first, sorted(first))
 
     def test_fix_budget_is_three_rounds_shared_and_red_never_pushed(self):

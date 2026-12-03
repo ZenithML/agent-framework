@@ -37,6 +37,11 @@ From the design.md and requirements.md provided to you:
 
 ### 2. Start the system
 
+If the orchestrator passed a verify command (`verify.cli`), start and drive the app with it:
+`<cli> up` starts it, `<cli> down` stops it. Use it instead of writing new scripts.
+
+Otherwise, for a web app:
+
 ```bash
 # Resolve dev server URL from .claude/sdd/config.json (devServer.url), else default
 DEV_URL=$(node -e "try{const c=require('./.claude/sdd/config.json');console.log((c.devServer&&c.devServer.url)||'http://localhost:3000')}catch(e){console.log('http://localhost:3000')}" 2>/dev/null || echo 'http://localhost:3000')
@@ -66,6 +71,19 @@ const snapshot = await browser_snapshot()
 await browser_take_screenshot({ filename: '/tmp/after.png' })
 const messages = await browser_console_messages()
 ```
+
+**Record proof.** After each QA scenario, save the evidence and record it. Use the scenario's exact
+title from design.md:
+
+```bash
+# Web app: a screenshot of the outcome
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py add --agent tester --scenario "<exact QA scenario title>" --kind screenshot --file /tmp/after.png
+
+# CLI app: the command output
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py add --agent tester --scenario "<exact QA scenario title>" --kind output --file /tmp/output.txt
+```
+
+Record proof for every scenario, pass or fail. A scenario with no proof fails the Proof Gate.
 
 ### 4. Test edge cases
 
@@ -142,6 +160,13 @@ Run `<TEST_CMD>` instead of browser testing:
 <TEST_CMD>
 ```
 If tests fail, that is a behavioral issue — report it.
+
+For each QA scenario, record the command output as proof, whether it passed or failed. Pipe it in
+with `--stdin` (or pass it with `--text`):
+
+```bash
+<command> 2>&1 | python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py add --agent tester --kind output --scenario "<title>" --stdin
+```
 
 ---
 

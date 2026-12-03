@@ -85,7 +85,9 @@ As a reviewer, I want proof that the change works when used, not only that tests
 
 - Given a repository verify skill (`.claude/skills/verify/SKILL.md` or
   `.agents/skills/verify/SKILL.md`), When `create-pr` runs, Then the agent follows it.
-- Given no such skill but `commands.verify`, Then its result in the `pre-pr` snapshot is the
+- Given no such skill but `verify.cli` (from `/sdd:verify-kit`), Then the agent starts the app with
+  it, drives each feature-map row whose Code the diff touches, and stops it.
+- Given neither but `commands.verify`, Then its result in the `pre-pr` snapshot is the
   run-the-change evidence.
 - Given neither, Then for a UI change the screenshot step is the evidence, and for a CLI, API or
   library change the agent runs the changed command, request or function once and records the

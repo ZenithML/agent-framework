@@ -48,7 +48,8 @@ The engine stays in the skill text plus two existing scripts; no new script, age
     The snapshot exits 0 whenever the commands ran; read each check's `pass` / `FAIL (exit N)`
     line (a timeout is exit 124, a failure). Skipped checks are reported as skipped.
   - **2c Run the change.** First of: the repository verify skill (`.claude/skills/verify/SKILL.md`
-    or `.agents/skills/verify/SKILL.md`); the `verify` check from 2b when `commands.verify` is set;
+    or `.agents/skills/verify/SKILL.md`); `verify.cli` from `/sdd:verify-kit` (`up`, the Drive
+    invocation of each feature-map row whose Code the diff touches, `down`); the `verify` check from 2b when `commands.verify` is set;
     the screenshot step for a UI change; otherwise run the changed command, request or function
     once as a user would. Write the steps and what was seen to `.review/evidence/run.md`. Nothing
     runnable: say why. When a verify skill exists and `commands.verify` also fails in 2b, the
@@ -133,7 +134,7 @@ The section:
 - `.github/pull_request_template.md`: Risk section.
 - `docs/configuration.md`: the two keys; `docs/plugins.md` one line on create-pr;
   `docs/research/pre-pr-verification.md`: sources and later work; `docs/INDEX.md` rows.
-- Version `0.22.0` (existing skill behaviour changed: MINOR) in `plugin.json` and `marketplace.json`.
+- Version `0.23.0` (0.22.0 went to proof-and-checks, #38) (existing skill behaviour changed: MINOR) in `plugin.json` and `marketplace.json`.
 
 ## Failure Modes & Degradation Matrix
 

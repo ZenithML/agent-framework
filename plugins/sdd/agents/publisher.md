@@ -98,6 +98,10 @@ If a template is found, its headings are the description's headings, in its orde
 - [ ] QA scenarios: <design.md QA Scenarios exercised, or why not>
 - [ ] Exploratory QA: <Stage 4b report, or the skip reason>
 
+## Proof
+
+<The output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md`, unchanged.>
+
 ## Review notes
 
 <Where to start reading, the risky parts, anything you are unsure about.>
@@ -124,6 +128,7 @@ If a template is found, its headings are the description's headings, in its orde
 | Risk | `design.md` decisions, the diff and `review.sensitivePaths` in `.claude/sdd/config.json`; the tier rule is in `/create-pr` Step 5 |
 | Review notes | design decisions in `design.md` a reviewer should check first, and anything the critic flagged |
 | Exploratory QA (only when `--explore` was on; under Testing in a repo template) | the Stage 4b report (bugs fixed with their tests, friction noted, not fixed and why), or the skip reason |
+| Proof | the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md`, pasted unchanged; it prints the skip reason when proof was skipped |
 | Deploy notes | migrations, config or env changes, and breaking changes in the diff |
 | Related | `Closes #N` for each issue in `tasks.md`, the spec path, and overlapping open PRs |
 
@@ -131,6 +136,7 @@ Rules for filling it, whichever source the sections came from:
 
 - Keep the sections in the template's order. Delete the guidance comments (`<!-- … -->`) once a section is filled.
 - Leave out an optional section that has nothing to say (in the default: Changes on a small PR, Not in this PR, Deploy notes) instead of writing "None".
+- The Proof section is always included, so it is exempt from the rule above. Paste the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md` unchanged, even when it says `No proof recorded.` or `Proof skipped: <reason>`. When the template has no Proof heading, put the Proof section under Testing, the way Exploratory QA is placed.
 - Each Testing line names what was run and the result. Tick a box only once that check has actually passed; a box stays unchecked only with a reason.
 - Put `Closes #N` for every linked issue in Related, never in a section of its own.
 - The description may start with lines the platform or tool adds (an attribution line, for example). Keep them where they are and put the sections below them.

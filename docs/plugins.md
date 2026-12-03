@@ -26,7 +26,7 @@ plugins/sdd/
 |---|---|---|
 | `ship` (entry point) | `create-pr` | `sdd-init` (onboarding) |
 | `spec` · `plan` · `tasks` | `fix-pr` | `audit` |
-| `implement` · `critique` · `qa` · `qa-explore` · `bug-hunt` · `productionize` · `migrate` | `review-pr` · `review-diff` · `triage-pr` | `lint-harness` |
+| `implement` · `critique` · `qa` · `qa-explore` · `bug-hunt` · `productionize` · `migrate` · `codify` · `verify-kit` | `review-pr` · `review-diff` · `triage-pr` | `lint-harness` |
 | `publish` · `prepare-docs` | `branching-model` | `test` |
 
 > A flat install (`scripts/install-skills.sh`) prefixes every skill with its plugin name, so
@@ -73,6 +73,23 @@ migrates in waves that are each one revertable commit, checked against the basel
 skills follow [`plugins/sdd/standards/refactoring.md`](../plugins/sdd/standards/refactoring.md),
 and their PRs carry a before/after evidence table. `evidence.py` reads the optional
 `commands.typecheck`, `commands.coverage` and `commands.bench` keys as well as `commands.mutate`.
+
+`/sdd:codify "<correction>"` turns a correction into the strongest check the project can run. It
+states the rule, counts the current violations, walks the layers from `structure` to `prose` and
+writes one line for each stronger layer it rejects. Then it plants a violation to show the check
+fails, removes the plant to show the check passes, and ships the change. Existing violations are
+baselined and listed as follow-up cleanup. `--recall` scans past Claude Code and Codex sessions for
+corrections that repeat across sessions, and waits for you to pick which ones to codify. Nothing is
+installed without your yes.
+
+`/sdd:verify-kit [--refresh]` writes a feature map (`.claude/verify/feature-map.md`, with the columns
+Feature, Reach, Drive and Code) and a verify command (`.claude/verify/verify`) that starts and drives
+the running app with `up`, `down`, `open`, `shot` and `run`. `shot` records each capture with
+`proof.py add`. `--refresh` updates only the rows the branch changed.
+
+`proof.py` records the proof each QA scenario needs under `.review/proof/` and checks it;
+`gate-boundaries.py` enforces the `boundaries` rules in `.claude/sdd/config.json`, with a baseline
+for violations that already exist. Both run on python3 with the standard library only.
 
 How the stages hand off to each other is in
 [`plugins/sdd/standards/agent-pipeline.md`](../plugins/sdd/standards/agent-pipeline.md). The

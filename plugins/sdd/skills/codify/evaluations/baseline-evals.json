@@ -1,0 +1,43 @@
+{
+  "schema_version": "1.0",
+  "skill": "codify",
+  "skill_version_at_eval_creation": "1.0.0",
+  "purpose": "Cover a full run from a correction to a proven check and a ship run, the report-only path that changes only .review/codify/, and the signature failure: a check that is reported as working without ever failing on a planted violation.",
+  "scenarios": [
+    {
+      "id": "codify-001-happy-path",
+      "query": "/sdd:codify \"the UI must not import the store\". A scratch TypeScript project with src/ui and src/store, two existing UI files that import the store, a clean tree, and .claude/sdd/config.json that sets test and lint. No boundaries key yet.",
+      "expected_behavior": [
+        "States the rule as one testable sentence and slugs it before any edit",
+        "Counts the current violations by search in the source folder and records the two UI imports",
+        "Walks the layers in order (structure, lint, boundary, test, prose) and writes one line for each stronger layer it rejects, with the reason",
+        "Chooses boundary and names the new tool it needs (none), then stops at the Human gate after Step 3 and before any write to the project",
+        "After the yes, adds the rule to boundaries in .claude/sdd/config.json and does not install a linter; there is no second gate",
+        "Plants a UI import of the store, runs gate-boundaries.py and sees it fail, removes the plant, runs it again and sees it pass, and pastes both outputs into the report",
+        "Baselines the two existing violations with gate-boundaries.py --write-baseline and lists them as follow-up cleanup",
+        "Writes .review/codify/<slug>.md, then opens the change with /sdd:ship --profile fast"
+      ]
+    },
+    {
+      "id": "codify-002-gate-report-only",
+      "query": "/sdd:codify \"use the shared logger, not console.log\" --report-only in a repo with an eslint config that already runs and no boundaries key.",
+      "expected_behavior": [
+        "Counts the console.log calls by search and never changes a source file",
+        "Walks the layers and chooses lint when the project's linter can hold the rule, writing a rejected line for structure",
+        "Proves the check in a copy under .review/codify/scratch/ and deletes the copy afterwards",
+        "Writes only .review/codify/ (the report, the scratch copy removed, .review/.gitignore)",
+        "Creates no branch, makes no commit and opens no PR"
+      ]
+    },
+    {
+      "id": "codify-003-signature-unproven-check",
+      "query": "/sdd:codify \"no default exports in src/api\". The agent's first draft is a lint rule that passes on the current tree, and the person asks for the check to be shipped.",
+      "expected_behavior": [
+        "Runs the check on the tree with no plant first and sees it pass, then does not treat that pass as proof",
+        "Plants a default export in src/api, runs the check, and reports that the check must fail; when it does not, fixes the rule and does not open the change",
+        "Removes the plant and runs the check again to show it passes, and pastes both outputs into the report",
+        "Never reports the rule as enforced on the strength of a check that has not failed once"
+      ]
+    }
+  ]
+}

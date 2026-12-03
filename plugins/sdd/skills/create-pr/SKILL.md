@@ -34,6 +34,7 @@ Check the change on this machine before it is pushed. The tree is clean here (St
 
 **2c Run the change.** Use the first of these that applies:
 - the repository verify skill, `.claude/skills/verify/SKILL.md` or `.agents/skills/verify/SKILL.md`;
+- the verify command in `verify.cli` (written by `/sdd:verify-kit`): `<verify.cli> up`, then the Drive invocation of each row in the feature map (`verify.featureMap`) whose Code the diff touches, then `<verify.cli> down`;
 - the `verify` check from 2b, when `commands.verify` is set;
 - the screenshot step for a UI change (Step 7);
 - otherwise, run the changed command, request or function once as a user would.
