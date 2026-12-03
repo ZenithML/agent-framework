@@ -8,13 +8,20 @@ import ast
 import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+
+try:
+    import fcntl  # POSIX only; the lock-holder test needs it
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "plugins/sdd/scripts/ledger.py"
@@ -390,6 +397,186 @@ class CheckBodyTests(RepoCase):
                 f.write_text(line + "\n", encoding="utf-8")
                 r = self.check("--profile", "fast", "--from-body", str(f))
                 self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+
+class SkippedEntryTests(RepoCase):
+    """VI-3.5: skipped entries go through the same freshness and cleanliness checks."""
+
+    def test_skipped_on_dirty_tree_fails_as_dirty(self):
+        self.write("scratch.txt")
+        self.record("test", "ran", "0")
+        self.record("review", "skipped", None, "--reason", "no reviewer")
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("FAIL: review: recorded on a dirty tree", self.fail_lines(r))
+
+    def test_skipped_before_code_commit_fails_as_stale(self):
+        self.record("test", "ran", "0")
+        self.record("review", "skipped", None, "--reason", "no reviewer")
+        self.commit("src/app.py", message="feat: code")
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertTrue(any(line.startswith("FAIL: review:") and "stale" in line
+                            for line in self.fail_lines(r)), r.stdout)
+
+    def test_dirty_and_stale_reports_the_dirty_reason_only(self):
+        self.write("scratch.txt")
+        self.record_ok("test", "review")
+        self.commit("src/app.py", message="feat: code")  # scratch.txt stays untracked
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        test_lines = [line for line in self.fail_lines(r) if line.startswith("FAIL: test:")]
+        self.assertEqual(test_lines, ["FAIL: test: recorded on a dirty tree"])
+
+
+class DocsRootTests(RepoCase):
+    """VI-3.5: docs.root comes from --config; documentation is under it or Markdown at the root."""
+
+    def setUp(self):
+        super().setUp()
+        self.commit("docs/a.md", "a\n", message="docs: seed")
+        self.cfg_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.cfg_dir, ignore_errors=True)
+        self.cfg = Path(self.cfg_dir) / "config.json"
+
+    def set_docs_root(self, root):
+        self.cfg.write_text(json.dumps({"docs": {"root": root}}), encoding="utf-8")
+
+    def check_with_config(self):
+        return self.check("--profile", "fast", "--config", str(self.cfg))
+
+    def test_custom_docs_root_keeps_its_files_fresh(self):
+        self.set_docs_root("handbook")
+        self.record_ok("test", "review")
+        self.commit("handbook/x.md", message="docs: handbook")
+        r = self.check_with_config()
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_custom_docs_root_does_not_cover_docs_folder(self):
+        self.set_docs_root("handbook")
+        self.record_ok("test", "review")
+        self.commit("docs/x.md", message="docs: docs folder")
+        r = self.check_with_config()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertTrue(any("stale" in line for line in self.fail_lines(r)), r.stdout)
+
+    def test_missing_config_means_docs(self):
+        self.record_ok("test", "review")
+        self.commit("docs/x.md", message="docs: x")
+        self.assertEqual(self.check_with_config().returncode, 0)  # cfg file does not exist yet
+        self.commit("handbook/y.md", message="docs: y")
+        self.assertEqual(self.check_with_config().returncode, 1)
+
+    def test_invalid_config_is_a_usage_error(self):
+        self.cfg.write_text("{nope", encoding="utf-8")
+        self.record_ok("test", "review")
+        self.assertEqual(self.check_with_config().returncode, 2)
+
+    def test_lookalike_paths_are_code(self):
+        self.record_ok("test", "review")
+        self.commit("docs2/x.py", message="feat: docs2")
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.record_ok("test", "review")
+        self.commit("src/README.md", message="feat: nested readme")
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 1, r.stdout)
+
+    def test_rename_out_of_docs_is_a_code_change(self):
+        self.record_ok("test", "review")
+        (self.root / "src").mkdir()
+        git(self.root, "mv", "docs/a.md", "src/a.md")
+        git(self.root, "commit", "-q", "-m", "refactor: move doc into src")
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertTrue(any("stale" in line for line in self.fail_lines(r)), r.stdout)
+
+
+class HeadArgumentTests(RepoCase):
+    """VI-3.5: --head checks the ledger against that commit, not HEAD."""
+
+    def test_earlier_head_passes_where_later_head_fails(self):
+        self.record_ok("test", "review")
+        earlier = self.head()
+        self.commit("src/app.py", message="feat: code")
+        self.assertEqual(self.check("--profile", "fast").returncode, 1)
+        r = self.check("--profile", "fast", "--head", earlier)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertTrue(r.stdout.startswith("OK: 2 stages at " + earlier[:7]), r.stdout)
+
+
+class RenderFormTests(RepoCase):
+    """VI-3.4: the table and the embedded payload list the latest entry per stage, in stage order."""
+
+    def decode(self, out):
+        return json.loads(base64.b64decode(EMBED.findall(out)[-1], validate=True))
+
+    def test_payload_keys_and_order_follow_the_stage_list(self):
+        self.record("review", "ran", "0")
+        self.record("design", "failed", None)
+        self.record("test", "ran", "0")
+        out = self.render()
+        payload = self.decode(out)
+        self.assertEqual(set(payload), {"v", "e"})
+        self.assertEqual(payload["v"], 1)
+        self.assertEqual([row["s"] for row in payload["e"]], ["test", "design", "review"])
+        for row in payload["e"]:
+            self.assertEqual(set(row), {"s", "t", "x", "h", "d", "r", "p"})
+        self.assertEqual(payload["e"][0], {"s": "test", "t": "ran", "x": 0, "h": self.head(),
+                                           "d": False, "r": None, "p": None})
+        self.assertEqual(payload["e"][1]["t"], "failed")
+
+    def test_table_rows_follow_the_stage_list_and_show_failed(self):
+        self.record("review", "ran", "0")
+        self.record("design", "failed", None)
+        self.record("test", "ran", "0")
+        out = self.render()
+        rows = [line for line in out.splitlines() if line.startswith("| ") and not line.startswith("| Stage")]
+        self.assertEqual([row.split("|")[1].strip() for row in rows], ["test", "design", "review"])
+        self.assertIn("| design | failed |", out)
+
+
+class StoreAndLockTests(RepoCase):
+    def test_store_appends_star_to_existing_gitignore(self):
+        gi = self.root / ".review/.gitignore"
+        gi.parent.mkdir(parents=True)
+        gi.write_text("build/", encoding="utf-8")  # no trailing newline
+        r = self.record("test", "ran", "0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([line.strip() for line in gi.read_text(encoding="utf-8").splitlines()],
+                         ["build/", "*"])
+
+    def test_no_temporary_file_left_after_writes(self):
+        self.record_ok("test", "review")
+        leftovers = [p.name for p in (self.root / ".review").iterdir() if p.name.startswith(".ledger-")]
+        self.assertEqual(leftovers, [])
+
+    @unittest.skipIf(fcntl is None, "fcntl lock is POSIX only")
+    def test_record_waits_for_the_lock_holder(self):
+        review = self.root / ".review"
+        review.mkdir(exist_ok=True)
+        with open(review / "ledger.lock", "a+b") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            p = subprocess.Popen([sys.executable, str(SCRIPT), "record", "--stage", "test",
+                                  "--status", "ran", "--exit", "0"], cwd=self.root,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            time.sleep(1.0)  # an unlocked writer would have finished by now
+            self.assertIsNone(p.poll())
+            self.assertFalse((review / "ledger.json").exists())
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        self.assertEqual([e["stage"] for e in self.ledger()["entries"]], ["test"])
+
+    def test_twenty_concurrent_writers_keep_every_entry(self):
+        procs = [subprocess.Popen([sys.executable, str(SCRIPT), "record", "--stage", "test",
+                                   "--status", "ran", "--exit", str(i)], cwd=self.root,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                 for i in range(20)]
+        for p in procs:
+            _, err = p.communicate(timeout=120)
+            self.assertEqual(p.returncode, 0, err)
+        self.assertEqual(sorted(e["exit"] for e in self.ledger()["entries"]), list(range(20)))
 
 
 class ScriptTests(RepoCase):
