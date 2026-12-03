@@ -183,6 +183,19 @@ class CapTests(Base):
         self.assertEqual(self.summaries(), expected)
         self.assertEqual(self.merged()["verdict"], "revise")
 
+    def test_the_output_line_reports_kept_and_cap_dropped_counts(self):
+        existing = [finding("Existing high 1.", "high"), finding("Existing high 2.", "high")]
+        existing += [finding(f"Existing low {i}.", line=i) for i in range(1, 11)]
+        new = [finding(f"New high {i}.", "high", line=i) for i in range(1, 6)]
+        new += [finding(f"New low {i}.", line=i) for i in range(1, 4)]
+        self.findings(existing)
+        self.reviewer(json.dumps({"findings": new}))
+        code, out = self.run_review()
+        self.assertEqual(code, 0, out)
+        self.assertIn("merged 5 new finding(s)", out)
+        self.assertIn("dropped 5 by the 15-finding cap (2 existing, 3 new)", out)
+        self.assertIn("15 finding(s)", out)
+
     def test_kept_findings_are_emitted_in_priority_order_not_file_order(self):
         # The existing lows come first in the file, but the kept list must still put the existing
         # high before the new high, then the existing lows.
@@ -207,6 +220,47 @@ class CapTests(Base):
         self.assertEqual(self.summaries(), [f"Existing high {i}." for i in range(1, 13)]
                          + [f"New high {i}." for i in range(1, 4)])
         self.assertEqual(self.merged()["verdict"], "revise")
+
+
+class ValidationTests(Base):
+    def gate(self):
+        return subprocess.run([sys.executable, str(GATE_REVIEW), str(self.dir / ".review/findings.json")],
+                              capture_output=True, text=True, encoding="utf-8")
+
+    def test_invalid_new_findings_are_dropped_with_reasons_and_the_merged_file_passes_the_gate(self):
+        self.findings([finding("Existing low.")])
+        incomplete = {"file": "src/app.py", "line": 3, "severity": "low", "summary": "Missing fields."}
+        bad_high = {**finding("High without proof.", "high"), "reproduction": "too short"}
+        self.reviewer(json.dumps({"findings": [incomplete, bad_high, finding("New low.", line=4)]}))
+        code, out = self.run_review()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.summaries(), ["Existing low.", "New low."])
+        self.assertIn("dropped 2 invalid", out)
+        self.assertIn("'side' must be", out)
+        self.assertIn("no proof of bug", out)
+        gate = self.gate()
+        self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+
+    def test_a_non_object_new_finding_is_dropped_and_counted(self):
+        self.findings([])
+        self.reviewer(json.dumps({"findings": ["junk", finding("New low.")]}))
+        code, out = self.run_review()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.summaries(), ["New low."])
+        self.assertIn("dropped 1 invalid", out)
+
+    def test_a_verification_pass_takes_only_new_high_findings(self):
+        doc = findings_doc([finding("Unresolved high.", "high")])
+        doc["pass_mode"] = "verification"
+        self.write(".review/findings.json", doc)
+        self.reviewer(json.dumps({"findings": [finding("New medium.", "medium"),
+                                               finding("New high.", "high", line=4)]}))
+        code, out = self.run_review()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.summaries(), ["Unresolved high.", "New high."])
+        self.assertIn("dropped 1 invalid", out)
+        gate = self.gate()
+        self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
 
 
 class OutputParsingTests(Base):
