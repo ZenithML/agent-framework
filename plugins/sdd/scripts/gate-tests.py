@@ -15,7 +15,8 @@ Harness-agnostic (python3 standard library only). Subcommands:
           after C to a test file is a skip marker (it.skip(, xit(, @pytest.mark.skip, ...).
 
 Test file: a repo-relative path matching a glob of test.filePattern (comma-separated; default
-`**/*.test.*, **/*_test.*, **/test_*.py, tests/**`). A glob matches with fnmatch (`*` crosses
+`**/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.py`; a path under a `__pycache__/` directory is
+never a test file). A glob matches with fnmatch (`*` crosses
 `/`); a leading `**/` also matches at the repository root; a glob with no `/` also matches the
 basename. Run from the repository root.
 
@@ -37,7 +38,7 @@ from pathlib import Path
 
 DEFAULT_CONFIG = ".claude/sdd/config.json"
 DEFAULT_KNOWN = ".claude/sdd/known-failures.json"
-DEFAULT_FILE_PATTERN = "**/*.test.*, **/*_test.*, **/test_*.py, tests/**"
+DEFAULT_FILE_PATTERN = "**/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.py"
 KNOWN_FIELDS = ("test", "reason", "owner", "expires")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -48,11 +49,14 @@ class UsageError(Exception):
 
 # ---------------------------------------------------------------- config and matcher
 
-def load_config(path):
-    """The config object, or {} when the file is absent (every key then has its default)."""
+def load_config(path, explicit):
+    """The config object. An absent default config means every key has its default; an absent
+    config named with --config is a usage error."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
+        if explicit:
+            raise UsageError(f"config {path} does not exist")
         return {}
     except OSError as e:
         raise UsageError(f"cannot read config {path}: {e.strerror}")
@@ -63,6 +67,12 @@ def load_config(path):
     if not isinstance(config, dict):
         raise UsageError(f"config {path} must be a JSON object")
     return config
+
+
+def config_for(args):
+    if args.config is None:
+        return load_config(DEFAULT_CONFIG, explicit=False)
+    return load_config(args.config, explicit=True)
 
 
 def test_settings(config):
@@ -95,6 +105,10 @@ def matches_glob(path, glob):
 
 def matches_any(path, globs):
     return any(matches_glob(path, g) for g in globs)
+
+
+def is_test_file(path, patterns):
+    return "__pycache__" not in path.split("/")[:-1] and matches_any(path, patterns)
 
 
 def norm(path):
@@ -144,6 +158,9 @@ def total_tests(snapshot):
 def cmd_ran(args):
     before = read_snapshot(args.before, "before")
     after = read_snapshot(args.after, "after")
+    missing = [p for p in args.added if not Path(p).exists()]
+    if missing:
+        raise UsageError(f"--added file does not exist: {missing[0]}")
     if not args.added:
         print("OK: no test files added")
         return 0
@@ -180,7 +197,7 @@ def read_suite_list(path):
 
 
 def cmd_listed(args):
-    settings = test_settings(load_config(args.config))
+    settings = test_settings(config_for(args))
     suite = settings["suite_list"]
     if suite is None:
         print("SKIP: test.suiteList is not set")
@@ -188,7 +205,7 @@ def cmd_listed(args):
     listed = read_suite_list(suite)
     tracked = [norm(p) for p in git("ls-files", "-z").split("\0") if p]
     unlisted = [p for p in tracked
-                if matches_any(p, settings["pattern"])
+                if is_test_file(p, settings["pattern"])
                 and not matches_any(p, settings["exclude"])
                 and p not in listed]
     for p in unlisted:
@@ -353,7 +370,7 @@ def added_marker_lines(patch, is_test):
 
 
 def cmd_readonly(args):
-    settings = test_settings(load_config(args.config))
+    settings = test_settings(config_for(args))
     commit = args.tests_commit
     if not is_ancestor(commit):
         raise UsageError(f"tests commit {commit} is not an ancestor of HEAD (or is not a commit)")
@@ -371,7 +388,7 @@ def cmd_readonly(args):
             problems.append(f"FAIL: {old} was renamed to {new} after the Prosecutor's commit {short}")
     patch = git("diff", "-U0", "--no-renames", commit, "HEAD")
     for path, line_no, label, text in added_marker_lines(patch,
-                                                         lambda p: matches_any(p, settings["pattern"])):
+                                                         lambda p: is_test_file(p, settings["pattern"])):
         problems.append(f"FAIL: {path}:{line_no} adds a skip marker ({label}): {text}")
     for problem in problems:
         print(problem)
@@ -394,7 +411,7 @@ def build_parser():
     p.set_defaults(func=cmd_ran)
 
     p = sub.add_parser("listed", help="every test file is in test.suiteList")
-    p.add_argument("--config", default=DEFAULT_CONFIG, help=f"config file (default {DEFAULT_CONFIG})")
+    p.add_argument("--config", help=f"config file (default {DEFAULT_CONFIG}, which may be absent)")
     p.set_defaults(func=cmd_listed)
 
     p = sub.add_parser("known", help="failing tests have valid known-failure entries")
@@ -405,7 +422,7 @@ def build_parser():
     p = sub.add_parser("readonly", help="the Prosecutor's tests are unchanged since their commit")
     p.add_argument("--tests-commit", required=True, dest="tests_commit",
                    help="the commit that added the Prosecutor's tests")
-    p.add_argument("--config", default=DEFAULT_CONFIG, help=f"config file (default {DEFAULT_CONFIG})")
+    p.add_argument("--config", help=f"config file (default {DEFAULT_CONFIG}, which may be absent)")
     p.set_defaults(func=cmd_readonly)
     return ap
 

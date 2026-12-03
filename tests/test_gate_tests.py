@@ -56,6 +56,11 @@ class Base(unittest.TestCase):
 
 
 class RanTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.write("tests/test_new.py", "")
+        self.write("other/test_new.py", "")
+
     def before_after(self, before, after):
         return (self.snapshot("before.json", before), self.snapshot("after.json", after))
 
@@ -102,6 +107,11 @@ class RanTests(Base):
         self.assertEqual(code, 0, out)
         self.assertIn("UNKNOWN: after snapshot has no parsed test counts", out)
         self.assertNotIn("OK", out)
+
+    def test_added_file_that_does_not_exist_is_a_usage_error(self):
+        b, a = self.before_after({"passed": 10, "failed": 0}, {"passed": 12, "failed": 0})
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added", "tests/test_gone.py")
+        self.assertEqual(code, 2, out)
 
     def test_missing_snapshot_is_a_usage_error(self):
         b = self.snapshot("before.json", {"passed": 10, "failed": 0})
@@ -437,6 +447,10 @@ class ConfigTypeTests(Base):
 
 
 class SnapshotShapeTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.write("tests/test_new.py", "")
+
     def test_tests_without_both_counts_is_unknown(self):
         b = self.write("before.json", {"tests": {"passed": 10}})
         a = self.write("after.json", {"tests": {"passed": 12, "failed": 0}})
@@ -489,6 +503,11 @@ class ReadonlyTests(Base):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.git("init", "-q")
+        # The fixtures name their test files tests/..., which the default filePattern no longer
+        # matches for every file, so the repository declares its test files explicitly. The
+        # config is excluded from git: readonly counts every file of the tests commit.
+        self.write(".claude/sdd/config.json", {"test": {"filePattern": "tests/**"}})
+        self.write(".git/info/exclude", ".claude/\n")
 
     def git(self, *args):
         r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
@@ -502,14 +521,14 @@ class ReadonlyTests(Base):
         self.git("commit", "-q", "--allow-empty", "-m", message)
         return self.git("rev-parse", "HEAD").strip()
 
-    def tests_commit(self):
+    def prosecutor_commit(self):
         """A Prosecutor commit adding tests/test_a.py, and the sha of that commit."""
         self.fresh_repo()
         self.write("tests/test_a.py", "def test_a():\n    assert 1\n")
         return self.commit("test: add failing tests")
 
     def test_modified_test_file_after_the_tests_commit_fails(self):
-        c = self.tests_commit()
+        c = self.prosecutor_commit()
         self.write("tests/test_a.py", "def test_a():\n    assert True\n")
         self.commit("fix: weaken test")
         code, out = self.run_script("readonly", "--tests-commit", c)
@@ -517,7 +536,7 @@ class ReadonlyTests(Base):
         self.assertIn("FAIL: tests/test_a.py was modified after the Prosecutor's commit", out)
 
     def test_deleted_test_file_after_the_tests_commit_fails(self):
-        c = self.tests_commit()
+        c = self.prosecutor_commit()
         (self.dir / "tests/test_a.py").unlink()
         self.commit("fix: drop test")
         code, out = self.run_script("readonly", "--tests-commit", c)
@@ -525,7 +544,7 @@ class ReadonlyTests(Base):
         self.assertIn("FAIL: tests/test_a.py was deleted after the Prosecutor's commit", out)
 
     def test_renamed_test_file_fails_on_its_old_path(self):
-        c = self.tests_commit()
+        c = self.prosecutor_commit()
         self.git("mv", "tests/test_a.py", "tests/test_renamed.py")
         self.commit("fix: rename test")
         code, out = self.run_script("readonly", "--tests-commit", c)
@@ -545,6 +564,11 @@ class ReadonlyTests(Base):
                 self.assertIn("FAIL: tests/new_suite.txt:1 adds a skip marker", out)
                 self.assertIn(marker, out)
 
+    def test_explicit_missing_config_is_a_usage_error(self):
+        c = self.prosecutor_commit()
+        code, out = self.run_script("readonly", "--tests-commit", c, "--config", "nope.json")
+        self.assertEqual(code, 2, out)
+
     def test_skip_marker_lookalikes_are_not_flagged(self):
         lookalikes = ["sys.exit(1)", "process.exit(0)", "@IgnoreRest", "reexit(3)"]
         for line in lookalikes:
@@ -558,7 +582,7 @@ class ReadonlyTests(Base):
                 self.assertEqual(code, 0, out)
 
     def test_skip_marker_in_a_non_test_file_is_not_flagged(self):
-        c = self.tests_commit()
+        c = self.prosecutor_commit()
         self.write("src/app.js", "it.skip(() => {});\n")
         self.commit("feat: app")
         code, out = self.run_script("readonly", "--tests-commit", c)
@@ -574,7 +598,7 @@ class ReadonlyTests(Base):
         self.assertEqual(code, 0, out)
 
     def test_untouched_tests_pass_with_the_ok_line(self):
-        c = self.tests_commit()
+        c = self.prosecutor_commit()
         self.write("src/app.py", "VALUE = 1\n")
         self.commit("feat: app")
         code, out = self.run_script("readonly", "--tests-commit", c)
@@ -602,6 +626,53 @@ class ReadonlyTests(Base):
         code, out = self.run_script("readonly", "--tests-commit", "0123456789abcdef0123456789abcdef01234567")
         self.assertEqual(code, 2, out)
         self.assertIn("gate-tests:", out)
+
+
+class ExplicitConfigTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.git_repo("tests/test_a.py")
+
+    def test_explicit_missing_config_is_a_usage_error_for_listed(self):
+        code, out = self.run_script("listed", "--config", "nope.json")
+        self.assertEqual(code, 2, out)
+
+    def test_absent_default_config_is_not_an_error(self):
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 0, out)
+        self.assertIn("SKIP: test.suiteList is not set", out)
+
+
+class DefaultPatternTests(Base):
+    SUITES = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+
+    def listed_with(self, tracked, pattern=None):
+        self.git_repo(*self.SUITES, *tracked)
+        self.write("suites.txt", "\n".join(self.SUITES) + "\n")
+        section = {"suiteList": "suites.txt"}
+        if pattern is not None:
+            section["filePattern"] = pattern
+        self.config(section)
+        return self.run_script("listed")
+
+    def test_helper_under_tests_is_not_a_test_file_by_default(self):
+        code, out = self.listed_with(["tests/helper.py"])
+        self.assertEqual(code, 0, out)
+
+    def test_spec_files_are_test_files_by_default(self):
+        code, out = self.listed_with(["src/app.spec.ts"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: src/app.spec.ts is a test file", out)
+
+    def test_pycache_test_file_is_never_a_test_file_under_the_default_pattern(self):
+        code, out = self.listed_with(["tests/__pycache__/test_x.py"])
+        self.assertEqual(code, 0, out)
+
+    def test_pycache_is_skipped_even_when_a_configured_pattern_matches_it(self):
+        code, out = self.listed_with(["pkg/__pycache__/helper.py", "pkg/helper.py"], pattern="**/*.py")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: pkg/helper.py is a test file", out)
+        self.assertNotIn("__pycache__", out)
 
 
 if __name__ == "__main__":
