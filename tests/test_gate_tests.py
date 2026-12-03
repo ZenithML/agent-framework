@@ -258,12 +258,20 @@ class KnownTests(Base):
         self.assertIn("KNOWN: a", out)
 
     def test_bad_date_fails(self):
-        for bad in ("2026-02-30", "12/31/2026", "2026-1-5", "tomorrow"):
+        for bad in ("12/31/2026", "2026-1-5", "tomorrow"):
             with self.subTest(expires=bad):
                 self.known_file(self.entry(expires=bad))
                 code, out = self.run_script("known")
                 self.assertEqual(code, 1, out)
                 self.assertIn("is not YYYY-MM-DD", out)
+
+    def test_impossible_calendar_date_is_not_a_valid_date(self):
+        self.write(".claude/sdd/known-failures.json", [{
+            "test": "a", "reason": "flaky", "owner": "ana", "expires": "2027-02-30"}])
+        code, out = self.run_script("known", "--failing", "a")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: known-failures entry 'a' expires '2027-02-30' is not a valid date", out)
+        self.assertNotIn("YYYY-MM-DD", out)
 
     def test_missing_field_fails(self):
         for field in ("test", "reason", "owner", "expires"):
@@ -496,6 +504,9 @@ class ReadonlyTests(Base):
         ("@Disabled", "@Disabled"),
         ("@Ignore", "@Ignore"),
         ("#[ignore]", "#[ignore]"),
+        ("@unittest.skipIf(True, 'later')", "@unittest.skip"),
+        ("@pytest.mark.skipif(True, reason='later')", "@pytest.mark.skip"),
+        ('self.skipTest("not yet")', ".skipTest("),
     ]
 
     def fresh_repo(self):

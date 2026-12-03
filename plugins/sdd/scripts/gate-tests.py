@@ -250,12 +250,12 @@ def entry_problem(entry, today):
         if not isinstance(value, str) or not value.strip():
             return f"has no {field}"
     expires = entry["expires"]
+    if not DATE.fullmatch(expires):
+        return f"expires {expires!r} is not YYYY-MM-DD"
     try:
-        if not DATE.fullmatch(expires):
-            raise ValueError
         when = datetime.datetime.strptime(expires, "%Y-%m-%d").date()
     except ValueError:
-        return f"expires {expires!r} is not YYYY-MM-DD"
+        return f"expires {expires!r} is not a valid date"
     if when < today:
         return f"expired {expires}"
     return None
@@ -302,9 +302,10 @@ SKIP_MARKERS = [
     (r"(?<![\w])xdescribe\(", "xdescribe("),
     (r"(?<![\w])xtest\(", "xtest("),
     (r"\.skip\(", ".skip("),
-    (r"@pytest\.mark\.skip\b", "@pytest.mark.skip"),
+    (r"@pytest\.mark\.skip", "@pytest.mark.skip"),
     (r"\bpytest\.skip\(", "pytest.skip("),
-    (r"@unittest\.skip\b", "@unittest.skip"),
+    (r"@unittest\.skip", "@unittest.skip"),
+    (r"\.skipTest\(", ".skipTest("),
     (r"\bt\.Skip\(", "t.Skip("),
     (r"@Disabled\b", "@Disabled"),
     (r"@Ignore\b", "@Ignore"),
