@@ -100,7 +100,7 @@ If a template is found, its headings are the description's headings, in its orde
 
 ## Verification
 
-<The readiness `--md` table from Stage 0, then the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py render`, both unchanged.>
+<The readiness `--md` table, then the output of `ledger.py render`, both unchanged. Rebuild both on every push.>
 
 ## Proof
 
@@ -132,7 +132,7 @@ If a template is found, its headings are the description's headings, in its orde
 | Risk | `design.md` decisions, the diff and `review.sensitivePaths` in `.claude/sdd/config.json`; the tier rule is in `/create-pr` Step 5 |
 | Review notes | design decisions in `design.md` a reviewer should check first, and anything the critic flagged |
 | Exploratory QA (only when `--explore` was on; under Testing in a repo template) | the Stage 4b report (bugs fixed with their tests, friction noted, not fixed and why), or the skip reason |
-| Verification | the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py render` for the run's ledger, pasted unchanged; the readiness `--md` table from Stage 0 goes under the Verification heading, before the render output |
+| Verification | the readiness `--md` table from Stage 0, then the `ledger.py render` output; the rule is below |
 | Proof | the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md`, pasted unchanged; it prints the skip reason when proof was skipped |
 | Deploy notes | migrations, config or env changes, and breaking changes in the diff |
 | Related | `Closes #N` for each issue in `tasks.md`, the spec path, and overlapping open PRs |
@@ -142,7 +142,7 @@ Rules for filling it, whichever source the sections came from:
 - Keep the sections in the template's order. Delete the guidance comments (`<!-- … -->`) once a section is filled.
 - Leave out an optional section that has nothing to say (in the default: Changes on a small PR, Not in this PR, Deploy notes) instead of writing "None".
 - The Proof section is always included, so it is exempt from the rule above. Paste the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md` unchanged, even when it says `No proof recorded.` or `Proof skipped: <reason>`. When the template has no Proof heading, put the Proof section under Testing, the way Exploratory QA is placed.
-- The Verification section is refreshed on every push: replace it with the current readiness table and `ledger.py render` output, so the description matches the last run. It is always included, even when it says `No verification recorded.`
+- The Verification section is the readiness `--md` table, then the `ledger.py render` output, both pasted unchanged. The readiness table goes under the Verification heading, before the render output. Both are rebuilt on every push: run `gate-readiness.py --md`, then `ledger.py render`. `/create-pr` does this on every push (its Step 5), with the Stage 0 table as the readiness input. Always include the section, even when the render says `No verification recorded.`
 - Each Testing line names what was run and the result. Tick a box only once that check has actually passed; a box stays unchecked only with a reason.
 - Put `Closes #N` for every linked issue in Related, never in a section of its own.
 - The description may start with lines the platform or tool adds (an attribution line, for example). Keep them where they are and put the sections below them.

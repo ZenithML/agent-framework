@@ -37,7 +37,7 @@
 
 ## Verification
 
-<!-- Output of `ledger.py render` (sdd plugin scripts): what ran on which commit. Paste it unchanged and replace it on every push. -->
+<!-- The readiness table (`gate-readiness.py --md`), then the output of `ledger.py render`. Paste both unchanged; rebuild both on every push. -->
 
 ## Review notes
 

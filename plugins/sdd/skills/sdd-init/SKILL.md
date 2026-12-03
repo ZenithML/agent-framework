@@ -530,7 +530,7 @@ Otherwise write the template below to that path. The host pre-fills the GitHub a
 
 ## Verification
 
-<!-- Output of `ledger.py render`: what ran on which commit. Paste it unchanged and replace it on every push. -->
+<!-- The readiness table (`gate-readiness.py --md`), then the output of `ledger.py render`. Paste both unchanged; rebuild both on every push. -->
 
 ## Review notes
 

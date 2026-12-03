@@ -127,13 +127,16 @@ Run this after Step 4 when the second opinion is on. It is a second reviewer fro
 family, configured by `review.secondOpinion` in `.claude/sdd/config.json`.
 
 1. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/second-opinion.py run --base <base>`, with `<base>` the
-   ref from Step 1. The script writes the prompt, runs the configured command, and merges its
-   findings into `.review/findings.json`. It may change `verdict` to `revise`.
-2. Record `review-second` as ran or skipped with the printed reason. When it ran, `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py record --stage review-second --status ran --exit <code>`.
-   When it printed `SKIPPED: <reason>`, record `--status skipped --reason "<reason>"`. A skipped
-   second opinion leaves the findings as they were.
-3. Exit 2 means `.review/findings.json` is missing or not JSON: stop, because Step 4 did not write it.
-4. Then go on to Step 5 with the merged verdict. `gate-review.py` runs as before.
+   ref from Step 1. The script writes the prompt, runs the configured command, and merges its findings
+   into `.review/findings.json`. It may change `verdict` to `revise`.
+2. Record `review-second` as ran or skipped with the printed reason:
+   - Exit 0 and findings merged: `ledger.py record --stage review-second --status ran --exit 0`.
+   - Exit 0 and a `SKIPPED: <reason>` line: `ledger.py record --stage review-second --status skipped --reason "<reason>"`.
+     An unset command prints `SKIPPED: review.secondOpinion.command is not set`. A skipped second opinion
+     leaves the findings as they were.
+   - Exit 2 is any usage or setup error (a missing or invalid findings file, bad config, a git failure):
+     stop and report it, record `--status failed --exit 2 --reason "<message>"`, and do not go on to Step 5.
+3. Then go on to Step 5 with the merged verdict. `gate-review.py` runs as before.
 
 ## Step 5: Report
 

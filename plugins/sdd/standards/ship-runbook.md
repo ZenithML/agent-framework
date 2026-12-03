@@ -79,6 +79,9 @@ Stage 4b: Explore → qa-engineer (once; standard and strict, fast only with --e
          ↓
          Proof Gate → proof.py check (standard, strict: with --design; fast: only after 4b, without --design) → missing proof back to tester, once
 Stage 4c: Review → /sdd:review-diff + scripts/gate-review.py → proof-of-bug findings, two passes at most
+         ↓
+         Ledger Refresh → re-run at the final HEAD; ledger.py check
+         ↓
 Stage 5: Publish → publisher*                    → docs verified, PR opened, CI passing
 ```
 
@@ -110,6 +113,7 @@ scales the pipeline to the risk of the change. A stage marked `-` is skipped and
 | Proof Gate | only with `--explore`, no `--design` | yes | yes |
 | 4c Review | yes | yes | yes |
 | 5 Publish + CI | yes | yes | yes |
+| Ledger refresh and check | yes | yes | yes |
 
 `fast` is existing tests plus review-diff plus CI. It writes no domain docs: there is no
 requirements, design or tasks file, the executor gets the change description as its one task and
@@ -125,23 +129,25 @@ profile does not override.
 
 ## Stage 0: Readiness
 
-Run before Stage 1, under every profile, from the repo root:
+Run before Stage 1, under every profile, from the repo root, on a clean tree (a dirty entry fails the
+check):
 
 ```
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-readiness.py --profile <profile>
 ```
 
-It prints one line per gate (RUN, SKIP or WARN) and exits 0 or 1. Record the result in the ledger
-as `readiness`, with the script's exit code:
+It prints one line per gate (RUN, SKIP or WARN). Record the result with the script's exit code:
 
 ```
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py record --stage readiness --status ran --exit <code> --profile <profile>
 ```
 
 Exit 0 goes on. On exit 1, strict refuses a required gate that is inert (`test` or `mutation`): stop
-and tell the user which key to set (the `FAIL:` line names it). Do not start Stage 1. Keep
-the `--md` table (`gate-readiness.py --profile <profile> --md`) and give it to the publisher: it
-goes under the Verification heading of the PR description (Stage 5).
+and tell the user which key to set (the `FAIL:` line names it). Record it as ran with exit 1 first, so
+the ledger cannot pass. Do not start Stage 1. Exit 2 is a setup problem (unreadable config, unknown
+profile): stop and escalate, and record `--status failed --exit 2 --reason "<message>"`. Keep the
+`--md` table (`gate-readiness.py --profile <profile> --md`) for the publisher: it goes under the
+Verification heading of the PR description (Stage 5).
 
 ---
 
@@ -222,7 +228,10 @@ maps to a scenario in the design's Test Scenarios, and that at least one BDD sce
 Exit 0 passes; exit 1 prints one `FAIL:` line per problem. On a failure, revise design.md yourself
 by following planner.md Phase 2, re-run the critic loop and the gate (max 2 cycles); if it still
 fails, escalate. Never edit the script or relax the profile to get past it. Commit design.md and
-tasks.md once the gate passes.
+tasks.md once the gate passes. Then record the design gate at that commit with
+`ledger.py record --stage design --status ran --exit 0`. After the retry budget, when the gate still
+fails or exits 2, record `--status failed --exit <code> --reason "<first FAIL line or message>"` and
+escalate.
 
 ---
 
@@ -242,20 +251,25 @@ Every invocation receives **only**:
 
 Do NOT pass: other tasks' diffs, tester history, your internal state.
 
-**Test gates (after each executor task that adds test files).** Take a snapshot of the test counts
-before the executor starts the task, and another after it commits:
+**Test gates (after each executor task).** Take a snapshot of the test counts before the executor starts the
+task and another after it commits, then run the `ran` check. Run it on every task, including one that
+adds no test files: with no `--added` it prints `OK: no test files added`.
 ```
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label before-<task> --only test
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label after-<task> --only test
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py ran --before .review/evidence/before-<task>.json --after .review/evidence/after-<task>.json --added <test files>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py ran --before .review/evidence/before-<task>.json --after .review/evidence/after-<task>.json [--added <test files>]
 ```
-`--added` lists the test files the task added. Exit 0 passes. Exit 1 means the test count did not
-rise: the `FAIL:` line says the new file may not be run by `commands.test`. Send it back to the
-executor like a red test (max 2 cycles, then escalate). Record the result with
-`ledger.py record --stage tests-ran --status ran --exit <code>`. Then, when `test.suiteList` is set,
-run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py listed` and record it with `--stage tests-listed`
-the same way; exit 1 goes back to the executor too. When `test.suiteList` is not set, record
-`tests-listed` as skipped with the reason (`--status skipped --reason "test.suiteList is not set"`).
+`--added` lists the test files the task added. Exit 0 passes: record it at the task's commit with
+`ledger.py record --stage tests-ran --status ran --exit 0`. Exit 1 means the test count did not rise:
+the `FAIL:` line says the new file may not be run by `commands.test`. Send it back to the executor
+like a red test (max 2 cycles). If it is still exit 1 after two cycles, escalate and record
+`--status failed --exit 1 --reason "<FAIL line>"`. Exit 2 is a setup problem: escalate (see Exit 2 in
+the Ledger section).
+
+Then, when `test.suiteList` is set, run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py listed` and
+record it with `ledger.py record --stage tests-listed --status ran --exit <code>`; exit 1 goes back to
+the executor too. When `test.suiteList` is not set, record `tests-listed` as skipped with
+`--reason "test.suiteList is not set"`.
 
 **Boundary gate (when `boundaries` is set).** After each task's tests pass, run
 `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py` from the repo root. Exit 0 passes. Exit 1
@@ -267,11 +281,17 @@ Under `fast`, after the executor commits, run `<TEST_CMD>` yourself. If it is re
 back to the executor (max 2 cycles), then escalate. Then run the boundary gate above when
 `boundaries` is set. Skip to Stage 4c.
 
-**Known failures.** A red `<TEST_CMD>` (in Stage 3, Stage 4c or `create-pr`) lets the run continue
-only when every failing test is known. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py known --failing <names>`
-with the failing test names. The run continues only when it exits 0, and the PR's Testing section
-names each tolerated failure with its owner and `expires`. Record the result as `known-failures`.
-Any other red goes back to the executor as above. Never edit the known-failures file to get green.
+**Known failures.** A red `<TEST_CMD>` (in Stage 3, Stage 4c, the Ledger refresh or `create-pr`) lets the
+run continue only when every failing test is known. Run
+```
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py known --failing <names>
+```
+with the failing test names. When it exits 0, the suite is red only on known failures: record
+`ledger.py record --stage test --status skipped --reason "red only on known failures; see known-failures"`,
+record `ledger.py record --stage known-failures --status ran --exit 0`, and continue. The PR's Testing
+section names each tolerated failure with its owner and `expires`. Exit 1 means at least one failure is
+unknown: it is a red test, back to the executor as above. Exit 2 is a setup problem: stop and escalate.
+Never edit the known-failures file to get green.
 
 ### 3a. Prosecutor — author the failing tests (`strict`)
 
@@ -315,10 +335,11 @@ root, with the commit the Prosecutor made for this task:
 ```
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py readonly --tests-commit <Prosecutor commit>
 ```
-Record the result as `tests-readonly` (`ledger.py record --stage tests-readonly --status ran --exit <code>`).
-Exit 0 passes. Exit 1 lists the test files or skip markers that changed: send the `FAIL:` lines
-back to the executor. Under this gate, exit 1 goes back to the executor once, then escalate. Exit 2
-means the commit is not in this branch's history: escalate.
+Exit 0 passes: record `ledger.py record --stage tests-readonly --status ran --exit 0`. Exit 1 lists the
+test files or skip markers that changed: send the `FAIL:` lines back to the executor. Under this gate,
+exit 1 goes back to the executor once, then escalate, recording `--status failed --exit 1 --reason
+"<FAIL line>"`. Exit 2 means the commit is not an ancestor of HEAD or git failed: stop and escalate,
+recording `--status failed --exit 2 --reason "<message>"`.
 
 ### 3c. Mutation Testing Gate (`strict`, or `--mutate`)
 
@@ -502,17 +523,20 @@ most two passes, and `${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py` enforces the
 **Before starting:** the working tree must be clean (commit or discard what earlier stages left),
 because review-diff reads the committed change.
 
-1. **Pass 1.** Run `/sdd:review-diff` (read-only; it writes `.review/findings.json`). Under `strict`, run `/sdd:review-diff --second-opinion` instead: the skill then runs a second reviewer after its own pass and records `review-second` (`ledger.py record --stage review-second`), as `ran` or as `skipped` with the printed reason. Then:
+1. **Pass 1.** Run `/sdd:review-diff` (read-only; it writes `.review/findings.json`). Under `strict`, run
+   `/sdd:review-diff --second-opinion` instead: the skill then runs a second reviewer after its own pass and
+   records `review-second` (`ledger.py record --stage review-second`) as ran or skipped with the printed
+   reason, or as failed on exit 2. Then:
    ```
    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py .review/findings.json
    ```
-   Record `review` (`ledger.py record --stage review --status ran --exit <code>`) with the gate's exit code.
-   If the gate fails on the file itself (a `high` finding without a reproduction, a verdict that
-   contradicts the findings, a malformed field), run `/sdd:review-diff` once more with the printed
-   problems; the reviewer downgrades unprovable highs rather than inventing proof. If it still
-   fails, escalate.
-2. **Verdict `pass`:** go to Stage 5. Carry the summary and any `medium` / `low` findings to the
-   publisher as non-blocking review notes.
+   Record the gate's result with `ledger.py record --stage review --status ran --exit <code>` on exit 0. On any other
+   exit, record `--status failed --exit <code> --reason "<first FAIL line>"`. If the gate fails on the file
+   itself (a `high` finding without a reproduction, a verdict that contradicts the findings, a malformed
+   field), run `/sdd:review-diff` once more with the printed problems; the reviewer downgrades unprovable
+   highs rather than inventing proof. If it still fails, record `review` failed and escalate.
+2. **Verdict `pass`:** go to the Ledger refresh, then Stage 5. Carry the summary and any `medium` / `low`
+   findings to the publisher as non-blocking review notes.
 3. **Verdict `revise`:** keep pass 1 with `cp .review/findings.json .review/pass1.json`. For each
    `high` finding, spawn `executor` (`mode: full`) with the finding's file, line, failure scenario
    and reproduction only: it turns the reproduction into a failing test, fixes the code, and
@@ -521,10 +545,34 @@ because review-diff reads the committed change.
    ```
    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py .review/findings.json --previous .review/pass1.json --final
    ```
-   The gate checks that pass 2 follows the fix commit on the same base, lists only unresolved
-   highs and proven regressions, and ends in `pass`. If it fails, escalate with the remaining
+   Record `review` again with this gate's exit code, so the latest `review` entry is the final verdict. The
+   gate checks that pass 2 follows the fix commit on the same base, lists only unresolved highs and proven
+   regressions, and ends in `pass`. If it fails, record `review` failed and escalate with the remaining
    findings; there is no third pass and no new speculative findings in pass 2.
-5. Run `<TEST_CMD>` after any fix commit; red goes back to the executor once, then escalate, unless every failing test is known (see Known failures in Stage 3). Record `test` (`ledger.py record --stage test`) from the last run at the final HEAD.
+5. Run `<TEST_CMD>` after any fix commit; red goes back to the executor once, then escalate, unless every failing
+   test is known (see Known failures in Stage 3).
+
+## Ledger refresh
+
+Runs after the last fix commit of Stage 4c, or straight after Stage 4c when there was none, and before
+Stage 5. It makes the ledger fresh at the final HEAD, so `ledger.py check` can pass. The per-task stages
+(`tests-ran`, `critique`, `qa`, `explore`) stay as recorded: each passed on its own commit, and `review`
+reads the whole final diff. Every other stage is recorded again at HEAD:
+
+1. `readiness`: run `gate-readiness.py --profile <profile>` and record it.
+2. `design`, `boundaries`, `mutation`, `proof` and `lint`: where the stage ran earlier in this run, run its
+   command again at HEAD (`gate-design.py`, `gate-boundaries.py`, `<MUTATE_CMD>` on the changed files,
+   `proof.py check`, `<LINT_CMD>`) and record the result. Where it was skipped, record the skip again with
+   the same reason.
+3. `tests-listed` and `tests-readonly` (strict): run `gate-tests.py listed` and
+   `gate-tests.py readonly --tests-commit <Prosecutor commit>` again and record them. Where skipped, record
+   the skip again.
+4. `test`: run `<TEST_CMD>` at HEAD and record it, with the known-failures rule when it is red.
+5. `review`: if a code commit came after the last `review` record, the review is stale: return to Stage 4c,
+   run pass 2 again, and come back here.
+6. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py check --profile <profile>` from the repo root.
+   Exit 0 goes on to Stage 5. Any other exit stops the run: tell the user which `FAIL:` lines remain (or
+   which setup problem exit 2 names), and do not publish.
 
 ---
 
@@ -565,37 +613,48 @@ executor itself.
 
 ## Ledger
 
-Each gate and stage writes one entry to `.review/ledger.json` with `ledger.py record`. It records
-the stage with `--status ran --exit <code>`, or `--status skipped --reason "<why>"`, so every gate
-and stage is either ran or skipped with a reason. A gate that the profile does not run is recorded as
-skipped, for example `--status skipped --reason "profile fast"`. The step that runs a gate records it:
+Each gate and stage writes one entry to `.review/ledger.json` with `ledger.py record`. Every gate and
+stage is either ran (with its exit code) or skipped (with a reason). A gate the profile does not run is
+recorded as skipped, for example `--status skipped --reason "profile fast"`. Record a result after the
+commit it attests, never on a dirty tree. The step that runs a gate records it:
 
-| Step | Records |
+| Step | Record |
 |---|---|
-| Stage 0 Readiness | `--stage readiness` |
-| Design Gate | `--stage design` |
-| Boundary Gate | `--stage boundaries` |
-| Test gates, after each executor task | `--stage tests-ran`, `--stage tests-listed` |
-| Readonly gate (strict) | `--stage tests-readonly` |
-| Mutation Gate | `--stage mutation` |
-| Code Critique | `--stage critique` |
-| Stage 4 QA | `--stage qa` |
-| Stage 4b Explore | `--stage explore` |
-| Proof Gate | `--stage proof` |
-| Stage 4c review (after `gate-review.py`) | `--stage review` |
-| Stage 4c second opinion (strict or `--second-opinion`) | `--stage review-second` |
-| `<TEST_CMD>` (last run at the final HEAD) | `--stage test` |
-| Known-failures check | `--stage known-failures` |
-| `create-pr` Step 2 | `--stage review`, `--stage test`, `--stage lint`, `--stage pre-pr` |
+| Stage 0 Readiness | `ledger.py record --stage readiness` |
+| Design Gate, after its commit | `ledger.py record --stage design` |
+| Test gates, after each executor task | `ledger.py record --stage tests-ran` and `ledger.py record --stage tests-listed` |
+| Boundary Gate | `ledger.py record --stage boundaries` |
+| Readonly gate (strict) | `ledger.py record --stage tests-readonly` |
+| Mutation Gate | `ledger.py record --stage mutation` |
+| Code Critique, per task | `ledger.py record --stage critique` |
+| Stage 4 QA, per task | `ledger.py record --stage qa` |
+| Stage 4b Explore | `ledger.py record --stage explore` |
+| Proof Gate | `ledger.py record --stage proof` |
+| Stage 4c review, after each `gate-review.py` run | `ledger.py record --stage review` |
+| Stage 4c second opinion | `ledger.py record --stage review-second` |
+| Known-failures check | `ledger.py record --stage known-failures` |
+| `<TEST_CMD>` runs | `ledger.py record --stage test` |
+| Ledger refresh | the stages it lists, again at the final HEAD |
+| `create-pr` Step 2 | `ledger.py record --stage review`, `ledger.py record --stage test`, `ledger.py record --stage lint`, `ledger.py record --stage pre-pr` |
 
-`create-pr` and the publisher read the ledger with `ledger.py render`, which is the Verification section
-of the PR description. CI checks the same ledger with `ledger.py check`.
+**Verdicts.** The critic and the tester record what they decided. A PASS (or an exit 0 gate) is
+`--status ran --exit 0`. A REVISE or FAIL that is still there after the retry budget, or an escalation,
+is `--status failed --reason "<verdict and the open issue>"`. A REVISE in the middle of the budget is not
+recorded; the latest entry is what counts.
+
+**Exit 2.** Exit 2 from a gate script is a usage or setup problem (a bad config or argument, a missing
+file, a git failure). It is never a red test and is never retried as one. Stop, escalate, and record the
+stage as `--status failed --exit 2 --reason "<message>"` when a record makes sense.
+
+`create-pr` and the publisher render the ledger into the PR description with `ledger.py render`. CI checks
+the same ledger with `ledger.py check`.
 
 ## State Machine
 
 ```
 READINESS        → exit 0 → SPEC (fast: IMPLEMENTATION)
 READINESS        → exit 1 → ESCALATION (strict refusal; no Stage 1)
+READINESS        → exit 2 → ESCALATION (setup problem)
 
 SPEC             → SUCCESS (interactive) → SPEC GATE → PLANNING
                  → SUCCESS (autonomous)  → PLANNING
@@ -613,10 +672,12 @@ IMPLEMENTATION   → COMPLETE         → BOUNDARY_GATE(task N) (test gates run 
 TEST_GATES       → exit 0 (or not set) → READONLY(task N) (strict) | BOUNDARY_GATE(task N)
 TEST_GATES       → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
 TEST_GATES       → exit 1 (cycle == 2) → ESCALATION
+TEST_GATES       → exit 2 → ESCALATION (setup problem)
 
 READONLY (strict) → exit 0 → BOUNDARY_GATE(task N)
 READONLY (strict) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
 READONLY (strict) → exit 1 (cycle == 2) → ESCALATION
+READONLY (strict) → exit 2 → ESCALATION (setup problem)
 
 BOUNDARY_GATE (standard, strict) → not set or exit 0 → CODE_CRITIQUE(task N)
                  → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
@@ -648,6 +709,10 @@ REVIEWING        → pass 1 pass       → PUBLISHING
                  → pass 1 revise     → FIXING_FINDINGS (executor, highs only) → pass 2
                  → pass 2 pass       → PUBLISHING
                  → pass 2 revise / gate-review fails → ESCALATION (no third pass)
+
+LEDGER_REFRESH  → check exit 0 → PUBLISHING
+LEDGER_REFRESH  → check exit 1 or 2 → ESCALATION (do not publish)
+LEDGER_REFRESH  → review stale (code after last review) → REVIEWING (pass 2)
 
 PUBLISHING       → SUCCESS           → DONE
                  → CI_FAIL (code, round < 3) → IMPLEMENTATION(fix) → PUBLISHING
@@ -683,6 +748,7 @@ PUBLISHING       → SUCCESS           → DONE
 - Domain specs are the single source of truth; route gaps back to spec, never resolve silently
 - CI must pass before reporting DONE
 - Gate scripts decide what a script can decide; a failing gate is fixed at its source, never skipped or edited
+- A gate script's exit 2 is a setup problem: stop and escalate; it is never a red test
 
 **Escalation** (any `ESCALATION` in the state machine): tell the user which budget ran out, which
 gate keeps failing or which design gap needs a decision, and wait for them.
