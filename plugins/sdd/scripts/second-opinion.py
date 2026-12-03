@@ -17,7 +17,9 @@ order. The verdict becomes `revise` when a kept finding is high, else `pass`.
 
 A timed-out, failed or silent second reviewer leaves the findings file unchanged and prints
 SKIPPED: <reason>, exit 0. The findings file must exist and be JSON before anything else runs
-(exit 2), because the first review has to have run. Each new finding is checked with gate-review.py's
+(exit 2), because the first review has to have run. A findings file with pass_mode
+`verification` is left alone: the command is not run and it prints
+SKIPPED: second opinion runs on the audit pass only, exit 0. Each new finding is checked with gate-review.py's
 own rules and dropped, with the reason printed, when it would be rejected. The output line counts
 what was merged, what was dropped as invalid, duplicate or over the cap, and why.
 
@@ -186,11 +188,11 @@ def dedupe_key(finding):
     return json.dumps([finding.get("file"), finding.get("line"), finding.get("summary")])
 
 
-def invalid_reasons(finding, pass_mode):
-    """Why gate-review.py would reject this finding inside a file of pass_mode, or [] if it would
-    accept it. The probe is a one-finding file that is otherwise valid, so only finding rules fire."""
+def invalid_reasons(finding):
+    """Why gate-review.py would reject this finding inside an audit pass, or [] if it would accept
+    it. Only audit passes are merged into, so the probe is an audit file with one finding."""
     high = isinstance(finding, dict) and finding.get("severity") == "high"
-    probe = {**PROBE_HEADER, "pass_mode": pass_mode, "verdict": "revise" if high else "pass",
+    probe = {**PROBE_HEADER, "pass_mode": "audit", "verdict": "revise" if high else "pass",
              "findings": [finding]}
     reasons = []
     for problem in GATE.check(probe):
@@ -199,7 +201,7 @@ def invalid_reasons(finding, pass_mode):
     return reasons
 
 
-def merge(existing, incoming, name, pass_mode):
+def merge(existing, incoming, name):
     """The kept findings in priority order (existing highs, new highs, existing others, new
     others; file order within each group), the verdict, and a report of what was dropped and why.
     A new finding gate-review.py would reject is dropped; a new finding that duplicates an earlier
@@ -207,7 +209,7 @@ def merge(existing, incoming, name, pass_mode):
     seen = {dedupe_key(f) for f in existing}
     new, invalid, duplicates = [], [], 0
     for index, item in enumerate(incoming, 1):
-        reasons = invalid_reasons(item, pass_mode)
+        reasons = invalid_reasons(item)
         if reasons:
             invalid.append(f"new finding {index}: " + "; ".join(reasons))
             continue
@@ -260,6 +262,9 @@ def write_atomic(path, doc):
 
 def cmd_run(args):
     doc = load_findings(args.findings)
+    if doc.get("pass_mode") == "verification":
+        print("SKIPPED: second opinion runs on the audit pass only; findings unchanged")
+        return 0
     command, name, timeout = load_settings(args.config)
     if command is None:
         print("SKIPPED: review.secondOpinion.command is not set")
@@ -284,7 +289,7 @@ def cmd_run(args):
               f"(saved to {OUT_DIR / 'output.txt'}); findings unchanged")
         return 0
 
-    kept, verdict, report = merge(doc["findings"], found["findings"], name, doc.get("pass_mode"))
+    kept, verdict, report = merge(doc["findings"], found["findings"], name)
     doc["findings"] = kept
     doc["verdict"] = verdict
     write_atomic(args.findings, doc)
