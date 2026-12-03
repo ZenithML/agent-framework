@@ -46,6 +46,7 @@ STANDARD = FAST + ("design", "tests-ran", "critique", "qa", "explore", "proof")
 STRICT = STANDARD + ("mutation", "tests-readonly")
 REQUIRED = {"fast": FAST, "standard": STANDARD, "strict": STRICT}
 PROFILE_ORDER = ("fast", "standard", "strict")
+PER_TASK = ("tests-ran", "critique", "qa", "explore")  # run on each task's commit, not at HEAD
 DEFAULT_LEDGER = ".review/ledger.json"
 DEFAULT_CONFIG = ".claude/sdd/config.json"
 DEFAULT_DOCS_ROOT = "docs"
@@ -270,8 +271,16 @@ def docs_only_change(from_sha, to_sha, docs_root):
     return all(is_doc(f, docs_root) for f in out.splitlines() if f)
 
 
-def stage_problem(e, head, docs_root):
-    """The first reason a required stage does not pass, or None when it passes."""
+def is_ancestor(sha, head):
+    rc, _ = git("merge-base", "--is-ancestor", sha, head)
+    return rc == 0
+
+
+def stage_problem(stage, e, head, docs_root, review_problem):
+    """The first reason a required stage does not pass, or None when it passes.
+
+    review_problem is review's own result at head (None when fresh); per-task stages need it.
+    """
     if e is None:
         return "missing: no entry recorded"
     status = e.get("status")
@@ -296,6 +305,12 @@ def stage_problem(e, head, docs_root):
     full = resolve_commit(recorded)
     if full is None:
         return f"commit {recorded} not found; fetch full history (fetch-depth: 0)"
+    if stage in PER_TASK:
+        if not is_ancestor(full, head):
+            return f"stale: recorded at {recorded[:7]}, not an ancestor of {head[:7]}"
+        if review_problem is not None:
+            return f"stale: review is not fresh at {head[:7]}"
+        return None
     if full != head and not docs_only_change(full, head, docs_root):
         return f"stale: recorded at {recorded[:7]}, the change to {head[:7]} is not documentation-only"
     return None
@@ -371,9 +386,10 @@ def cmd_check(args):
     if "readiness" in latest and "readiness" not in required:
         required.insert(0, "readiness")  # a recorded readiness run must not have been refused
 
+    review_problem = stage_problem("review", latest.get("review"), head, docs_root, None)
     problems = []
     for stage in required:
-        reason = stage_problem(latest.get(stage), head, docs_root)
+        reason = stage_problem(stage, latest.get(stage), head, docs_root, review_problem)
         if reason is not None:
             problems.append(f"FAIL: {stage}: {reason}")
     if problems:
