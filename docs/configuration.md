@@ -217,6 +217,8 @@ on:
     types: [opened, synchronize, reopened, edited]
 jobs:
   ledger:
+    # Only PRs opened by an SDD run carry a ledger; small fixes made without /sdd:ship do not.
+    if: contains(github.event.pull_request.body, 'sdd-ledger:v1')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -234,6 +236,11 @@ event payload carries the body as it was when the event fired. A push fires `syn
 rewrites the body before an update push, so the body names that push's HEAD. A body rewrite that is not a
 push fires `edited`. The default types (`opened`, `synchronize`, `reopened`) leave out `edited`, so a body
 rewrite alone would never be checked; list `edited` as shown.
+
+The `if:` line skips the job for PRs whose body has no ledger line, such as a small fix or a docs
+change made without `/sdd:ship` (a standalone `create-pr` records no `readiness`, so its ledger
+could never pass the standard set). Drop the `if:` to require a ledger on every PR. The check makes
+a skipped or stale gate visible and red; it does not stop an agent that leaves the ledger out.
 
 A plugin install has no `.claude/scripts/` directory. Point the step at a copy of `ledger.py`; the
 script is one standard-library file, so vendoring it is enough. `ledger.py check --help` lists the
