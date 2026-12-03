@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""gate-tests: checks that the tests an agent adds are run, listed and known.
+
+Harness-agnostic (python3 standard library only). Subcommands:
+
+  ran     when test files were added, the test count rose from the before snapshot to the
+          after snapshot (evidence.py snapshots; passed + failed). Unparsed counts are UNKNOWN.
+  listed  every tracked test file is in test.suiteList (a file holding a JSON array of paths,
+          or one path per line) unless a test.suiteExclude glob matches it.
+  known   every failing test named with --failing has a valid entry in
+          .claude/sdd/known-failures.json, and every entry is well formed and not expired
+          (an entry is still valid on its `expires` day, in UTC).
+
+Test file: a repo-relative path matching a glob of test.filePattern (comma-separated; default
+`**/*.test.*, **/*_test.*, **/test_*.py, tests/**`). A glob matches with fnmatch (`*` crosses
+`/`); a leading `**/` also matches at the repository root; a glob with no `/` also matches the
+basename. Run from the repository root.
+
+Usage: gate-tests.py ran --before B.json --after A.json [--added FILE ...]
+       gate-tests.py listed [--config PATH]        (default config: .claude/sdd/config.json)
+       gate-tests.py known [--failing NAME ...] [--file PATH]
+                                                   (default file: .claude/sdd/known-failures.json)
+Exit:  0 pass, skipped or unknown; 1 gate failed; 2 usage or unreadable input.
+"""
+import argparse
+import datetime
+import fnmatch
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+DEFAULT_CONFIG = ".claude/sdd/config.json"
+DEFAULT_KNOWN = ".claude/sdd/known-failures.json"
+DEFAULT_FILE_PATTERN = "**/*.test.*, **/*_test.*, **/test_*.py, tests/**"
+KNOWN_FIELDS = ("test", "reason", "owner", "expires")
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+class UsageError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- config and matcher
+
+def load_config(path):
+    """The config object, or {} when the file is absent (every key then has its default)."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        raise UsageError(f"cannot read config {path}: {e.strerror}")
+    try:
+        config = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise UsageError(f"config {path} is not valid JSON: {e}")
+    if not isinstance(config, dict):
+        raise UsageError(f"config {path} must be a JSON object")
+    return config
+
+
+def test_settings(config):
+    section = config.get("test", {})
+    if not isinstance(section, dict):
+        raise UsageError("config key 'test' must be an object")
+    pattern = section.get("filePattern") or DEFAULT_FILE_PATTERN
+    if not isinstance(pattern, str):
+        raise UsageError("test.filePattern must be a string")
+    exclude = section.get("suiteExclude") or []
+    if not isinstance(exclude, list) or not all(isinstance(g, str) for g in exclude):
+        raise UsageError("test.suiteExclude must be an array of strings")
+    suite = section.get("suiteList")
+    if suite is not None and (not isinstance(suite, str) or not suite.strip()):
+        raise UsageError("test.suiteList must be a non-empty string")
+    return {
+        "pattern": [g.strip() for g in pattern.split(",") if g.strip()],
+        "exclude": [g.strip() for g in exclude if g.strip()],
+        "suite_list": suite.strip() if suite else None,
+    }
+
+
+def matches_glob(path, glob):
+    if fnmatch.fnmatchcase(path, glob):
+        return True
+    if glob.startswith("**/") and fnmatch.fnmatchcase(path, glob[3:]):
+        return True
+    return "/" not in glob and fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], glob)
+
+
+def matches_any(path, globs):
+    return any(matches_glob(path, g) for g in globs)
+
+
+def norm(path):
+    path = path.strip().replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+def git(*args):
+    try:
+        r = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8")
+    except OSError as e:
+        raise UsageError(f"cannot run git: {e}")
+    if r.returncode != 0:
+        raise UsageError(f"git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+# ---------------------------------------------------------------- ran
+
+def read_snapshot(path, which):
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as e:
+        raise UsageError(f"cannot read {which} snapshot {path}: {e.strerror}")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise UsageError(f"{which} snapshot {path} is not valid JSON: {e}")
+    if not isinstance(data, dict):
+        raise UsageError(f"{which} snapshot {path} must be a JSON object")
+    return data
+
+
+def total_tests(snapshot):
+    """passed + failed from an evidence.py snapshot, or None when the counts were not parsed."""
+    tests = snapshot.get("tests")
+    if not isinstance(tests, dict):
+        return None
+    passed, failed = tests.get("passed"), tests.get("failed")
+    if not isinstance(passed, int) or not isinstance(failed, int):
+        return None
+    return passed + failed
+
+
+def cmd_ran(args):
+    before = read_snapshot(args.before, "before")
+    after = read_snapshot(args.after, "after")
+    if not args.added:
+        print("OK: no test files added")
+        return 0
+    b, a = total_tests(before), total_tests(after)
+    if b is None or a is None:
+        which = "before" if b is None else "after"
+        print(f"UNKNOWN: {which} snapshot has no parsed test counts")
+        return 0
+    if a <= b:
+        print(f"FAIL: {len(args.added)} test file(s) added but the test count did not rise "
+              f"({b} -> {a}); is the new file run by commands.test?")
+        return 1
+    print(f"OK: test count rose ({b} -> {a}) with {len(args.added)} test file(s) added")
+    return 0
+
+
+# ---------------------------------------------------------------- listed
+
+def read_suite_list(path):
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as e:
+        raise UsageError(f"cannot read test.suiteList {path}: {e.strerror}")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, list) and all(isinstance(p, str) for p in data):
+        entries = data
+    else:
+        entries = [line for line in text.splitlines()
+                   if line.strip() and not line.lstrip().startswith("#")]
+    return {norm(p) for p in entries if norm(p)}
+
+
+def cmd_listed(args):
+    settings = test_settings(load_config(args.config))
+    suite = settings["suite_list"]
+    if suite is None:
+        print("SKIP: test.suiteList is not set")
+        return 0
+    listed = read_suite_list(suite)
+    tracked = [norm(p) for p in git("ls-files", "-z").split("\0") if p]
+    unlisted = [p for p in tracked
+                if matches_any(p, settings["pattern"])
+                and not matches_any(p, settings["exclude"])
+                and p not in listed]
+    for p in unlisted:
+        print(f"FAIL: {p} is a test file that is not in test.suiteList ({suite}); "
+              "list it there or match it with test.suiteExclude")
+    if unlisted:
+        return 1
+    print("OK: every test file is in test.suiteList")
+    return 0
+
+
+# ---------------------------------------------------------------- known
+
+def load_known(path):
+    """The entries array, or None when the file is absent."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise UsageError(f"cannot read {path}: {e.strerror}")
+    try:
+        entries = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise UsageError(f"{path} is not valid JSON: {e}")
+    if not isinstance(entries, list):
+        raise UsageError(f"{path} must be a JSON array")
+    return entries
+
+
+def entry_label(entry, index):
+    test = entry.get("test") if isinstance(entry, dict) else None
+    return f"'{test}'" if isinstance(test, str) and test else f"#{index}"
+
+
+def entry_problem(entry, today):
+    """Why an entry is not a valid known failure, or None when it is valid."""
+    if not isinstance(entry, dict):
+        return "is not an object"
+    for field in KNOWN_FIELDS:
+        value = entry.get(field)
+        if not isinstance(value, str) or not value.strip():
+            return f"has no {field}"
+    expires = entry["expires"]
+    try:
+        if not DATE.fullmatch(expires):
+            raise ValueError
+        when = datetime.datetime.strptime(expires, "%Y-%m-%d").date()
+    except ValueError:
+        return f"expires {expires!r} is not YYYY-MM-DD"
+    if when < today:
+        return f"expired {expires}"
+    return None
+
+
+def cmd_known(args):
+    entries = load_known(args.file)
+    if entries is None:
+        entries = []
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    failed = False
+    valid = {}
+    for index, entry in enumerate(entries, 1):
+        problem = entry_problem(entry, today)
+        if problem:
+            print(f"FAIL: known-failures entry {entry_label(entry, index)} {problem}")
+            failed = True
+        else:
+            valid.setdefault(entry["test"], entry)
+    names = args.failing or []
+    for name in names:
+        entry = valid.get(name)
+        if entry is None:
+            print(f"FAIL: {name} is failing and has no valid known-failures entry")
+            failed = True
+        else:
+            print(f"KNOWN: {name} (owner {entry['owner']}, expires {entry['expires']})")
+    if not failed:
+        if names:
+            print("OK: every failing test is known")
+        elif valid:
+            print(f"OK: {len(valid)} valid known-failure entr{'y' if len(valid) == 1 else 'ies'}")
+        else:
+            print("OK: no known failures")
+    return 1 if failed else 0
+
+
+# ---------------------------------------------------------------- entry point
+
+def build_parser():
+    ap = argparse.ArgumentParser(description="Check that added tests run, are listed and known.")
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("ran", help="the test count rose when test files were added")
+    p.add_argument("--before", required=True, help="evidence.py snapshot taken before the change")
+    p.add_argument("--after", required=True, help="evidence.py snapshot taken after the change")
+    p.add_argument("--added", nargs="*", default=[], help="test files the change added")
+    p.set_defaults(func=cmd_ran)
+
+    p = sub.add_parser("listed", help="every test file is in test.suiteList")
+    p.add_argument("--config", default=DEFAULT_CONFIG, help=f"config file (default {DEFAULT_CONFIG})")
+    p.set_defaults(func=cmd_listed)
+
+    p = sub.add_parser("known", help="failing tests have valid known-failure entries")
+    p.add_argument("--failing", nargs="*", default=[], help="names of the failing tests")
+    p.add_argument("--file", default=DEFAULT_KNOWN, help=f"known failures (default {DEFAULT_KNOWN})")
+    p.set_defaults(func=cmd_known)
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except UsageError as e:
+        print(f"gate-tests: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

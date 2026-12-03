@@ -9,7 +9,7 @@ priority: readiness, test gates, ledger, independent checks, escapes.
 ## Tasks
 
 - [x] 1. `gate-readiness.py` (VI-1.1 to VI-1.7) with `tests/test_gate_readiness.py`
-- [ ] 2. `gate-tests.py` `ran`, `listed`, `known` (VI-2.1 to VI-2.7); schema `test.suiteList`, `test.suiteExclude`; tests in `tests/test_gate_tests.py`
+- [x] 2. `gate-tests.py` `ran`, `listed`, `known` (VI-2.1 to VI-2.7); schema `test.suiteList`, `test.suiteExclude`; tests in `tests/test_gate_tests.py`
 - [ ] 3. `ledger.py` `record`, `render`, `check` (VI-3.1, VI-3.2, VI-3.4 to VI-3.8) and `proof.py add` records `head` with a Commit column in `list --md` (VI-3.3); tests in `tests/test_ledger.py` and `tests/test_proof.py`
 - [ ] 4. `gate-tests.py readonly` (VI-4.1 to VI-4.3) and `second-opinion.py` (VI-4.5 to VI-4.7); schema `review.secondOpinion`; tests in `tests/test_gate_tests.py` and `tests/test_second_opinion.py`
 - [ ] 5. `escapes.py` (VI-5.1 to VI-5.6) with `tests/test_escapes.py`

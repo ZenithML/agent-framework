@@ -91,6 +91,17 @@
         "configFile": {
           "type": "string",
           "description": "The test runner's config file, used by /test to detect whether tests are configured. e.g. 'vitest.config.ts', 'pyproject.toml'"
+        },
+        "suiteList": {
+          "type": "string",
+          "description": "Repo-relative path to the file that lists the suites the test command runs, checked by scripts/gate-tests.py listed. The file is a JSON array of paths, or one path per line (blank lines and lines starting with # are ignored). Every tracked test file not in the list fails the gate unless test.suiteExclude matches it. Leave unset to skip the check, e.g. 'tests/suites.txt'."
+        },
+        "suiteExclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Glob patterns (fnmatch, same rules as test.filePattern) for test files that the test command deliberately does not run and that need not be in test.suiteList, e.g. 'e2e/**', '**/*.integration.test.ts'."
         }
       },
       "additionalProperties": false
