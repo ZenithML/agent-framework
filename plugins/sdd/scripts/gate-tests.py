@@ -341,6 +341,31 @@ def parse_name_status(text):
     return rows
 
 
+GIT_ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+               '"': '"', "\\": "\\"}
+
+
+def unquote_git_path(text):
+    """A path as git prints it in a diff header. Names with special characters are C-style
+    quoted, with octal escapes for each non-ASCII byte; decode them back to the real name."""
+    if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+        return text
+    body, out, i = text[1:-1], bytearray(), 0
+    while i < len(body):
+        if body[i] == "\\" and i + 1 < len(body):
+            octal = body[i + 1:i + 4]
+            if len(octal) == 3 and all(c in "01234567" for c in octal):
+                out.append(int(octal, 8))
+                i += 4
+                continue
+            out += GIT_ESCAPES.get(body[i + 1], body[i + 1]).encode("utf-8")
+            i += 2
+        else:
+            out += body[i].encode("utf-8")
+            i += 1
+    return out.decode("utf-8", errors="replace")
+
+
 def added_marker_lines(patch, is_test):
     """(path, line number, marker label, line text) for each added line of a test file that
     holds a skip marker. Header lines are recognised only outside hunks, so an added line
@@ -351,7 +376,10 @@ def added_marker_lines(patch, is_test):
             path, in_hunk = None, False
         elif not in_hunk and raw.startswith("+++ "):
             name = raw[4:]
-            path = None if name == "/dev/null" else norm(name[2:] if name.startswith("b/") else name)
+            if name.endswith("\t"):  # git adds a tab after a name that contains a space
+                name = name[:-1]
+            name = unquote_git_path(name)
+            path = None if name == "/dev/null" else (name[2:] if name.startswith("b/") else name)
         elif raw.startswith("@@"):
             hunk = HUNK.match(raw)
             in_hunk = hunk is not None

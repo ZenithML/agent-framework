@@ -564,6 +564,85 @@ class ReadonlyTests(Base):
                 self.assertIn("FAIL: tests/new_suite.txt:1 adds a skip marker", out)
                 self.assertIn(marker, out)
 
+    def test_marker_on_a_later_line_of_an_existing_test_file_reports_its_line(self):
+        cases = [
+            ("a\nxit('a', () => {});\nb\nc\n", 2),
+            ("a\nb\nc\nok();\nit.skip('w', () => {});\n", 5),
+        ]
+        for content, want in cases:
+            with self.subTest(line=want):
+                self.fresh_repo()
+                self.write("tests/test_a.py", "a\nb\nc\n")
+                c = self.commit("test: add")
+                self.write("tests/test_a.py", content)
+                self.commit("fix: add a skip")
+                code, out = self.run_script("readonly", "--tests-commit", c)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"FAIL: tests/test_a.py:{want} adds a skip marker", out)
+
+    def test_mixed_diff_counts_a_marker_only_in_the_test_file(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "a\n")
+        c = self.commit("test: add")
+        self.write("src/app.py", "it.skip('not a test', () => {});\nmore();\n")
+        self.write("tests/new_suite.txt", "ok();\nxit('x', () => {});\n")
+        self.commit("fix: add")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/new_suite.txt:2 adds a skip marker", out)
+        self.assertNotIn("src/app.py", out)
+        self.assertEqual(out.count("FAIL:"), 1, out)
+
+    def test_deleted_test_file_is_not_scanned_for_markers(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "a\n")
+        self.write("tests/old.txt", "it.skip('gone', () => {});\n")
+        c = self.commit("test: add")
+        (self.dir / "tests/old.txt").unlink()
+        self.commit("chore: drop the old suite")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/old.txt was deleted after the Prosecutor's commit", out)
+        self.assertNotIn("adds a skip marker", out)
+
+    def test_added_line_that_looks_like_a_file_header_is_scanned(self):
+        cases = [
+            ("++ b/other.py\nit.skip('x', () => {});\n", 2),
+            ("++ it.skip('x', () => {});\n", 1),
+        ]
+        for content, want in cases:
+            with self.subTest(content=content):
+                self.fresh_repo()
+                self.write("tests/test_a.py", "a\n")
+                c = self.commit("test: add")
+                self.write("tests/new_suite.txt", content)
+                self.commit("fix: add")
+                code, out = self.run_script("readonly", "--tests-commit", c)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"FAIL: tests/new_suite.txt:{want} adds a skip marker", out)
+
+    def test_quoted_and_spaced_test_file_names_are_scanned(self):
+        for name in ("tests/t\u00e9st_new.txt", "tests/my suite.txt", 'tests/q"x.txt'):
+            with self.subTest(name=name):
+                self.fresh_repo()
+                self.write("tests/test_a.py", "a\n")
+                c = self.commit("test: add")
+                self.write(name, "it.skip('x', () => {});\n")
+                self.commit("fix: skip")
+                code, out = self.run_script("readonly", "--tests-commit", c)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"FAIL: {name}:1 adds a skip marker", out)
+
+    def test_modified_and_marked_in_one_commit_gives_both_fail_lines(self):
+        c = self.prosecutor_commit()
+        self.write("tests/test_a.py", "def test_a():\n    assert True\nit.skip('x', () => {});\n")
+        self.commit("fix: weaken and skip")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py was modified after the Prosecutor's commit", out)
+        self.assertIn("FAIL: tests/test_a.py:3 adds a skip marker (.skip(): ", out)
+        self.assertEqual(out.count("FAIL:"), 2, out)
+
     def test_explicit_missing_config_is_a_usage_error(self):
         c = self.prosecutor_commit()
         code, out = self.run_script("readonly", "--tests-commit", c, "--config", "nope.json")
