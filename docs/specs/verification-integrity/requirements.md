@@ -184,7 +184,9 @@ commit, and CI to fail when that record is missing a stage or is out of date.
   table `| Stage | Status | Commit | Note |` with the latest entry per stage in the order of the
   stage list, and a last line `<!-- sdd-ledger:v1:<base64 of the compact JSON of the latest entry
   per stage> -->`.
-- **VI-3.5** Given `--profile P` (default: the `profile` of the latest `readiness` entry; with no
+- **VI-3.5** Given `--profile P` (when a `readiness` entry records a stronger profile, the
+  stronger one is used, in the order fast < standard < strict, so a run declared strict is never
+  checked as fast; default: the `profile` of the latest `readiness` entry; with no
   `--profile` and no `readiness` entry, `readiness` itself fails as missing and the `standard` set
   is checked, so a ledger cannot pass by leaving the profile out) and `--head SHA` (default
   `git rev-parse HEAD`; SHA must exist locally, else exit 2), When `ledger.py check` runs, Then it
