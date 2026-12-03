@@ -249,18 +249,17 @@ class ValidationTests(Base):
         self.assertEqual(self.summaries(), ["New low."])
         self.assertIn("dropped 1 invalid", out)
 
-    def test_a_verification_pass_takes_only_new_high_findings(self):
+    def test_a_verification_pass_is_skipped_and_the_command_does_not_run(self):
         doc = findings_doc([finding("Unresolved high.", "high")])
         doc["pass_mode"] = "verification"
-        self.write(".review/findings.json", doc)
-        self.reviewer(json.dumps({"findings": [finding("New medium.", "medium"),
-                                               finding("New high.", "high", line=4)]}))
+        path = self.write(".review/findings.json", doc)
+        before = path.read_text(encoding="utf-8")
+        self.set_review("touch ran.marker")
         code, out = self.run_review()
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.summaries(), ["Unresolved high.", "New high."])
-        self.assertIn("dropped 1 invalid", out)
-        gate = self.gate()
-        self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+        self.assertIn("SKIPPED: second opinion runs on the audit pass only", out)
+        self.assertFalse((self.dir / "ran.marker").exists())
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
 
 
 class OutputParsingTests(Base):
