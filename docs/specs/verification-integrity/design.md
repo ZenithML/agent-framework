@@ -17,8 +17,18 @@ runbook, `create-pr`, the publisher, `review-diff`, `codify` and `sdd-init`:
 | `escapes.py` | 5 | fix commits traced to the commits whose lines they changed |
 
 `proof.py add` gains a `head` field. A shared helper module is not added: each script stays a
-single file a consumer can read and run on its own, as the existing gates do; the documentation-only
-rule (about 15 lines) is repeated in `ledger.py` only.
+single file a consumer can read and run on its own, as the existing gates do. Two small helpers
+are therefore repeated, each about 20 lines, with one test file asserting they agree:
+
+- **Config**: read `.claude/sdd/config.json` (`--config` overrides); a missing file means all
+  defaults, except in `gate-readiness.py`, where it is exit 2. Keys read: `docs.root` (default
+  `docs`), `test.filePattern`, `branching.mainBranch` (default `main`).
+- **Test-file matcher** (`gate-tests.py`, `escapes.py`): the requirements' Definitions rule. For
+  each comma-separated glob G (stripped): match the path with `fnmatch.fnmatchcase(path, G)`; if G
+  starts with `**/`, also match the path against `G[3:]`; if G has no `/`, also match the
+  basename.
+- **Documentation classifier** (`ledger.py`, `escapes.py`): a path is documentation when it
+  starts with `<docs.root>/`, or has no `/` and ends in `.md` (Markdown at the repository root).
 
 Version: sdd 0.24.0 (stacked on 0.23.0, pre-PR verification).
 
@@ -40,16 +50,16 @@ Version: sdd 0.24.0 (stacked on 0.23.0, pre-PR verification).
 `gate-readiness.py [--profile P] [--config PATH] [--md]`. Loads the config (default
 `.claude/sdd/config.json`), resolves the profile (flag, `pipeline.profile`, `standard`) and
 evaluates the table in VI-1.2 in order. Each gate yields `(gate, status, reason, key)`. Plain
-output prints the lines from VI-1.1; `--md` prints the table from VI-1.5. Under `strict`, a WARN on
+output prints the lines from VI-1.1; `--md` prints `| Gate | Status | Note |` with Status `RUN`,
+`SKIP` or `WARN`, and Note empty for RUN, the reason for SKIP, and `<reason> (set <key>)` for
+WARN; FAIL lines follow the table as plain lines. Under `strict`, a WARN on
 `test` or `mutation` adds `FAIL: strict requires <gate>: set <key>` and exit 1. Exit 2 for an
 unreadable config or unknown profile.
 
 ### `gate-tests.py`
 
-One script, four subcommands, sharing config loading and the test-file matcher (comma-separated
-globs from `test.filePattern`, default from the requirements Definitions; `**` crosses
-directories, matched with `fnmatch` on the repo-relative POSIX path, plus a basename match for
-patterns with no `/`).
+One script, four subcommands, sharing config loading and the test-file matcher helper above
+(including its leading `**/` rule).
 
 - `ran --before B --after A --added F...`: reads the two snapshots' `tests` objects; `total =
   passed + failed`. No `--added`: OK. Either `tests` null: UNKNOWN, exit 0. `after <= before`:
@@ -61,14 +71,21 @@ patterns with no `/`).
   (VI-2.6, today = `datetime.now(timezone.utc).date()`), then checks each `--failing` name against
   valid entries' `test`. Output lists tolerated failures as `KNOWN: <test> (owner <o>, expires
   <d>)` so the agent can copy them into Testing.
-- `readonly --tests-commit C`: `git merge-base --is-ancestor C HEAD` (else exit 2); files of C from
-  `git show --name-only --pretty=format: C` (added or modified); `git diff --name-status -M C HEAD`
-  for those paths: `M`, `D`, `R*` fail. Added lines in test files from `git diff -U0 C HEAD`, lines
-  starting `+` (not `+++`), matched against the marker list of VI-4.2 as literal substrings.
+- `readonly --tests-commit C`: `git merge-base --is-ancestor C HEAD` (else exit 2). C's files:
+  `git diff-tree --no-commit-id -r --name-only --diff-filter=AM C`. Changes since C:
+  `git diff --name-status -M C HEAD`; a row fails when its status is `M` or `D` and its path is one
+  of C's files, or its status is `R*` and its old (first) path is one of C's files. The range
+  starts at C, so C's own lines are never scanned.
+  Skip markers: `git diff -U0 --no-renames C HEAD`; the current file is taken from each `+++ b/<path>`
+  header (`+++ /dev/null` means deleted: skip); for test files, each added line (`+`, not `+++`) is
+  checked with one regex per marker that requires the marker to start a token:
+  `(?<![\w.])xit\(`, `(?<![\w])xdescribe\(`, `(?<![\w])xtest\(`, `\.skip\(`,
+  `@pytest\.mark\.skip\b`, `\bpytest\.skip\(`, `@unittest\.skip\b`, `\bt\.Skip\(`,
+  `@Disabled\b`, `@Ignore\b`, `#\[ignore\]`. So `sys.exit(` and `@IgnoreRest` do not match.
 
 ### `ledger.py`
 
-- File: `.review/ledger.json`, `{"version": 1, "entries": [...]}`. Writers take an exclusive lock on
+- File: `--ledger PATH`, default `.review/ledger.json`, `{"version": 1, "entries": [...]}`. Writers take an exclusive lock on
   `.review/ledger.lock` (`fcntl.flock`; `msvcrt.locking` on Windows), read, append, write to a
   temporary file and `os.replace` it, as `proof.py` does.
 - `record`: validates (VI-3.2), then appends the entry of VI-3.1. `output_sha256` is the SHA-256 of
@@ -82,9 +99,14 @@ patterns with no `/`).
   stage from either source; profile default from the latest `readiness` entry's `profile`; with
   neither, `readiness` is added to the required set and the `standard` set is used; `--head`
   must resolve locally (`git rev-parse --verify`), else exit 2; required set from the Definitions table. For each required stage applies VI-3.5 in this
-  order: missing, failed (`failed` or `ran` with non-zero exit), dirty, commit not found (VI-3.6,
-  via `git cat-file -e <sha>^{commit}`), stale (`head != SHA` and not documentation-only since
-  `head`, using `git diff --name-only head SHA`). One `FAIL:` line per stage, the first reason only.
+  order, to every status including `skipped`: missing, failed (`failed` or `ran` with non-zero
+  exit), dirty, commit not found (VI-3.6, via `git cat-file -e <sha>^{commit}`), stale (`head !=
+  SHA` and not documentation-only from `head` to SHA, using `git diff --name-only head SHA` and
+  the documentation classifier). One `FAIL:` line per stage, the first reason only. These checks
+  use only `stage`, `status`, `exit`, `head` and `dirty`, which the compact form keeps (`s`, `t`,
+  `x`, `h`, `d`), so `--from-body` and the file give the same result.
+- `readiness` is recorded by the caller as `ran` with the script's exit code; an exit 1 is a
+  failed stage, so a strict run that was refused can never pass `check`.
 
 ### `second-opinion.py`
 
@@ -93,9 +115,13 @@ patterns with no `/`).
 is not set`. Builds the prompt: a fixed header with the findings v1 schema, the proof-of-bug rule
 and "print only one JSON object", then `git diff B...HEAD`. Writes it to
 `.review/second-opinion/prompt.md`, runs the command through the shell with the prompt on stdin
-and the timeout, saves stdout to `.review/second-opinion/output.txt`, and scans stdout for the first
+and the timeout, in its own process group (`start_new_session=True`; on timeout
+`os.killpg(pgid, SIGKILL)` then save what was printed to `output.txt` only: output from a timed-out run is never parsed
+or merged, and the result is SKIPPED; on Windows `taskkill /T /F`), saves stdout to `.review/second-opinion/output.txt`, and scans stdout for the first
 decodable JSON object with a `findings` list (`json.JSONDecoder.raw_decode` from each `{`).
-Merges as VI-4.6 and writes the findings file atomically. It does not validate the merged file;
+Merges as VI-4.6 and writes the findings file atomically, setting `verdict` to `revise` when a
+kept finding is high and `pass` otherwise. The findings file is read first: missing or not JSON
+is exit 2, even when the command is unset, because the first review must have run. It does not validate the merged file;
 `gate-review.py` does, and an unprovable high from the second reviewer is handled by the existing
 rerun-and-downgrade rule.
 
@@ -103,9 +129,12 @@ rerun-and-downgrade rule.
 
 `escapes.py [--since N] [--branch B] [--max-age D] [--json] [--out PATH]`.
 `git log --first-parent --since=<N>.days --format=%H%x00%s%x00%ct B`; subject regex from VI-5.1.
-For each fix, `git diff -U0 --name-only <fix>^ <fix>` for its files and hunks; files split into
-test (matcher above), docs (under `docs.root` or root Markdown) and code. Code hunks: old ranges
-from `@@ -a,b` headers with `b > 0`; `git blame --porcelain -L a,+b <fix>^ -- <file>` gives origin
+Exit 2 when `git rev-parse --is-inside-work-tree` fails or `git rev-parse --verify <B>` fails.
+A fix with no parent (root commit) is skipped. A merge commit is diffed against its first
+parent. For each fix: `git diff --no-renames --name-only <fix>^ <fix>` for its files, split into
+test (matcher), docs (classifier) and code; `git diff --no-renames -U0 <fix>^ <fix> -- <code
+files>` for hunks, taking old ranges from `@@ -a,b` headers with `b > 0` (`b` absent means 1)
+and the file from the `--- a/<path>` line (`/dev/null` means added: nothing to blame). `git blame --porcelain -L a,+b <fix>^ -- <file>` gives origin
 SHAs. Each origin's subject (`git log -1 --format=%s%x00%ct`), PR from `\(#(\d+)\)$`, `days` from
 commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. Origins older than
 `--max-age` dropped. Report written to `.review/codify/escapes.md` (or `--out`).
@@ -190,13 +219,15 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 
 - **Scenario:** Readiness lists every gate. Given a config with only `commands.test`, When `gate-readiness.py --profile standard` runs, Then it prints the eleven gates in order with RUN, SKIP or WARN and the key to set, and exits 0 (VI-1.1, VI-1.2, VI-1.4, VI-1.7).
 - **Scenario:** Strict refuses an inert mutation gate. Given no `commands.mutate`, When `--profile strict` runs, Then it prints `FAIL: strict requires mutation: set commands.mutate` and exits 1 (VI-1.3).
-- **Scenario:** Readiness renders Markdown. Given `--md`, Then the output is a three-column table and the exit code matches the plain run (VI-1.5).
+- **Scenario:** Readiness renders Markdown. Given `--md`, Then the output is a `| Gate | Status | Note |` table whose RUN rows have an empty Note and whose WARN rows end in `(set <key>)`, and the exit code matches the plain run (VI-1.5).
 - **Scenario:** Readiness rejects bad input. Given an invalid config or `--profile turbo`, Then it exits 2 (VI-1.6).
-- **Scenario:** New tests must raise the count. Given snapshots with 10 then 10 tests and one added file, When `gate-tests.py ran` runs, Then it fails; with 10 then 12 it passes (VI-2.1, VI-2.3).
+- **Scenario:** New tests must raise the count. Given snapshots with 10 then 10 tests and one added file, When `gate-tests.py ran` runs, Then it fails; with 10 then 12 it passes (VI-2.1).
+- **Scenario:** Ran handles no files and bad snapshots. Given `--added` with no files, Then it prints `OK: no test files added`; given a snapshot path that does not exist, Then it exits 2 (VI-2.3).
 - **Scenario:** Unparsed counts are unknown. Given a snapshot with `tests: null`, Then `ran` prints UNKNOWN and exits 0 (VI-2.2).
-- **Scenario:** Unlisted suites fail. Given `test.suiteList` naming two of three test files, When `listed` runs, Then it fails for the third unless `test.suiteExclude` matches it (VI-2.4, VI-2.5).
+- **Scenario:** Unlisted suites fail. Given `test.suiteList` naming two of three test files, When `listed` runs, Then it fails for the third unless `test.suiteExclude` matches it, in both the JSON and the line format (VI-2.4).
+- **Scenario:** Listed without a suite list. Given no `test.suiteList`, Then `listed` prints SKIP and exits 0; given one pointing at a missing file, Then it exits 2 (VI-2.5).
 - **Scenario:** Bad known-failure entry fails. Given an entry without `owner`, or one that expired yesterday, When `known` runs, Then it fails for that entry; an entry expiring today passes (VI-2.6).
-- **Scenario:** Failing tests must be known. Given `--failing a b` and a valid entry for `a` only, Then `known` fails for `b` (VI-2.7).
+- **Scenario:** Failing tests must be known. Given `--failing a b` and a valid entry for `a` only, Then `known` fails for `b`; given no known-failures file, Then `--failing a` fails and a run without `--failing` prints `OK: no known failures` (VI-2.7).
 - **Scenario:** Ledger records the commit. Given a clean repo, When `ledger.py record --stage test --status ran --exit 0` runs, Then the entry has `head` equal to HEAD and `dirty` false, and `.review/.gitignore` exists (VI-3.1).
 - **Scenario:** Ledger rejects incomplete entries. Given `--status skipped` without a reason, or stage `deploy`, Then it exits 2 and the file is unchanged (VI-3.2).
 - **Scenario:** Proof records the commit. Given `proof.py add`, Then the entry has `head` and `list --md` shows a Commit column (VI-3.3).
@@ -205,6 +236,7 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 - **Scenario:** Leaving out the profile does not weaken the check. Given a ledger with `test` and `review` at HEAD and no `readiness` entry, When `check` runs without `--profile`, Then it fails for `readiness` and the other standard stages (VI-3.5).
 - **Scenario:** Stale stage fails the check. Given `test` recorded before a code commit, When `check` runs at the new HEAD, Then `test` fails as stale (VI-3.5).
 - **Scenario:** Docs-only change keeps a stage fresh. Given `test` recorded before a commit that only changes `docs/`, Then `test` passes (VI-3.5).
+- **Scenario:** Unknown head is a usage error. Given `--head` naming a commit that does not exist, Then `check` exits 2 (VI-3.5).
 - **Scenario:** Dirty entry fails the check. Given `test` recorded with a dirty tree, Then it fails (VI-3.5).
 - **Scenario:** Ledger commit not in clone. Given an entry whose `head` is not in the repository, Then the stage fails with the fetch-depth hint (VI-3.6).
 - **Scenario:** PR body without ledger fails. Given an event JSON whose `pull_request.body` has no ledger line, Then `check --from-body` exits 1 with `FAIL: no sdd-ledger line in the PR body` (VI-3.7).
@@ -212,14 +244,16 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 - **Scenario:** Complete ledger passes. Given every fast stage ran at HEAD, Then `check --profile fast` prints `OK` and exits 0, from the file and from a rendered body (VI-3.7, VI-3.8).
 - **Scenario:** Concurrent ledger writes keep both entries. Given two `record` processes started together, Then the ledger holds both entries and is valid JSON (VI-3.1).
 - **Scenario:** Readonly catches edited tests. Given a tests commit and a later commit that modifies, deletes or renames one of its files, When `readonly` runs, Then it fails for that file (VI-4.1).
-- **Scenario:** Readonly catches skip markers. Given a later commit adding `it.skip(` to a test file, Then it fails for that line; untouched tests print OK (VI-4.2, VI-4.3).
+- **Scenario:** Readonly catches skip markers. Given a later commit adding `it.skip(` or `@unittest.skip` to a test file, Then it fails for that line; a later line `sys.exit(1)` or `@IgnoreRest` in a test file does not fail; untouched tests print OK (VI-4.2, VI-4.3).
 - **Scenario:** Readonly rejects a foreign commit. Given a commit that is not an ancestor of HEAD, Then it exits 2 (VI-4.3).
-- **Scenario:** Second opinion merges findings. Given a command printing one high finding with a reproduction, When `second-opinion.py run` runs, Then findings.json gains it with `reviewer` set and verdict `revise`, and duplicates are dropped (VI-4.5, VI-4.6).
-- **Scenario:** Merged findings are capped. Given 12 existing low findings and 5 new highs, Then 15 remain and all 5 highs are among them (VI-4.6).
+- **Scenario:** Second opinion merges findings. Given a pass findings file and a command printing one high finding with a reproduction plus one finding identical in file, line and summary to an existing one, When `second-opinion.py run` runs, Then findings.json gains only the high, with `reviewer` set, and verdict `revise` (VI-4.5, VI-4.6).
+- **Scenario:** Merged findings are capped. Given 2 existing highs and 10 existing lows, and 5 new highs and 3 new lows, Then 15 remain: the 2 existing highs, the 5 new highs and the first 8 existing lows, in that order (VI-4.6).
 - **Scenario:** Second opinion output with prose. Given a command printing text, then the JSON object, then text, Then the object is used; given only text, Then SKIPPED (VI-4.5, VI-4.7).
 - **Scenario:** Second opinion command fails. Given a command exiting 1, or no command set, Then findings.json is unchanged and it prints SKIPPED with the reason, exit 0 (VI-4.7).
 - **Scenario:** Second opinion times out. Given a command that sleeps past the timeout, Then SKIPPED and findings unchanged (VI-4.7).
 - **Scenario:** Escapes trace a fix to its origin. Given a `feat: add x (#5)` commit and a later `fix(x): y (#7)` changing its lines with a test, When `escapes.py --since 30 --json` runs, Then the escape lists origin PR 5 and tag `adds-test`, and the report file exists (VI-5.1, VI-5.2, VI-5.3, VI-5.5).
+- **Scenario:** Escape tags and spec origins. Given an origin `feat: b (#3)` that also changed `docs/specs/b/requirements.md`, a fix to its lines that changes `docs/specs/b/design.md` and no test, and a second fix with neither, Then the first is tagged `changes-spec` with an origin whose `spec` is true, the second `no-check`, and the summary is `2 fixes; 2 traced to an origin; 1 traced to a change that had a spec` (VI-5.2, VI-5.3, VI-5.5).
+- **Scenario:** Old or missing origins. Given `--max-age 1` and an origin committed 10 days before its fix, or a fix that only adds lines, Then the fix is listed with `origins: []` and does not count in `with_origin` (VI-5.2, VI-5.4).
 - **Scenario:** Test-only fix is not an escape. Given a fix changing only test files, Then it is not listed (VI-5.4).
 - **Scenario:** Escapes reject a missing branch. Given `--branch nope`, Then it exits 2; given no fix commits, Then it exits 0 with zero fixes (VI-5.6).
 - **Scenario:** Pipeline text wires the gates. Given the runbook and skills, Then they name Stage 0 readiness, the test gates after executor tasks, readonly under strict, the ledger records, the rendered Verification section, the second opinion in review-diff, `--escapes` in codify and the readiness table in sdd-init (VI-1.8, VI-2.8, VI-3.9, VI-4.4, VI-4.8, VI-5.7).
@@ -229,12 +263,12 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 | BDD Scenario | Component(s) / Module(s) | Notes |
 |---|---|---|
 | Readiness lists every gate; Strict refuses an inert mutation gate; Readiness renders Markdown; Readiness rejects bad input | `gate-readiness.py` | VI-1.1 to VI-1.7 |
-| New tests must raise the count; Unparsed counts are unknown; Unlisted suites fail; Bad known-failure entry fails; Failing tests must be known | `gate-tests.py` | VI-2.1 to VI-2.7 |
-| Ledger records the commit; Ledger rejects incomplete entries; Render embeds the ledger; Missing required stage fails; Leaving out the profile does not weaken the check; Stale stage fails the check; Docs-only change keeps a stage fresh; Dirty entry fails the check; Ledger commit not in clone; PR body without ledger fails; Corrupt ledger line is a usage error; Complete ledger passes; Concurrent ledger writes keep both entries | `ledger.py` | VI-3.1, VI-3.2, VI-3.4 to VI-3.8 |
+| New tests must raise the count; Ran handles no files and bad snapshots; Unparsed counts are unknown; Unlisted suites fail; Listed without a suite list; Bad known-failure entry fails; Failing tests must be known | `gate-tests.py` | VI-2.1 to VI-2.7 |
+| Ledger records the commit; Ledger rejects incomplete entries; Render embeds the ledger; Missing required stage fails; Leaving out the profile does not weaken the check; Unknown head is a usage error; Stale stage fails the check; Docs-only change keeps a stage fresh; Dirty entry fails the check; Ledger commit not in clone; PR body without ledger fails; Corrupt ledger line is a usage error; Complete ledger passes; Concurrent ledger writes keep both entries | `ledger.py` | VI-3.1, VI-3.2, VI-3.4 to VI-3.8 |
 | Proof records the commit | `proof.py` | VI-3.3 |
 | Readonly catches edited tests; Readonly catches skip markers; Readonly rejects a foreign commit | `gate-tests.py readonly` | VI-4.1 to VI-4.3 |
 | Second opinion merges findings; Merged findings are capped; Second opinion output with prose; Second opinion command fails; Second opinion times out | `second-opinion.py` | VI-4.5 to VI-4.7 |
-| Escapes trace a fix to its origin; Test-only fix is not an escape; Escapes reject a missing branch | `escapes.py` | VI-5.1 to VI-5.6 |
+| Escapes trace a fix to its origin; Escape tags and spec origins; Old or missing origins; Test-only fix is not an escape; Escapes reject a missing branch | `escapes.py` | VI-5.1 to VI-5.6 |
 | Pipeline text wires the gates | runbook, ship, create-pr, publisher, review-diff, codify, sdd-init | VI-1.8, VI-2.8, VI-3.9, VI-4.4, VI-4.8, VI-5.7 |
 
 ### QA Scenarios
@@ -253,5 +287,6 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 - Windows paths in `test.suiteList` are normalised to `/`.
 - `ledger.py check` with an empty ledger fails every required stage, not with a usage error.
 - `escapes.py` on a repository with no commits in the window prints the summary with zeros.
-- `second-opinion.py` never deletes `.review/findings.json`; when it is missing, it exits 2 (the
-  first review must have run).
+- `second-opinion.py` never deletes `.review/findings.json`; when it is missing it exits 2, before
+  looking at the command (the first review must have run). VI-4.7's SKIPPED applies once the
+  findings file has been read.
