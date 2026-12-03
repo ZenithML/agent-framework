@@ -17,16 +17,19 @@ order. The verdict becomes `revise` when a kept finding is high, else `pass`.
 
 A timed-out, failed or silent second reviewer leaves the findings file unchanged and prints
 SKIPPED: <reason>, exit 0. The findings file must exist and be JSON before anything else runs
-(exit 2), because the first review has to have run. The merged file is not validated here;
-gate-review.py does that.
+(exit 2), because the first review has to have run. Each new finding is checked with gate-review.py's
+own rules and dropped, with the reason printed, when it would be rejected. The output line counts
+what was merged, what was dropped as invalid, duplicate or over the cap, and why.
 
 Usage: second-opinion.py run --base B [--findings PATH] [--config PATH]
        (default findings: .review/findings.json; default config: .claude/sdd/config.json)
 Exit:  0 merged or skipped; 2 usage or unreadable input.
 """
 import argparse
+import importlib.util
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -55,6 +58,19 @@ PROMPT_RULES = (
 
 class UsageError(Exception):
     pass
+
+
+def load_gate_review():
+    """gate-review.py is the single source of the findings rules; load its check() from the same
+    directory so a new finding is judged by exactly the rules that judge the merged file."""
+    spec = importlib.util.spec_from_file_location("gate_review", Path(__file__).with_name("gate-review.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+GATE = load_gate_review()
+PROBE_HEADER = {"version": 1, "head": "probe", "base": "probe", "summary": "probe"}
 
 
 # ---------------------------------------------------------------- inputs
@@ -170,17 +186,34 @@ def dedupe_key(finding):
     return json.dumps([finding.get("file"), finding.get("line"), finding.get("summary")])
 
 
-def merge(existing, incoming, name):
+def invalid_reasons(finding, pass_mode):
+    """Why gate-review.py would reject this finding inside a file of pass_mode, or [] if it would
+    accept it. The probe is a one-finding file that is otherwise valid, so only finding rules fire."""
+    high = isinstance(finding, dict) and finding.get("severity") == "high"
+    probe = {**PROBE_HEADER, "pass_mode": pass_mode, "verdict": "revise" if high else "pass",
+             "findings": [finding]}
+    reasons = []
+    for problem in GATE.check(probe):
+        if problem.startswith("finding 1"):
+            reasons.append(re.sub(r"^finding 1( \([^)]*\))?: ", "", problem))
+    return reasons
+
+
+def merge(existing, incoming, name, pass_mode):
     """The kept findings in priority order (existing highs, new highs, existing others, new
-    others; file order within each group), and the verdict. Existing findings are never dropped
-    unless the cap requires it; new findings that duplicate an earlier one are dropped."""
+    others; file order within each group), the verdict, and a report of what was dropped and why.
+    A new finding gate-review.py would reject is dropped; a new finding that duplicates an earlier
+    one is dropped; existing findings are never dropped unless the cap requires it."""
     seen = {dedupe_key(f) for f in existing}
-    new = []
-    for item in incoming:
-        if not isinstance(item, dict):
+    new, invalid, duplicates = [], [], 0
+    for index, item in enumerate(incoming, 1):
+        reasons = invalid_reasons(item, pass_mode)
+        if reasons:
+            invalid.append(f"new finding {index}: " + "; ".join(reasons))
             continue
         key = dedupe_key(item)
         if key in seen:
+            duplicates += 1
             continue
         seen.add(key)
         new.append({**item, "reviewer": name})
@@ -192,10 +225,28 @@ def merge(existing, incoming, name):
             return 0 if is_existing else 1
         return 2 if is_existing else 3
 
-    order = sorted(range(len(entries)), key=lambda i: (rank(entries[i]), i))[:MAX_FINDINGS]
-    kept = [entries[i][1] for i in order]
+    order = sorted(range(len(entries)), key=lambda i: (rank(entries[i]), i))
+    kept = [entries[i][1] for i in order[:MAX_FINDINGS]]
+    capped = [entries[i][0] for i in order[MAX_FINDINGS:]]
+    cap_existing = sum(capped)
+    cap_new = len(capped) - cap_existing
     verdict = "revise" if any(f.get("severity") == "high" for f in kept) else "pass"
-    return kept, verdict, len(new)
+    report = {"merged_new": len(new) - cap_new, "invalid": invalid, "duplicates": duplicates,
+              "cap_existing": cap_existing, "cap_new": cap_new}
+    return kept, verdict, report
+
+
+def summarize(report, name, path, kept, verdict):
+    parts = [f"merged {report['merged_new']} new finding(s) from {name}"]
+    if report["invalid"]:
+        parts.append(f"dropped {len(report['invalid'])} invalid ({'; '.join(report['invalid'])})")
+    if report["duplicates"]:
+        parts.append(f"dropped {report['duplicates']} duplicate(s)")
+    cap = report["cap_existing"] + report["cap_new"]
+    if cap:
+        parts.append(f"dropped {cap} by the {MAX_FINDINGS}-finding cap "
+                     f"({report['cap_existing']} existing, {report['cap_new']} new)")
+    return f"OK: {'; '.join(parts)}; {len(kept)} finding(s) in {path}, verdict {verdict}"
 
 
 def write_atomic(path, doc):
@@ -233,12 +284,11 @@ def cmd_run(args):
               f"(saved to {OUT_DIR / 'output.txt'}); findings unchanged")
         return 0
 
-    kept, verdict, added = merge(doc["findings"], found["findings"], name)
+    kept, verdict, report = merge(doc["findings"], found["findings"], name, doc.get("pass_mode"))
     doc["findings"] = kept
     doc["verdict"] = verdict
     write_atomic(args.findings, doc)
-    print(f"OK: merged {added} new finding(s) from {name}; {len(kept)} finding(s) in "
-          f"{args.findings}, verdict {verdict}")
+    print(summarize(report, name, args.findings, kept, verdict))
     return 0
 
 
