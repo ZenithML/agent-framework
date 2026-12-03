@@ -617,6 +617,66 @@ class EffectiveProfileTests(RepoCase):
         self.assertEqual(r.returncode, 0, r.stdout)
 
 
+class PerTaskStageTests(RepoCase):
+    """VI-3.5: tests-ran, critique, qa and explore run per task, so they are stale only when their
+    commit is not an ancestor of the check's head, or when review is not fresh at that head."""
+
+    ALL = ["test", "review", "design", "tests-ran", "critique", "qa", "explore", "proof"]
+
+    def record_all_at_base(self, stages):
+        self.record_ok(*stages)
+
+    def test_per_task_stage_on_an_ancestor_passes_with_fresh_review(self):
+        self.record_ok(*self.ALL)                  # every stage at the base commit
+        self.commit("src/app.py", message="feat: code")
+        self.record_ok("test", "review", "design", "proof")  # final stages at the new head
+        r = self.check("--profile", "standard")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertTrue(r.stdout.startswith("OK: 8 stages at " + self.head()[:7]), r.stdout)
+
+    def test_per_task_stage_on_a_non_ancestor_fails_as_stale(self):
+        base_branch = git(self.root, "rev-parse", "--abbrev-ref", "HEAD")
+        self.record_ok("test", "review", "design", "proof")
+        git(self.root, "checkout", "-q", "-b", "side")
+        side = self.commit("side.py", message="feat: side branch")
+        self.record("critique", "ran", "0")          # recorded on the side branch
+        git(self.root, "checkout", "-q", base_branch)
+        self.commit("src/app.py", message="feat: main code")
+        self.record_ok("test", "review", "design", "proof", "tests-ran", "qa", "explore")
+        r = self.check("--profile", "standard")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertTrue(any(line.startswith("FAIL: critique: stale") and side[:7] in line
+                            for line in self.fail_lines(r)), r.stdout)
+
+    def test_stale_review_makes_a_per_task_stage_stale(self):
+        self.record_ok(*self.ALL)
+        self.commit("src/app.py", message="feat: code")
+        self.record_ok("test", "design", "proof")  # review left at the base commit
+        r = self.check("--profile", "standard")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        head7 = self.head()[:7]
+        self.assertIn(f"FAIL: critique: stale: review is not fresh at {head7}", self.fail_lines(r))
+        self.assertTrue(any(line.startswith("FAIL: review: stale") for line in self.fail_lines(r)),
+                        r.stdout)
+
+    def test_fast_profile_keeps_the_normal_rule(self):
+        self.record_ok("test")                       # test at the base commit
+        self.commit("src/app.py", message="feat: code")
+        self.record("review", "ran", "0")            # review fresh at HEAD
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual([l for l in self.fail_lines(r) if l.startswith("FAIL: test:")],
+                         [l for l in self.fail_lines(r) if l.startswith("FAIL: test: stale")])
+        self.assertFalse(any(l.startswith("FAIL: review:") for l in self.fail_lines(r)), r.stdout)
+
+    def test_fast_profile_passes_docs_only_change(self):
+        self.record_ok("test")
+        self.commit("docs/guide.md", message="docs: guide")
+        self.record("review", "ran", "0")
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
 class ScriptTests(RepoCase):
     def test_script_has_python_shebang_and_docstring_with_exit_codes(self):
         self.assertTrue(SCRIPT.read_text(encoding="utf-8").startswith("#!/usr/bin/env python3"))
