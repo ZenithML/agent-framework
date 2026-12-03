@@ -15,9 +15,10 @@ fixes whose committer time is within --since days of now, judged per commit.
 With --json, the JSON goes to stdout; the Markdown report is still written to --out.
 
 The report goes to .review/codify/escapes.md (or --out). Config keys: docs.root (default docs),
-test.filePattern (the test-file glob rule of gate-tests.py) and branching.mainBranch (default
-main); the config file is .claude/sdd/config.json unless --config is given, and a missing file
-means every default.
+test.filePattern (the test-file glob rule of gate-tests.py; default
+`**/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.py`) and branching.mainBranch (default main).
+The config file is .claude/sdd/config.json unless --config is given; a missing file means every
+default.
 
 Usage: escapes.py [--since N] [--branch B] [--max-age D] [--json] [--out PATH] [--config PATH]
 Exit:  0 traced (also with no fixes); 2 usage, not a git repository, unknown branch or
@@ -34,7 +35,7 @@ from pathlib import Path
 
 DEFAULT_CONFIG = ".claude/sdd/config.json"
 DEFAULT_OUT = ".review/codify/escapes.md"
-DEFAULT_FILE_PATTERN = "**/*.test.*, **/*_test.*, **/test_*.py, tests/**"
+DEFAULT_FILE_PATTERN = "**/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.py"
 DEFAULT_SINCE = 30
 DEFAULT_MAX_AGE = 180
 DAY = 86400
@@ -98,7 +99,8 @@ def matches_glob(path, glob):
 
 
 def is_test(path, globs):
-    return any(matches_glob(path, g) for g in globs)
+    """A test file matches a glob; a path under a __pycache__ directory never is."""
+    return "__pycache__" not in path.split("/")[:-1] and any(matches_glob(path, g) for g in globs)
 
 
 def is_doc(path, docs_root):
