@@ -548,5 +548,49 @@ class GitErrorTests(Base):
         self.assertIn("git", err)
 
 
+
+class WindowTests(Base):
+    def test_old_commit_at_head_does_not_hide_recent_fixes(self):
+        # git log --since stops at the first commit older than the window, so a fix inside the
+        # window must still be found when an older fix sits at HEAD.
+        self.init_repo()
+        self.commit("feat: add xy (#1)", {
+            "src/x.py": python_fn("x", 1),
+            "src/y.py": python_fn("y", 1),
+        }, ago(120))
+        self.commit("fix(x): recent", {"src/x.py": python_fn("x", 2)}, ago(1))
+        self.commit("fix(y): old", {"src/y.py": python_fn("y", 2)}, ago(40))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual([e["subject"] for e in data["escapes"]], ["fix(x): recent"])
+        self.assertEqual(data["summary"]["fixes"], 1)
+
+    def test_fix_appending_to_an_existing_test_file_is_adds_test(self):
+        self.init_repo()
+        self.commit("feat: add t (#1)", {
+            "src/t.py": python_fn("t", 1),
+            "tests/test_t.py": "def test_t():\n    pass\n",
+        }, ago(5))
+        self.commit("fix(t): return two", {
+            "src/t.py": python_fn("t", 2),
+            "tests/test_t.py": "def test_t():\n    pass\n\ndef test_two():\n    pass\n",
+        }, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(data["escapes"][0]["tags"], ["adds-test"])
+
+    def test_json_still_writes_the_markdown_report(self):
+        self.init_repo()
+        self.commit("feat: add x (#1)", {"src/x.py": python_fn("x", 1)}, ago(5))
+        self.commit("fix(x): two", {"src/x.py": python_fn("x", 2)}, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(data["summary"]["fixes"], 1)
+        self.assertTrue(self.report().startswith("1 fixes;"))
+
+
 if __name__ == "__main__":
     unittest.main()
