@@ -191,8 +191,12 @@ commit, and CI to fail when that record is missing a stage or is out of date.
   is checked, so a ledger cannot pass by leaving the profile out) and `--head SHA` (default
   `git rev-parse HEAD`; SHA must exist locally, else exit 2), When `ledger.py check` runs, Then it
   prints one `FAIL:` line and exits 1 for each required stage whose latest entry is missing, is
-  `failed`, is `ran` with a non-zero exit, was recorded with `dirty` true, or was recorded at a
-  commit other than SHA when the change from it to SHA is not documentation-only.
+  `failed`, is `ran` with a non-zero exit, was recorded with `dirty` true, or is stale. A stage is
+  stale when it was recorded at a commit other than SHA and the change from it to SHA is not
+  documentation-only. The per-task stages `tests-ran`, `critique`, `qa` and `explore` run on each
+  task's commit, before later tasks and fix commits, so for them stale means instead that their
+  commit is not an ancestor of SHA, or that `review` (which reads the whole final diff) is itself
+  not fresh at SHA.
 - **VI-3.6** Given an entry's commit is not in the local clone, Then the check fails for that stage
   with `FAIL: <stage>: commit <sha> not found; fetch full history (fetch-depth: 0)`.
 - **VI-3.7** Given `--from-body FILE`, Then `check` reads `pull_request.body` when FILE is JSON with

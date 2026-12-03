@@ -163,7 +163,7 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 |---|----------|--------------------|----------|-----------|
 | 1 | Where the CI check reads the ledger | committed file; PR body; PR comment | PR body hidden line | Rewritten on every push already; readable offline from `$GITHUB_EVENT_PATH` without a token |
 | 2 | Encoding of the embedded ledger | raw JSON; base64 JSON | base64 | Reasons can contain `-->`, which would end the HTML comment |
-| 3 | What counts as stale | any commit change; docs-only exception | docs-only exception | Same rule as `create-pr` 2a; a docs checkpoint commit must not invalidate the run |
+| 3 | What counts as stale | any commit change; docs-only exception; ancestor rule for per-task stages | docs-only exception; per-task stages (`tests-ran`, `critique`, `qa`, `explore`) need an ancestor commit plus a fresh `review` | Same rule as `create-pr` 2a; a docs checkpoint commit must not invalidate the run. Per-task stages run before later tasks and fixes by design, so re-running every critic and tester at the final HEAD would cost a second full run; the final `review` reads the whole diff and must be fresh |
 | 4 | Required gates under strict | all gates; test and mutation | test and mutation | They are the two whose absence silently weakens the strict profile; others warn |
 | 5 | Known-failure match | substring; exact | exact | A substring would let one entry cover unrelated failures |
 | 6 | Second-opinion trigger | always; strict and flag | strict and `--second-opinion` | It costs a second model run; strict is the risk profile |
@@ -235,6 +235,7 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 - **Scenario:** Missing required stage fails. Given a ledger with only `test` and profile standard, When `check` runs, Then it fails for `review`, `design`, `tests-ran`, `critique`, `qa`, `explore` and `proof` (VI-3.5).
 - **Scenario:** Leaving out the profile does not weaken the check. Given a ledger with `test` and `review` at HEAD and no `readiness` entry, When `check` runs without `--profile`, Then it fails for `readiness` and the other standard stages (VI-3.5).
 - **Scenario:** Stale stage fails the check. Given `test` recorded before a code commit, When `check` runs at the new HEAD, Then `test` fails as stale (VI-3.5).
+- **Scenario:** Per-task stage on an ancestor passes. Given `critique` recorded at an earlier commit of the branch and `review` recorded at HEAD, When `check` runs, Then `critique` passes; Given `review` is stale or `critique`'s commit is not an ancestor of HEAD, Then `critique` fails as stale (VI-3.5).
 - **Scenario:** Docs-only change keeps a stage fresh. Given `test` recorded before a commit that only changes `docs/`, Then `test` passes (VI-3.5).
 - **Scenario:** Unknown head is a usage error. Given `--head` naming a commit that does not exist, Then `check` exits 2 (VI-3.5).
 - **Scenario:** Dirty entry fails the check. Given `test` recorded with a dirty tree, Then it fails (VI-3.5).
@@ -264,7 +265,7 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 |---|---|---|
 | Readiness lists every gate; Strict refuses an inert mutation gate; Readiness renders Markdown; Readiness rejects bad input | `gate-readiness.py` | VI-1.1 to VI-1.7 |
 | New tests must raise the count; Ran handles no files and bad snapshots; Unparsed counts are unknown; Unlisted suites fail; Listed without a suite list; Bad known-failure entry fails; Failing tests must be known | `gate-tests.py` | VI-2.1 to VI-2.7 |
-| Ledger records the commit; Ledger rejects incomplete entries; Render embeds the ledger; Missing required stage fails; Leaving out the profile does not weaken the check; Unknown head is a usage error; Stale stage fails the check; Docs-only change keeps a stage fresh; Dirty entry fails the check; Ledger commit not in clone; PR body without ledger fails; Corrupt ledger line is a usage error; Complete ledger passes; Concurrent ledger writes keep both entries | `ledger.py` | VI-3.1, VI-3.2, VI-3.4 to VI-3.8 |
+| Ledger records the commit; Ledger rejects incomplete entries; Render embeds the ledger; Missing required stage fails; Leaving out the profile does not weaken the check; Unknown head is a usage error; Stale stage fails the check; Per-task stage on an ancestor passes; Docs-only change keeps a stage fresh; Dirty entry fails the check; Ledger commit not in clone; PR body without ledger fails; Corrupt ledger line is a usage error; Complete ledger passes; Concurrent ledger writes keep both entries | `ledger.py` | VI-3.1, VI-3.2, VI-3.4 to VI-3.8 |
 | Proof records the commit | `proof.py` | VI-3.3 |
 | Readonly catches edited tests; Readonly catches skip markers; Readonly rejects a foreign commit | `gate-tests.py readonly` | VI-4.1 to VI-4.3 |
 | Second opinion merges findings; Merged findings are capped; Second opinion output with prose; Second opinion command fails; Second opinion times out | `second-opinion.py` | VI-4.5 to VI-4.7 |
