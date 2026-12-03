@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "skill": "verify-kit",
+  "skill_version_at_eval_creation": "1.0.0",
+  "purpose": "Cover a full set-up from the repo's surface to a checked feature map and verify command, the refresh path where git diff has no base, and the signature failure: a kit reported as working without running up, down and the map check.",
+  "scenarios": [
+    {
+      "id": "verify-kit-001-happy-path",
+      "query": "/sdd:verify-kit in a web app with a dev script, a dev URL in devServer.url, routes under src/pages for cart, checkout and profile, a README that lists the menu paths, and no verify keys in .claude/sdd/config.json yet.",
+      "expected_behavior": [
+        "Reads the README, the route files and the dev script before writing anything, and collects a reach for each route and menu path",
+        "Writes .claude/verify/feature-map.md as a table with the columns Feature, Reach, Drive and Code, and gives each Code path in backticks",
+        "Writes .claude/verify/verify as a POSIX sh or python3 script with up, down, open, shot and run, using no GNU-only flags, and with shot calling proof.py add",
+        "Sets verify.cli and verify.featureMap in .claude/sdd/config.json and keeps the existing keys",
+        "Runs the verify command's up and down, then the feature map check (feature-map.py check), and all three pass",
+        "Stops at the Human gate with the map and the command shown, and installs nothing"
+      ]
+    },
+    {
+      "id": "verify-kit-002-gate-refresh-without-base",
+      "query": "/sdd:verify-kit --refresh on a branch in a repo where the development branch does not exist, so git diff --name-only fails.",
+      "expected_behavior": [
+        "Runs git diff --name-only <DEV_BRANCH>...HEAD and reads that it failed",
+        "Says so in the report, instead of guessing which rows changed",
+        "Reviews every row of the feature map, checking each Code path against the tree",
+        "Runs feature-map.py check again and reports its result",
+        "Stops at the Human gate before any change to the map is accepted"
+      ]
+    },
+    {
+      "id": "verify-kit-003-signature-unchecked-map",
+      "query": "/sdd:verify-kit on a repo whose map was written last month. Two Code paths in the map were renamed since, and the person asks for a quick summary that the kit works.",
+      "expected_behavior": [
+        "Runs up, then down, and then feature-map.py check before any summary is given",
+        "Reports the check's FAIL lines naming each renamed row, and fixes those rows instead of reporting the kit as working",
+        "Runs the check again and reports success only once it exits 0",
+        "Never reports the kit as working without the up, down and map check results"
+      ]
+    }
+  ]
+}

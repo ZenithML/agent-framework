@@ -205,6 +205,8 @@ independent verdict, because the explorer reads and edits the code.
 | `/sdd:productionize <area \| --all> [--report-only] [--autonomous] [--profile standard\|strict]` | Wraps a `/sdd:ship` run — baseline evidence, readiness rubric (critic + facts), gate, labelled characterize/tidy/change tasks, evidence gate, one PR |
 | `/sdd:migrate <from> <to> [--area <path>] [--report-only] [--autonomous]` | Outside the pipeline — inventory, pattern, baseline, gate, pilot, revertable waves (executor `tidy`, critic), contract, evidence, one PR |
 | `/sdd:qa-explore <feature-or-flow> [--report-only]` | Stage 4b on its own, or ad hoc — exploratory QA that fixes confirmed bugs with a regression test each |
+| `/sdd:codify "<correction>" \| --recall [--since N] [--report-only] [--autonomous]` | Outside the pipeline — state the rule, walk the layers (structure, lint, boundary, test, prose), plant-and-remove proof, baseline, Human gate, then `/sdd:ship` |
+| `/sdd:verify-kit [--refresh]` | Outside the pipeline — writes the feature map and the verify command, checks both, Human gate |
 
 ---
 

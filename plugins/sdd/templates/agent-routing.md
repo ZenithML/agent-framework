@@ -11,6 +11,8 @@
 | Explore a running app, find and fix bugs | `/qa-explore` (Codex: `$qa-explore`); `--report-only` changes nothing |
 | Hunt an area for bugs, report, then fix in one PR | `/bug-hunt` (Codex: `$bug-hunt`); `--report-only`, `--autonomous` |
 | Make a prototype production-ready, or migrate, with evidence | `/productionize`, `/migrate` (Codex: `$productionize`, `$migrate`); `--report-only` |
+| Turn a correction into a check that fails | `/sdd:codify` (Codex: `$codify`); `--recall`, `--report-only` |
+| Start and drive the running app with one verify command and a feature map | `/sdd:verify-kit` (Codex: `$verify-kit`); `--refresh` |
 | Open or review a pull request | `/create-pr` or `/review-pr` (Codex: `$create-pr`, `$review-pr`) |
 | Bootstrap project configuration | `/sdd-init` (Codex: `$sdd-init`) |
 | Inspect pipeline rules and delegation | `.claude/standards/agent-pipeline.md` |
