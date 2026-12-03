@@ -18,7 +18,8 @@ plugins/sdd/
   templates/docs/               — canonical requirements/design/tasks/ADR templates
   standards/                    — harness, doc-structure, branching-model, agent-pipeline,
                                   ship-runbook, refactoring
-  scripts/                      — gate-design, gate-review, evidence (python3 stdlib)
+  scripts/                      — gate-design, gate-review, gate-readiness, gate-tests, gate-boundaries,
+                                  evidence, proof, ledger, second-opinion, escapes (python3 stdlib)
   config/                       — config.schema.json + example configs (npm, python)
 ```
 
@@ -90,6 +91,29 @@ the running app with `up`, `down`, `open`, `shot` and `run`. `shot` records each
 `proof.py` records the proof each QA scenario needs under `.review/proof/` and checks it;
 `gate-boundaries.py` enforces the `boundaries` rules in `.claude/sdd/config.json`, with a baseline
 for violations that already exist. Both run on python3 with the standard library only.
+
+The verification-integrity scripts make a run's gates visible and checkable, and all of them are
+single standard-library files:
+
+- `gate-readiness.py` reports which gates run, skip or warn for the config and the profile
+  (`--md` prints the table). It runs first, as Stage 0 of the ship runbook and in `sdd-init`; under
+  `strict` it stops on a required gate that is not configured.
+- `gate-tests.py` has four checks on the test gates. `ran` fails when new test files did not raise
+  the test count. `listed` fails for a test file missing from `test.suiteList`. `known` validates
+  `.claude/sdd/known-failures.json` and tolerates only named, unexpired failures. `readonly` fails
+  when the Prosecutor's tests changed after their commit, including skip markers added to them.
+- `ledger.py` records each stage's result with the commit it ran on (`record`), renders the
+  Verification section of the PR body (`render`), and checks the latest result per stage against
+  the profile in CI (`check`). The record lives in `.review/ledger.json`, which is not committed.
+- `second-opinion.py run` runs the reviewer in `review.secondOpinion` on the diff and merges its
+  findings into `.review/findings.json`. `/sdd:review-diff --second-opinion` calls it, and strict
+  runs it.
+- `escapes.py` traces each fix commit to the commits whose lines it changed, and reports each
+  origin's PR, age and whether it touched a spec. `/sdd:codify --escapes [--since N]` reads that
+  report.
+
+The CI step that runs `ledger.py check` on each pull request, and the keys these scripts read, are
+in [Configuration](configuration.md#verification-integrity).
 
 How the stages hand off to each other is in
 [`plugins/sdd/standards/agent-pipeline.md`](../plugins/sdd/standards/agent-pipeline.md). The

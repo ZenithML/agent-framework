@@ -73,16 +73,25 @@ independence or a clean context. It never writes product code or tests.
 
 | Stage | Who | Produces |
 |---|---|---|
+| 0 Readiness | `gate-readiness.py` | Which gates run, skip or warn for this profile; `strict` stops on an inert required gate |
 | 1 Spec | Orchestrator, following `planner.md`; critic loop | `requirements.md` with Given/When/Then acceptance criteria |
 | 2 Plan | Orchestrator, following `planner.md`; critic loop | `design.md` (architecture, decisions, failure modes, test and QA scenarios), `tasks.md`, optional issues |
 | Design gate | `gate-design.py` | Exit 0, or one `FAIL:` line per problem |
 | 3 Implement | `executor`, one per task | One commit per task, tests first |
+| Test gates | `gate-tests.py ran`, `listed`, `known` | After each task that adds tests: the test count rose, every suite is listed, any red test is a named known failure |
 | Mutation gate | `commands.mutate` on the diff | Surviving mutants killed by new tests (`strict` or `--mutate`) |
+| Read-only tests | `gate-tests.py readonly` | After the Defender's and kill-mutant commits: the Prosecutor's tests are unchanged |
 | Code critique | `critic` | PASS or REVISE per task |
 | 4 QA | `tester` | PASS or FAIL per task, from the outside |
 | 4b Explore | `qa-engineer`, once | Fixes for confirmed bugs, a friction report for the PR |
-| 4c Review | `/sdd:review-diff` + `gate-review.py` | `.review/findings.json`; at most two passes |
-| 5 Publish | Orchestrator, following `publisher.md` | Docs sealed, PR opened, CI watched |
+| 4c Review | `/sdd:review-diff` + `gate-review.py`; `strict` adds `second-opinion.py` | `.review/findings.json`; at most two passes |
+| 5 Publish | Orchestrator, following `publisher.md` | Docs sealed, PR opened with its Verification section, CI watched |
+
+Each stage writes its result to `.review/ledger.json` with the commit it ran on (`ledger.py
+record`). The PR body carries the ledger as a Verification section, and CI re-checks it against
+the pull request's head commit with `ledger.py check`. CI fails when a required stage is missing,
+failed or stale. The CI step and the keys these scripts read are in
+[Configuration](configuration.md#verification-integrity).
 
 ### Test-first, and in `strict` adversarially so
 

@@ -53,6 +53,14 @@ jobs:
           python3 -m unittest discover -s tests -p test_feature_map.py
           python3 -m unittest discover -s tests -p test_proof_pipeline.py
           python3 -m unittest discover -s tests -p test_proof_skills.py
+          python3 -m unittest discover -s tests -p test_bug_hunt.py
+          python3 -m unittest discover -s tests -p test_pre_pr_verification.py
+          python3 -m unittest discover -s tests -p test_gate_readiness.py
+          python3 -m unittest discover -s tests -p test_gate_tests.py
+          python3 -m unittest discover -s tests -p test_ledger.py
+          python3 -m unittest discover -s tests -p test_second_opinion.py
+          python3 -m unittest discover -s tests -p test_escapes.py
+          python3 -m unittest discover -s tests -p test_verification_integrity.py
 
   learn:
     runs-on: ubuntu-latest
