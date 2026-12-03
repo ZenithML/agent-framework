@@ -212,6 +212,28 @@
             "type": "string"
           },
           "description": "Glob patterns (fnmatch; ** crosses directories) for files whose change is always Risk tier high in a PR body, e.g. 'src/auth/**', 'db/migrations/**'."
+        },
+        "secondOpinion": {
+          "type": "object",
+          "description": "A second reviewer from another model family, run by scripts/second-opinion.py after review-diff's own pass. Its findings are merged into .review/findings.json.",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "Shell command that reads the review prompt on stdin and prints one JSON object with a `findings` list on stdout. Unset means no second opinion."
+            },
+            "name": {
+              "type": "string",
+              "default": "second-opinion",
+              "description": "Reviewer name written to each merged finding."
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 600,
+              "description": "Seconds before the command's process group is killed; the second opinion is then skipped."
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
