@@ -10,11 +10,12 @@ description: >
   over an area (that is /sdd:bug-hunt), for reviewing a local diff before it goes public (that is
   /sdd:review-diff), or for changing the lint harness or the skill and agent standards (that is
   /sdd:lint-harness).
-version: 1.0.0
+version: 1.1.0
 owner: zenithml
-updated: 2026-12-02
+updated: 2026-12-03
 source: docs/specs/proof-and-checks/design.md
 changelog: |
+  1.1.0 — Add `--escapes [--since N]`: trace fixes merged since N days to the commits that caused them, show the report, then pick escapes to codify.
   1.0.0 — Initial release.
 ---
 
@@ -22,7 +23,7 @@ changelog: |
 
 This skill delegates the new test to `${CLAUDE_PLUGIN_ROOT}/agents/executor.md` when the chosen layer is the test layer, and the change itself to `/sdd:ship`. Before each delegation, Read the target role in full. In Codex, pass that exact canonical role definition and only this stage's scoped inputs to a fresh native subagent; do not assume a registered custom role. Resolve the role's `tier` from `${CLAUDE_PLUGIN_ROOT}/config/model-tiers.json` and log the role, tier, model and any fallback. Read and apply the Cross-harness delegation contract in `${CLAUDE_PLUGIN_ROOT}/standards/agent-pipeline.md`.
 
-**Usage:** `/sdd:codify "<correction>" | --recall [--since N] [--report-only] [--autonomous]`
+**Usage:** `/sdd:codify "<correction>" | --recall [--since N] [--report-only] [--autonomous] | --escapes [--since N]`
 
 Turn a correction into the strongest check the project can run, prove the check bites, and
 ship it, so the next agent cannot repeat the mistake.
@@ -39,6 +40,7 @@ state the rule → count violations → walk the layers → [Human gate] → wri
 | `--autonomous` | No Human gate for a layer that needs no new tool. With `--recall`, codify every group. Never install a new tool without a yes, even here |
 | `--since N` | With `--recall`: look back N days (default 30) |
 | `--recall` | Find repeated corrections in past sessions, then let the person pick |
+| `--escapes [--since N]` | Trace bugs fixed after merge to the commits that caused them (`escapes.py`), show the report, then let the person pick escapes to codify, as with `--recall`. With `--report-only`, stop after the report |
 
 ## Report-only mode
 
@@ -170,6 +172,18 @@ Report-only: the scan and the findings file run as below; the run then stops, an
 5. Codify each picked group from Step 1, one at a time, each with its own report, Human gate and ship run.
 
 With `--recall --report-only`, only `.review/codify/findings.md` is written, and nothing is codified.
+
+## Step 10: Escapes (`--escapes`)
+
+Runs only with `--escapes`. It finds the fixes merged since N days (default 30) and the commits that
+caused them, so a person can codify the gate that missed each one.
+
+1. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/escapes.py --since N` from the repo root. It writes
+   `.review/codify/escapes.md`.
+2. Show `.review/codify/escapes.md` in chat: the summary line, then each escape with its tags and origins.
+3. Let the person pick escapes to codify, as with `--recall` (Step 9). Each picked escape becomes one
+   rule sentence for Step 1, and then one codify run with its own report, Human gate and ship run.
+4. `--report-only` stops after the report: nothing is codified.
 
 ## Constraints
 

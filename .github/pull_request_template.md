@@ -35,6 +35,10 @@
 - [ ] Build:
 - [ ] Manual / QA:
 
+## Verification
+
+<!-- Output of `ledger.py render` (sdd plugin scripts): what ran on which commit. Paste it unchanged and replace it on every push. -->
+
 ## Review notes
 
 <!-- Where to start reading, the risky parts, anything you are unsure about. -->

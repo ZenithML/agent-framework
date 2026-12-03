@@ -528,6 +528,10 @@ Otherwise write the template below to that path. The host pre-fills the GitHub a
 - [ ] Build:
 - [ ] Manual / QA:
 
+## Verification
+
+<!-- Output of `ledger.py render`: what ran on which commit. Paste it unchanged and replace it on every push. -->
+
 ## Review notes
 
 <!-- Where to start reading, the risky parts, anything you are unsure about. -->
@@ -572,3 +576,15 @@ Stage only files that appear in that output, then commit:
 - **Has commits**: commit message `chore: initialise sdd-harness — config and docs scaffold`
 
 Report the commit hash. Suggest `/sdd:ship <feature>` as the next step.
+
+## Step 10: Readiness
+
+Print the readiness table for the default profile at the end, so the person sees which gates will run
+and which keys turn the others on:
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-readiness.py --profile <default>
+```
+
+`<default>` is `pipeline.profile` from the confirmed config, else `standard`. Show the output as it is.
+Each WARN line names the key to set. Do not change the config to clear a WARN here.

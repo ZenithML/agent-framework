@@ -43,9 +43,13 @@ Write the steps and what was seen to `.review/evidence/run.md`. Nothing runnable
 
 **2d Fix budget.** A failing check in 2b or a defect seen in 2c is fixed (test-first for a defect) and committed. Then run a new full `pre-pr` snapshot (2b) and, if the fix touched what 2c ran, a new run. At most three such rounds in total for the step. When they are used up and something is still red, do not push. Tell the user the failing check or defect, the output tail and what was tried. Open the PR only on the user's say-so, with that Testing line unticked and naming the failure. Never edit, skip or disable a test or check configuration to get green, and never re-run a failing check without a change in between.
 
+**Known failures.** When `<TEST_CMD>` is red, the step continues only on exit 0 of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py known --failing <names>`, with the failing test names. Each tolerated failure then goes into the Testing section with its owner and `expires`, from its entry in `.claude/sdd/known-failures.json`. Record the result as `--stage known-failures`. Any other red is a failing check.
+
+**Ledger.** Record each check as it finishes, at HEAD: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py record --stage review --status ran --exit <code>` for 2a, and the same for `--stage test` (the `test` check in 2b), `--stage lint` (the `lint` check) and `--stage pre-pr` (the full snapshot). Pass `--exit 1` for `pre-pr` when any check in the snapshot failed or timed out, since the snapshot itself exits 0. A check that was not run gets `--status skipped --reason "<why>"`. Reused results are recorded as ran, with the exit code they had.
+
 When the publisher called this skill (a `/sdd:ship` run), this session does not write the fix itself: a high finding, failing check or defect goes to the orchestrator, which routes it to the executor, as for a CI code failure. The same budgets apply.
 
-`--no-verify <reason>` skips 2a to 2d. Testing says "Verification skipped: <reason>". With no reason, ask for one.
+`--no-verify <reason>` skips 2a to 2d. Testing says "Verification skipped: <reason>". `--no-verify <reason>` records `review`, `test`, `lint` and `pre-pr` as skipped with that reason. With no reason, ask for one.
 
 ## Step 3: Push
 
@@ -122,6 +126,10 @@ If a template is found, its headings are the description's headings, in its orde
 - [ ] Run: <steps run and what was seen, from .review/evidence/run.md>
 - [ ] Self-review: <verdict and finding counts, from .review/findings.json>
 
+## Verification
+
+<!-- The output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py render`, unchanged. -->
+
 ## Review notes
 
 <Where to start reading, the risky parts, anything you are unsure about.>
@@ -154,6 +162,7 @@ Rules for filling it, whichever source the sections came from:
 - Each Testing line names what was run and the result. Tick a box only once that check has actually passed; a box stays unchecked only with a reason.
 - Testing lines come from the final `pre-pr.json`, `run.md` and `findings.json`, even when a description was supplied. A supplied claim the evidence contradicts is replaced. When Step 2 was skipped, Testing says "Verification skipped: <reason>" and the Run and Self-review lines are removed.
 - Review notes say which findings were reused (Step 2a) and which medium or low findings were left open.
+- Verification is the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py render`, pasted unchanged after Testing. Run it after Step 2 and replace the Verification section on every later push, so the body shows the last recorded run. Always include it, even when it says `No verification recorded.`
 - Put `Closes #N` for every linked issue in Related, never in a section of its own.
 - The description may start with lines the platform or tool adds (an attribution line, for example). Keep them where they are and put the sections below them.
 

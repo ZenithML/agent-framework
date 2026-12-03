@@ -8,17 +8,19 @@ description: >
   artifacts (that is /sdd:critique), or to fix what it finds.
 ---
 
-**Usage:** `/sdd:review-diff [--base <ref>] [--verify]`
+**Usage:** `/sdd:review-diff [--base <ref>] [--verify] [--second-opinion]`
 
 `--verify` selects the verification pass (see [Pass modes](#pass-modes)); without it the review
-is the audit pass.
+is the audit pass. `--second-opinion` adds a second reviewer after the pass (Step 4b). The second
+opinion runs under `strict` or with `--second-opinion`; the ship runbook passes the flag under `strict`.
 
 A read-only review of the change in the current worktree, written for the owner of the change to
 read before the change goes public. It works the same for any agent that can run `git` and write
 one file: nothing in it depends on a particular provider or code host.
 
-**Read-only by contract.** Never edit, stage, commit, push or post anything. The only file this
-skill writes is `.review/findings.json` (and `.review/.gitignore`).
+**Read-only by contract.** Never edit, stage, commit, push or post anything. The only files this
+skill writes are `.review/findings.json` (and `.review/.gitignore`), and with the second opinion the
+`.review/second-opinion/` folder and a `review-second` ledger entry.
 
 ## Pass modes
 
@@ -119,6 +121,20 @@ Create `.review/` with a `.gitignore` containing `*`, then write `.review/findin
   `findings` lists only previous highs that still fail and proven regressions.
 - Overwrite the file on each run; it describes one head.
 
+## Step 4b: Second opinion (`strict` or `--second-opinion`)
+
+Run this after Step 4 when the second opinion is on. It is a second reviewer from another model
+family, configured by `review.secondOpinion` in `.claude/sdd/config.json`.
+
+1. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/second-opinion.py run --base <base>`, with `<base>` the
+   ref from Step 1. The script writes the prompt, runs the configured command, and merges its
+   findings into `.review/findings.json`. It may change `verdict` to `revise`.
+2. Record `review-second` as ran or skipped with the printed reason. When it ran, `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py record --stage review-second --status ran --exit <code>`.
+   When it printed `SKIPPED: <reason>`, record `--status skipped --reason "<reason>"`. A skipped
+   second opinion leaves the findings as they were.
+3. Exit 2 means `.review/findings.json` is missing or not JSON: stop, because Step 4 did not write it.
+4. Then go on to Step 5 with the merged verdict. `gate-review.py` runs as before.
+
 ## Step 5: Report
 
 Reply with the verdict, the count by severity and the path of the file. If you were started by a
@@ -131,4 +147,4 @@ tool that asked you to hand the file back (for example with a report command), d
 - No `high` finding without a failing reproduction or exact trace; downgrade instead
 - Pass 2 (`verification`) checks the earlier highs and regressions only; no new speculative findings
 - No style findings; at most 15 findings
-- The only files written are `.review/findings.json` and `.review/.gitignore`
+- The only files written are `.review/findings.json`, `.review/.gitignore`, and with the second opinion `.review/second-opinion/` and the ledger
