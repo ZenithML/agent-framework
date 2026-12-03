@@ -465,5 +465,144 @@ class UtcExpiryTests(Base):
                     self.assertEqual(code, want, out)
 
 
+class ReadonlyTests(Base):
+    """`readonly --tests-commit C`: the Prosecutor's test files are not changed after C, and no
+    skip marker is added to a test file after C."""
+
+    # (line added to a test file, marker the gate must name)
+    MARKERS = [
+        ("it.skip('works', () => {});", "it.skip("),
+        ("xit('works', () => {});", "xit("),
+        ("xdescribe('suite', () => {});", "xdescribe("),
+        ("xtest('works', () => {});", "xtest("),
+        ("@pytest.mark.skip(reason='later')", "@pytest.mark.skip"),
+        ("pytest.skip('not yet')", "pytest.skip("),
+        ("@unittest.skip('later')", "@unittest.skip"),
+        ('t.Skip("not yet")', "t.Skip("),
+        ("@Disabled", "@Disabled"),
+        ("@Ignore", "@Ignore"),
+        ("#[ignore]", "#[ignore]"),
+    ]
+
+    def fresh_repo(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.git("init", "-q")
+
+    def git(self, *args):
+        r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                           cwd=str(self.dir), capture_output=True, text=True, encoding="utf-8")
+        if r.returncode != 0:
+            raise AssertionError(f"git {' '.join(args)} failed: {r.stderr}")
+        return r.stdout
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def tests_commit(self):
+        """A Prosecutor commit adding tests/test_a.py, and the sha of that commit."""
+        self.fresh_repo()
+        self.write("tests/test_a.py", "def test_a():\n    assert 1\n")
+        return self.commit("test: add failing tests")
+
+    def test_modified_test_file_after_the_tests_commit_fails(self):
+        c = self.tests_commit()
+        self.write("tests/test_a.py", "def test_a():\n    assert True\n")
+        self.commit("fix: weaken test")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py was modified after the Prosecutor's commit", out)
+
+    def test_deleted_test_file_after_the_tests_commit_fails(self):
+        c = self.tests_commit()
+        (self.dir / "tests/test_a.py").unlink()
+        self.commit("fix: drop test")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py was deleted after the Prosecutor's commit", out)
+
+    def test_renamed_test_file_fails_on_its_old_path(self):
+        c = self.tests_commit()
+        self.git("mv", "tests/test_a.py", "tests/test_renamed.py")
+        self.commit("fix: rename test")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py was renamed", out)
+
+    def test_each_skip_marker_added_to_a_test_file_fails(self):
+        for line, marker in self.MARKERS:
+            with self.subTest(marker=marker):
+                self.fresh_repo()
+                self.write("tests/base.txt", "// base\n")
+                c = self.commit("test: add base")
+                self.write("tests/new_suite.txt", line + "\n")
+                self.commit("fix: skip")
+                code, out = self.run_script("readonly", "--tests-commit", c)
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL: tests/new_suite.txt:1 adds a skip marker", out)
+                self.assertIn(marker, out)
+
+    def test_skip_marker_lookalikes_are_not_flagged(self):
+        lookalikes = ["sys.exit(1)", "process.exit(0)", "@IgnoreRest", "reexit(3)"]
+        for line in lookalikes:
+            with self.subTest(line=line):
+                self.fresh_repo()
+                self.write("tests/base.txt", "// base\n")
+                c = self.commit("test: add base")
+                self.write("tests/new_suite.txt", line + "\n")
+                self.commit("fix: add check")
+                code, out = self.run_script("readonly", "--tests-commit", c)
+                self.assertEqual(code, 0, out)
+
+    def test_skip_marker_in_a_non_test_file_is_not_flagged(self):
+        c = self.tests_commit()
+        self.write("src/app.js", "it.skip(() => {});\n")
+        self.commit("feat: app")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 0, out)
+
+    def test_markers_in_the_tests_commit_itself_are_not_flagged(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "@pytest.mark.skip\ndef test_a():\n    pass\n")
+        c = self.commit("test: add skipped test")
+        self.write("tests/test_b.py", "def test_b():\n    assert 1\n")
+        self.commit("feat: unrelated")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 0, out)
+
+    def test_untouched_tests_pass_with_the_ok_line(self):
+        c = self.tests_commit()
+        self.write("src/app.py", "VALUE = 1\n")
+        self.commit("feat: app")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"OK: 1 test files unchanged since {c[:7]}", out)
+
+    def test_foreign_commit_is_a_usage_error(self):
+        self.fresh_repo()
+        self.write("README.md", "base\n")
+        self.commit("chore: base")
+        self.git("checkout", "-q", "-b", "side")
+        self.write("tests/test_side.py", "def test_side():\n    pass\n")
+        side = self.commit("test: on another branch")
+        self.git("checkout", "-q", "-")
+        self.write("src/app.py", "VALUE = 1\n")
+        self.commit("feat: main")
+        code, out = self.run_script("readonly", "--tests-commit", side)
+        self.assertEqual(code, 2, out)
+        self.assertIn("is not an ancestor of HEAD", out)
+
+    def test_unknown_commit_is_a_usage_error(self):
+        self.fresh_repo()
+        self.write("README.md", "base\n")
+        self.commit("chore: base")
+        code, out = self.run_script("readonly", "--tests-commit", "0123456789abcdef0123456789abcdef01234567")
+        self.assertEqual(code, 2, out)
+        self.assertIn("gate-tests:", out)
+
+
 if __name__ == "__main__":
     unittest.main()
