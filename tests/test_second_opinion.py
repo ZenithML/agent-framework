@@ -139,6 +139,14 @@ class VerdictTests(Base):
         self.assertEqual(self.merged()["verdict"], "revise")
         self.assertEqual(self.summaries(), ["New high."])
 
+    def test_an_existing_high_sets_revise_even_when_the_file_said_pass(self):
+        self.findings([finding("Existing high.", "high")], verdict="pass")
+        self.reviewer(json.dumps({"findings": [finding("New low.")]}))
+        code, out = self.run_review()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.merged()["verdict"], "revise")
+        self.assertEqual(self.summaries(), ["Existing high.", "New low."])
+
     def test_only_non_high_new_findings_keep_the_verdict_pass(self):
         self.findings([], verdict="pass")
         self.reviewer(json.dumps({"findings": [finding("New medium.", "medium"), finding("New low.")]}))
@@ -146,6 +154,17 @@ class VerdictTests(Base):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.merged()["verdict"], "pass")
         self.assertEqual(len(self.merged()["findings"]), 2)
+
+
+class AtomicWriteTests(Base):
+    def test_merge_leaves_no_tmp_file_and_the_findings_file_is_valid_json(self):
+        self.findings([finding("Existing low.")])
+        self.reviewer(json.dumps({"findings": [finding("New high.", "high")]}))
+        code, out = self.run_review()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(list((self.dir / ".review").glob("findings.json*")),
+                         [self.dir / ".review/findings.json"])
+        self.assertEqual(self.merged()["verdict"], "revise")
 
 
 class CapTests(Base):
@@ -161,7 +180,32 @@ class CapTests(Base):
         expected = (["Existing high 1.", "Existing high 2."]
                     + [f"New high {i}." for i in range(1, 6)]
                     + [f"Existing low {i}." for i in range(1, 9)])
-        self.assertEqual(sorted(self.summaries()), sorted(expected))
+        self.assertEqual(self.summaries(), expected)
+        self.assertEqual(self.merged()["verdict"], "revise")
+
+    def test_kept_findings_are_emitted_in_priority_order_not_file_order(self):
+        # The existing lows come first in the file, but the kept list must still put the existing
+        # high before the new high, then the existing lows.
+        existing = [finding(f"Existing low {i}.", line=i) for i in range(1, 11)]
+        existing += [finding("Existing high.", "high")]
+        new = [finding("New high.", "high", line=7), finding("New low.", line=8)]
+        self.findings(existing)
+        self.reviewer(json.dumps({"findings": new}))
+        code, out = self.run_review()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.summaries(), ["Existing high.", "New high."]
+                         + [f"Existing low {i}." for i in range(1, 11)] + ["New low."])
+
+    def test_more_than_fifteen_highs_keep_existing_highs_before_new_highs(self):
+        existing = [finding(f"Existing high {i}.", "high", line=i) for i in range(1, 13)]
+        existing += [finding("Existing low.", line=20)]
+        new = [finding(f"New high {i}.", "high", line=i) for i in range(1, 6)]
+        self.findings(existing)
+        self.reviewer(json.dumps({"findings": new}))
+        code, out = self.run_review()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.summaries(), [f"Existing high {i}." for i in range(1, 13)]
+                         + [f"New high {i}." for i in range(1, 4)])
         self.assertEqual(self.merged()["verdict"], "revise")
 
 
@@ -262,6 +306,31 @@ class FindingsFileTests(Base):
         self.assertEqual(code, 2, out)
         self.assertIn("findings", out)
         self.assertFalse((self.dir / "ran.marker").exists())
+
+    def test_missing_findings_file_with_no_command_is_still_a_usage_error(self):
+        code, out = self.run_review()
+        self.assertEqual(code, 2, out)
+        self.assertIn("findings", out)
+        self.assertNotIn("SKIPPED", out)
+
+    def test_invalid_findings_json_with_no_command_is_still_a_usage_error(self):
+        self.write(".review/findings.json", "not json {")
+        code, out = self.run_review()
+        self.assertEqual(code, 2, out)
+        self.assertIn("findings", out)
+        self.assertNotIn("SKIPPED", out)
+
+    def test_a_findings_entry_that_is_not_an_object_is_a_usage_error(self):
+        doc = {"version": 1, "verdict": "pass", "findings": ["not an object", finding("Existing low.")]}
+        path = self.write(".review/findings.json", doc)
+        before = path.read_text(encoding="utf-8")
+        self.set_review("touch ran.marker")
+        code, out = self.run_review()
+        self.assertEqual(code, 2, out)
+        self.assertIn("entry 0 is not a JSON object", out)
+        self.assertNotIn("Traceback", out)
+        self.assertFalse((self.dir / "ran.marker").exists())
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
 
     def test_findings_path_option_is_used(self):
         self.write("out/review.json", findings_doc([finding("Existing low.")]))
