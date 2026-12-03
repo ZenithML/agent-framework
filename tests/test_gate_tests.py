@@ -4,6 +4,7 @@
 subprocess in a temp git repository or directory."""
 import datetime
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -28,9 +29,10 @@ class Base(unittest.TestCase):
         self.dir = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
 
-    def run_script(self, *args):
+    def run_script(self, *args, env=None):
+        full_env = {**os.environ, **env} if env else None
         r = subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], cwd=str(self.dir),
-                           capture_output=True, text=True, encoding="utf-8")
+                           env=full_env, capture_output=True, text=True, encoding="utf-8")
         return r.returncode, r.stdout + r.stderr
 
     def write(self, name, content):
@@ -291,6 +293,176 @@ class KnownTests(Base):
         self.write(".claude/sdd/known-failures.json", "[{")
         code, out = self.run_script("known")
         self.assertEqual(code, 2, out)
+
+
+class ListedFormatTests(Base):
+    SUITES = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+
+    def setUp(self):
+        super().setUp()
+        self.git_repo(*self.SUITES)
+
+    def test_commented_out_test_path_is_still_unlisted(self):
+        self.write("suites.txt", "tests/test_a.py\ntests/test_b.py\n# tests/test_c.py\n")
+        self.config({"suiteList": "suites.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_c.py is a test file", out)
+
+    def test_hash_line_is_a_comment_even_when_it_names_a_tracked_file(self):
+        # The list rule is "# lines are ignored", so the line "#test_odd_test.py" lists nothing and
+        # the tracked file "#test_odd_test.py" is reported as unlisted.
+        self.write("#odd_test.py", "")
+        subprocess.run(["git", "add", "--", "#odd_test.py"], cwd=str(self.dir), check=True)
+        self.write("suites.txt", "\n".join(self.SUITES) + "\n#odd_test.py\n")
+        self.config({"suiteList": "suites.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: #odd_test.py is a test file", out)
+
+    def test_backslash_and_dot_slash_spellings_are_normalised_in_both_formats(self):
+        for spelling in ("tests\\test_c.py", "./tests/test_c.py"):
+            for fmt in ("json", "line"):
+                with self.subTest(spelling=spelling, fmt=fmt):
+                    listed = ["tests/test_a.py", "tests/test_b.py", spelling]
+                    if fmt == "json":
+                        self.write("suites.json", listed)
+                        self.config({"suiteList": "suites.json"})
+                    else:
+                        self.write("suites.txt", "\n".join(listed) + "\n")
+                        self.config({"suiteList": "suites.txt"})
+                    code, out = self.run_script("listed")
+                    self.assertEqual(code, 0, out)
+
+    def test_exact_ok_line_when_every_file_is_listed(self):
+        self.write("suites.txt", "\n".join(self.SUITES) + "\n")
+        self.config({"suiteList": "suites.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual((code, out.strip()), (0, "OK: every test file is in test.suiteList"))
+
+    def test_config_option_reads_the_given_file(self):
+        self.write("suites.txt", "tests/test_a.py\n")
+        self.write("cfg/custom.json", {"test": {"suiteList": "suites.txt"}})
+        code, out = self.run_script("listed", "--config", "cfg/custom.json")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_b.py", out)
+        self.assertNotIn("FAIL: tests/test_a.py", out)
+
+    def test_config_option_ignores_the_default_config_file(self):
+        # The default config points at a suite list that does not exist; reading it would exit 2.
+        self.write(".claude/sdd/config.json", {"test": {"suiteList": "missing.txt"}})
+        self.write("cfg/custom.json", {"test": {}})
+        code, out = self.run_script("listed", "--config", "cfg/custom.json")
+        self.assertEqual(code, 0, out)
+        self.assertIn("SKIP: test.suiteList is not set", out)
+
+
+class KnownFormatTests(Base):
+    def entry(self, **overrides):
+        entry = {"test": "a", "reason": "flaky on CI", "owner": "ana", "expires": days_from_today(7)}
+        entry.update(overrides)
+        return entry
+
+    def test_exact_ok_line_when_failing_tests_are_known(self):
+        self.write(".claude/sdd/known-failures.json", [self.entry()])
+        code, out = self.run_script("known", "--failing", "a")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[-1], "OK: every failing test is known")
+
+    def test_exact_ok_line_counts_valid_entries(self):
+        self.write(".claude/sdd/known-failures.json", [self.entry()])
+        code, out = self.run_script("known")
+        self.assertEqual((code, out.strip()), (0, "OK: 1 valid known-failure entry"))
+        self.write(".claude/sdd/known-failures.json", [self.entry(), self.entry(test="b")])
+        code, out = self.run_script("known")
+        self.assertEqual((code, out.strip()), (0, "OK: 2 valid known-failure entries"))
+
+    def test_file_option_reads_the_given_path(self):
+        self.write("custom/known.json", [self.entry()])
+        code, out = self.run_script("known", "--failing", "a", "--file", "custom/known.json")
+        self.assertEqual(code, 0, out)
+        self.assertIn("KNOWN: a", out)
+
+    def test_file_option_ignores_the_default_file(self):
+        self.write(".claude/sdd/known-failures.json", [self.entry(expires=days_from_today(-1))])
+        self.write("custom/known.json", [])
+        code, out = self.run_script("known", "--file", "custom/known.json")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.strip(), "OK: no known failures")
+
+    def test_non_object_entry_fails(self):
+        self.write(".claude/sdd/known-failures.json", ["just a string", self.entry()])
+        code, out = self.run_script("known")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: known-failures entry #1 is not an object", out)
+
+    def test_known_failures_file_that_is_not_an_array_is_a_usage_error(self):
+        self.write(".claude/sdd/known-failures.json", {"test": "a"})
+        code, out = self.run_script("known")
+        self.assertEqual(code, 2, out)
+
+    def test_blank_field_fails(self):
+        self.write(".claude/sdd/known-failures.json", [self.entry(owner="   ")])
+        code, out = self.run_script("known")
+        self.assertEqual(code, 1, out)
+        self.assertIn("has no owner", out)
+
+
+class ConfigTypeTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.git_repo("tests/test_a.py")
+
+    def test_wrong_types_are_usage_errors(self):
+        cases = {
+            "suiteList is a list": {"test": {"suiteList": ["tests/test_a.py"]}},
+            "suiteList is blank": {"test": {"suiteList": "   "}},
+            "suiteList is a number": {"test": {"suiteList": 3}},
+            "suiteExclude is a string": {"test": {"suiteExclude": "e2e/**"}},
+            "suiteExclude has a non-string": {"test": {"suiteExclude": ["e2e/**", 4]}},
+            "filePattern is a number": {"test": {"filePattern": 5}},
+            "test is not an object": {"test": "tests/**"},
+            "config is not an object": ["tests/**"],
+        }
+        for label, config in cases.items():
+            with self.subTest(case=label):
+                self.write(".claude/sdd/config.json", config)
+                code, out = self.run_script("listed")
+                self.assertEqual(code, 2, out)
+
+    def test_invalid_config_json_is_a_usage_error(self):
+        self.write(".claude/sdd/config.json", "{")
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 2, out)
+
+
+class SnapshotShapeTests(Base):
+    def test_tests_without_both_counts_is_unknown(self):
+        b = self.write("before.json", {"tests": {"passed": 10}})
+        a = self.write("after.json", {"tests": {"passed": 12, "failed": 0}})
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added", "tests/test_new.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("UNKNOWN: before snapshot has no parsed test counts", out)
+
+
+class UtcExpiryTests(Base):
+    # Pacific/Kiritimati (UTC+14) and Etc/GMT+12 (UTC-12) put the local date one day ahead of
+    # and one day behind the UTC date for part of every day, so reading the local date fails.
+    ZONES = ("Pacific/Kiritimati", "Etc/GMT+12")
+
+    def test_expiry_is_judged_on_the_utc_date_in_any_timezone(self):
+        today = utc_today()
+        cases = {
+            "expires on the UTC date is valid": (today.isoformat(), 0),
+            "expired the UTC day before is expired": ((today - datetime.timedelta(days=1)).isoformat(), 1),
+        }
+        for tz in self.ZONES:
+            for label, (expires, want) in cases.items():
+                with self.subTest(tz=tz, case=label):
+                    self.write(".claude/sdd/known-failures.json", [{
+                        "test": "a", "reason": "flaky", "owner": "ana", "expires": expires}])
+                    code, out = self.run_script("known", "--failing", "a", env={"TZ": tz})
+                    self.assertEqual(code, want, out)
 
 
 if __name__ == "__main__":
