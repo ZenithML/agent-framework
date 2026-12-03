@@ -64,12 +64,16 @@ Stage 2: Plan    → planner (--design-and-tasks)* → design.md + tasks.md [cri
          Design Gate → scripts/gate-design.py    → matrix + BDD mapping checked mechanically
 Stage 3: Implement → executor (per task)         → strict: Prosecutor (failing tests) then Defender (code)
          ↓
+         Boundary Gate → gate-boundaries.py (when `boundaries` is set) → exit 1 back to executor
+         ↓
          Mutation Gate → <MUTATE_CMD> (strict, or --mutate) → surviving mutants fed back to executor
          ↓
          Code Critique → critic (code context)   → PASS / REVISE
          ↓
 Stage 4: QA      → tester (per task)             → PASS / FAIL
-Stage 4b: Explore → qa-engineer (once; standard and strict) → fixes + friction report
+Stage 4b: Explore → qa-engineer (once; standard and strict, fast only with --explore) → fixes + friction report
+         ↓
+         Proof Gate → proof.py check (standard, strict: with --design; fast: only after 4b, without --design) → missing proof back to tester, once
 Stage 4c: Review → /sdd:review-diff + scripts/gate-review.py → proof-of-bug findings, two passes at most
 Stage 5: Publish → publisher*                    → docs verified, PR opened, CI passing
 ```
@@ -91,17 +95,19 @@ scales the pipeline to the risk of the change. A stage marked `-` is skipped and
 | 2 Plan + critic | - | yes | yes, with the full Failure Modes & Degradation Matrix |
 | Design Gate | - | `--profile standard` | `--profile strict` |
 | 3 Implement | one `full` executor on the change description | one `full` executor per task | Prosecutor then Defender per task |
+| Boundary Gate | when `boundaries` is set, after `<TEST_CMD>` | when `boundaries` is set, after each task's tests | when `boundaries` is set, after each task's tests |
 | Mutation Gate | - | only with `--mutate` | yes, when `commands.mutate` is set |
 | Code Critique | - | yes | yes |
 | 4 QA (tester) | - | yes | yes |
 | 4b Explore | only with `--explore` | yes | yes |
+| Proof Gate | only with `--explore`, no `--design` | yes | yes |
 | 4c Review | yes | yes | yes |
 | 5 Publish + CI | yes | yes | yes |
 
 `fast` is existing tests plus review-diff plus CI. It writes no domain docs: there is no
 requirements, design or tasks file, the executor gets the change description as its one task and
 adds a regression test with a fix, and the orchestrator runs `<TEST_CMD>` after it (red goes back to
-the executor, max 2 cycles). Use it only for small bugfixes, UI tweaks and docs. If the work needs a
+the executor, max 2 cycles). When `boundaries` is set, the boundary gate (`gate-boundaries.py`) runs after the orchestrator's `<TEST_CMD>` too. Use it only for small bugfixes, UI tweaks and docs. If the work needs a
 design decision, stop and ask the user to rerun with `--profile standard`.
 
 Explicit flags win over the profile: `--explore` / `--no-explore` for Stage 4b and `--mutate` for
@@ -207,8 +213,15 @@ Every invocation receives **only**:
 
 Do NOT pass: other tasks' diffs, tester history, your internal state.
 
+**Boundary gate (when `boundaries` is set).** After each task's tests pass, run
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py` from the repo root. Exit 0 passes. Exit 1
+is handled like a red test: an exit 1 goes back to the executor, max 2 cycles, then escalate. The
+`FAIL:` lines are the feedback. Exit 2 means the `boundaries` config or the baseline is malformed:
+escalate. When `boundaries` is not set, skip this step.
+
 Under `fast`, after the executor commits, run `<TEST_CMD>` yourself. If it is red, send the output
-back to the executor (max 2 cycles), then escalate. Skip to Stage 4c.
+back to the executor (max 2 cycles), then escalate. Then run the boundary gate above when
+`boundaries` is set. Skip to Stage 4c.
 
 ### 3a. Prosecutor — author the failing tests (`strict`)
 
@@ -300,6 +313,8 @@ Skipped under `fast`. After code critique passes, spawn `tester` agent with **on
 - QA Scenarios section of design.md
 - Acceptance Criteria section of requirements.md
 - The specific QA scenario to test
+- `verify.cli` from `.claude/sdd/config.json`, when set: the command only, never the feature map.
+  The tester starts and drives the app with it.
 
 Do NOT pass: code, diffs, executor reasoning, source file paths.
 
@@ -330,9 +345,9 @@ Do NOT pass: code, diffs, executor reasoning, source file paths.
 
 Exploratory QA is on under `standard` and `strict` and off under `fast`; `--explore` and
 `--no-explore` override the profile for one run, and `pipeline.explore` sets the repo default. Skip
-this stage when explore is off; log `[Orchestrator] Explore: off` and go to Stage 4c. When explore
-is on but the change has nothing to run (docs, config or harness only), skip it too and keep the
-line `Exploratory QA skipped: <reason>` for the publisher.
+this stage when explore is off; log `[Orchestrator] Explore: off` and go to the Proof Gate. When explore
+is on but the change has nothing to run (docs, config or harness only), skip it too, go to the Proof Gate, and keep the
+line `Exploratory QA skipped: <reason>` for the publisher. Under `fast`, Stage 4c comes next. The Proof Gate needs Stage 4b to have run.
 
 **Before spawning:** the working tree must be clean — commit or discard anything earlier stages
 left uncommitted, because `qa-engineer` treats every dirty file as the user's work and will not
@@ -343,6 +358,8 @@ Spawn `qa-engineer` once, in fix mode, with **only**:
 - The QA Scenarios section of design.md, as context, not a boundary
 - The dev URL resolved from `devServer.url`, and the credential variable names from
   `devServer.credentialEnv`, if any
+- When `verify.cli` is set: that command, and the feature map path (`verify.featureMap`, default
+  `.claude/verify/feature-map.md`), so it can find features to explore
 
 Do NOT pass: diffs, executor reasoning, tester or critic history.
 
@@ -350,8 +367,7 @@ Do NOT pass: diffs, executor reasoning, tester or critic history.
 `COMMITS`, then BUGS FOUND & FIXED (each with its test file and its `test:` and `fix:`
 commits), FRICTION NOTED, NOT FIXED (why), CLEAN. There is no JSON handoff. If the report says
 it stopped because nothing answered at the dev URL and no `<DEV_HOST_CMD>` is configured,
-treat the stage as blocked: keep `Exploratory QA skipped: <its reason>` for the publisher and go
-to Stage 4c.
+treat the stage as blocked: keep `Exploratory QA skipped: <its reason>` for the publisher and go to the Proof Gate.
 
 **Checking its fixes** (only when `<START>..HEAD` is not empty):
 1. Spawn `critic` (`context: "code"`) with the output of `git diff <START>..HEAD` inline (the
@@ -364,13 +380,56 @@ to Stage 4c.
    re-explore from scratch). For each bug the critic rejects, revert
    both its `test:` and `fix:` commits (`git revert --no-edit <fix> <test>`, never a history rewrite; revert all of
    `<START>..HEAD` if the commits cannot be told apart) and move the bug to NOT FIXED with the
-   critic's reason.
+   critic's reason. Then record its `after` as NOT FIXED: `proof.py add --agent qa-engineer --bug <id> --phase after --kind output --text "NOT FIXED: <reason>"`.
 3. Run `<TEST_CMD>`. If it fails, revert the commits of the bug whose test or fix breaks it the
-   same way, and re-run until green; if it still fails, revert all of `<START>..HEAD`.
+   same way, and re-run until green; if it still fails, revert all of `<START>..HEAD`. Each bug reverted here gets the NOT FIXED `after` from step 2.
 4. Keep the final report, with those moves applied, for Stage 5.
 
 Exploration findings never send the pipeline back to the planner or the executor: a bug that
 needs a product decision stays in the report.
+
+---
+
+### Proof Gate
+
+Runs after Stage 4b and before Stage 4c under `standard` and `strict`, also when Stage 4b was
+skipped or blocked. Under `fast` it runs only when Stage 4b ran (`--explore`), without `--design`:
+a fast change has no design, so only bug pairs and the manifest are checked. Under `fast` without
+`--explore` it is skipped: log `[Orchestrator] Proof Gate: skipped (profile fast)`.
+
+Run the gate from the repo root, in this order:
+
+1. **Nothing to run.** When the change is docs, config or harness text only, there is no QA
+   Scenario and no bug. Run `skip` first, with the reason:
+   ```
+   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py skip --reason "<reason>"
+   ```
+2. **Check.** Run the check. After a `skip`, it prints `SKIPPED: <reason>` and exits 0. Otherwise:
+   ```
+   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py check --design docs/specs/<domain>/design.md
+   ```
+   Under `fast`, run `check` with no `--design`:
+   ```
+   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py check
+   ```
+
+On exit 0 the gate passes: go to Stage 4c. On exit 1, route each `FAIL:` line by its kind:
+
+- **Scenario failure** (a `FAIL:` line names a QA Scenario with no entry): send that scenario back
+  to the `tester`, with the Stage 4 inputs and the scenario title. It records proof for it with
+  `proof.py add --agent tester --scenario "<exact QA scenario title>"`. Then run the gate again.
+- **Bug-pair failure** (a `FAIL:` line names a bug with only a `before` or only an `after`): the
+  orchestrator records the missing side from the qa-engineer's report with `proof.py add --agent
+  qa-engineer --bug <id> --phase <side>`. If the report gives no file for the fixed side, revert that
+  bug's `test:` and `fix:` commits and record its `after` as NOT FIXED: `proof.py add --agent qa-engineer --bug <id> --phase after --kind output --text "NOT FIXED: <reason>"`. Then run the
+  gate again.
+- **Manifest failure** (a `FAIL:` line names the manifest itself: not JSON, unknown version or a
+  duplicate id): the orchestrator re-runs the failed `proof.py add` with the same arguments. Then
+  run the gate again.
+
+**Retry.** The gate gets one retry. Send the missing proof back once, as above. If the second run
+exits 1, stop the run: tell the user which scenarios lack proof (name them from the `FAIL:` lines)
+and do not go to Stage 4c.
 
 ---
 
@@ -454,22 +513,34 @@ DESIGN_GATE      → exit 0           → IMPLEMENTATION(task 0)
                  → exit 1 (cycle<2) → PLANNING (revise design.md)
                  → exit 1 (cycle=2) → ESCALATION
 
-IMPLEMENTATION   → COMPLETE         → CODE_CRITIQUE(task N)
+IMPLEMENTATION   → COMPLETE         → BOUNDARY_GATE(task N)
                  → DESIGN_GAP       → SPEC or PLANNING (targeted revision)
+
+BOUNDARY_GATE (standard, strict) → not set or exit 0 → CODE_CRITIQUE(task N)
+                 → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
+                 → exit 1 (cycle == 2) → ESCALATION
+                 → exit 2 → ESCALATION
+BOUNDARY_GATE (fast) → not set or exit 0 → EXPLORING (--explore) | REVIEWING
+                 (fast) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
+                 (fast) → exit 1 (cycle == 2) or exit 2 → ESCALATION
 
 CODE_CRITIQUE    → PASS             → QA(task N)
                  → REVISE (cycle<2) → IMPLEMENTATION(task N, retry)
                  → REVISE (cycle=2) → ESCALATION
 
 QA               → PASS + more tasks → IMPLEMENTATION(task N+1)
-                 → PASS + done       → EXPLORING (standard, strict, --explore) | REVIEWING (fast, --no-explore)
+                 → PASS + done       → EXPLORING (explore on) | PROOF_GATE (explore off, standard or strict) | REVIEWING (fast without explore)
                  → FAIL (cycle < 3)  → IMPLEMENTATION(task N, retry)
                  → FAIL (cycle == 3) → ESCALATION
 
-EXPLORING        → skipped / blocked → REVIEWING (skip reason attached)
+EXPLORING        → skipped / blocked → PROOF_GATE (skip reason attached)
                  → report            → CHECK_FIXES (critic + <TEST_CMD>)
-CHECK_FIXES      → PASS              → REVIEWING (report attached)
-                 → REVISE / red      → revert those bugs' test + fix commits → REVIEWING
+CHECK_FIXES      → PASS              → PROOF_GATE (report attached)
+                 → REVISE / red      → revert those bugs' test + fix commits → PROOF_GATE
+
+PROOF_GATE       → pass (exit 0)     → REVIEWING
+                 → FAIL (cycle < 2)  → tester or orchestrator adds the missing proof → PROOF_GATE
+                 → FAIL (cycle == 2) → ESCALATION (name the scenarios without proof)
 
 REVIEWING        → pass 1 pass       → PUBLISHING
                  → pass 1 revise     → FIXING_FINDINGS (executor, highs only) → pass 2
@@ -518,8 +589,8 @@ edits the harness itself.
 | planner (plan) | requirements.md, mode, existing docs, this conversation | code, test files |
 | executor | design.md (Architecture + Test Scenarios), tasks.md, one task ID | other tasks' diffs, tester history |
 | critic (code) | changed source files, design.md (Architecture + Test Scenarios) | other tasks' diffs, tester feedback |
-| tester | design.md (QA Scenarios), requirements.md, target scenario | code, diffs, executor reasoning |
-| qa-engineer (Stage 4b) | feature description, domain, design.md (QA Scenarios, as context), dev URL, credential variable names | diffs, executor reasoning, tester or critic history |
+| tester | design.md (QA Scenarios), requirements.md, target scenario, `verify.cli` command when set | code, diffs, executor reasoning, feature map |
+| qa-engineer (Stage 4b) | feature description, domain, design.md (QA Scenarios, as context), dev URL, credential variable names, `verify.cli` and feature map path when set | diffs, executor reasoning, tester or critic history |
 | critic (code, Stage 4b) | `git diff <START>..HEAD` inline, bug list, design.md (Architecture + Test Scenarios), bug-fix criteria | the exploration transcript |
 | executor (Stage 4c fix) | one high finding's file, line, failure scenario and reproduction | other findings, the review transcript |
 | publisher | domain, domain path, Stage 4b report or skip reason when explore was on, Stage 4c summary | agent transcripts (it has none) |

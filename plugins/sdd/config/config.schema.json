@@ -187,6 +187,51 @@
       },
       "additionalProperties": false
     },
+    "boundaries": {
+      "type": "array",
+      "description": "Import rules checked by scripts/gate-boundaries.py in Stage 3. Omit or leave empty for no rules. Each rule stops files matching `from` from importing files matching `deny`.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Short rule name, shown in FAIL lines, e.g. 'ui-no-store'."
+          },
+          "from": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Glob patterns for the importing files, relative to the repo root, e.g. 'src/ui/**'."
+          },
+          "deny": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Glob patterns for the forbidden import targets, e.g. 'src/store/**'."
+          },
+          "message": {
+            "type": "string",
+            "description": "Text printed with each violation, saying what to do instead."
+          }
+        },
+        "required": ["name", "from", "deny", "message"],
+        "additionalProperties": false
+      }
+    },
+    "verify": {
+      "type": "object",
+      "description": "How the pipeline starts and drives the app for QA. Omit when the project has no verify command.",
+      "properties": {
+        "cli": {
+          "type": "string",
+          "description": "Verify command with `up` and `down` subcommands, e.g. '.claude/verify/verify'. The tester and qa-engineer use it instead of writing their own launch scripts."
+        },
+        "featureMap": {
+          "type": "string",
+          "default": ".claude/verify/feature-map.md",
+          "description": "Feature map read by the qa-engineer to find features to explore. Repo-relative path."
+        }
+      },
+      "additionalProperties": false
+    },
     "render": {
       "type": "object",
       "description": "Perceptual-verification layout, read by the render plugin. Omit entirely for projects with no visual output.",
