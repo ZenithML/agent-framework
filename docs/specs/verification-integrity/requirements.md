@@ -71,7 +71,9 @@ can tell whether they did. Checked on 2026-12-03:
   | `strict` | `standard` plus `mutation`, `tests-readonly` |
 
   A required stage passes when its latest entry is `ran` with exit 0, or `skipped` with a reason.
-  `review-second`, `readiness`, `lint` and the others are recorded and rendered but not required.
+  `review-second`, `lint` and the others are recorded and rendered but not required. `readiness`
+  is also required whenever the ledger has a `readiness` entry (so a refused strict run, recorded
+  with exit 1, can never pass) or `--profile` is left out (VI-3.5).
 - **Latest entry** for a stage: the last entry with that stage in the ledger file (it is
   append-only).
 - **Documentation-only change** from a commit to a target commit T (HEAD, or `--head` in
