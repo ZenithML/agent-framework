@@ -367,20 +367,31 @@ def unquote_git_path(text):
     return out.decode("utf-8", errors="replace")
 
 
-def added_marker_lines(patch, is_test):
-    """(path, line number, marker label, line text) for each added line of a test file that
-    holds a skip marker. Header lines are recognised only outside hunks, so an added line
-    that begins with `++` is still scanned."""
-    found, path, in_hunk, line_no = [], None, False, 0
+def header_path(raw, prefix):
+    """The path in a `---`/`+++` header (None for /dev/null), without the a/ or b/ prefix."""
+    name = raw[:-1] if raw.endswith("\t") else raw  # git adds a tab after a name with a space
+    name = unquote_git_path(name)
+    if name == "/dev/null":
+        return None
+    return name[len(prefix):] if name.startswith(prefix) else name
+
+
+def scan_patch(patch, is_test):
+    """From a `git diff -U0` patch: the skip markers in added lines of test files, as
+    (path, line number, label, line text), and the set of paths with at least one removed or
+    changed line. Header lines are recognised only outside hunks, so an added line that begins
+    with `++` or `--` is still read as content."""
+    markers, removed = [], set()
+    path = old_path = None
+    in_hunk, line_no = False, 0
     for raw in patch.splitlines():
         if raw.startswith("diff --git "):
-            path, in_hunk = None, False
+            path = old_path = None
+            in_hunk = False
+        elif not in_hunk and raw.startswith("--- "):
+            old_path = header_path(raw[4:], "a/")
         elif not in_hunk and raw.startswith("+++ "):
-            name = raw[4:]
-            if name.endswith("\t"):  # git adds a tab after a name that contains a space
-                name = name[:-1]
-            name = unquote_git_path(name)
-            path = None if name == "/dev/null" else (name[2:] if name.startswith("b/") else name)
+            path = header_path(raw[4:], "b/")
         elif raw.startswith("@@"):
             hunk = HUNK.match(raw)
             in_hunk = hunk is not None
@@ -390,40 +401,59 @@ def added_marker_lines(patch, is_test):
                 text = raw[1:]
                 for regex, label in SKIP_RES:
                     if regex.search(text):
-                        found.append((path, line_no, label, text.strip()))
+                        markers.append((path, line_no, label, text.strip()))
                         break
             line_no += 1
+        elif in_hunk and raw.startswith("-"):
+            name = path if path is not None else old_path
+            if name is not None:
+                removed.add(name)
         elif in_hunk and raw.startswith(" "):
             line_no += 1
-    return found
+    return markers, removed
 
 
-def cmd_readonly(args):
-    settings = test_settings(config_for(args))
-    commit = args.tests_commit
-    if not is_ancestor(commit):
-        raise UsageError(f"tests commit {commit} is not an ancestor of HEAD (or is not a commit)")
-    short = short_sha(commit)
+def readonly_problems(commit, short, settings):
+    """The violations of one Prosecutor commit, and the test files it added or modified."""
     c_files = [norm(p) for p in git("diff-tree", "--no-commit-id", "-r", "--root", "-z",
                                     "--name-only", "--diff-filter=AM", commit).split("\0") if p]
     c_set = set(c_files)
     problems = []
-    for status, old, new in parse_name_status(git("diff", "--name-status", "-M", "-z", commit, "HEAD")):
-        if status == "M" and old in c_set:
-            problems.append(f"FAIL: {old} was modified after the Prosecutor's commit {short}")
-        elif status == "D" and old in c_set:
+    rows = parse_name_status(git("diff", "--name-status", "-M", "-z", commit, "HEAD"))
+    markers, removed = scan_patch(git("diff", "-U0", "--no-renames", commit, "HEAD"),
+                                  lambda p: is_test_file(p, settings["pattern"]))
+    for status, old, new in rows:
+        if status == "D" and old in c_set:
             problems.append(f"FAIL: {old} was deleted after the Prosecutor's commit {short}")
         elif status[0] == "R" and old in c_set:
             problems.append(f"FAIL: {old} was renamed to {new} after the Prosecutor's commit {short}")
-    patch = git("diff", "-U0", "--no-renames", commit, "HEAD")
-    for path, line_no, label, text in added_marker_lines(patch,
-                                                         lambda p: is_test_file(p, settings["pattern"])):
+        elif status == "M" and old in c_set and old in removed:
+            problems.append(f"FAIL: {old} was modified after the Prosecutor's commit {short}"
+                            " (a line was removed or changed)")
+    for path, line_no, label, text in markers:
         problems.append(f"FAIL: {path}:{line_no} adds a skip marker ({label}): {text}")
+    return c_files, problems
+
+
+def cmd_readonly(args):
+    settings = test_settings(config_for(args))
+    commits = args.tests_commit
+    for commit in commits:
+        if not is_ancestor(commit):
+            raise UsageError(f"tests commit {commit} is not an ancestor of HEAD (or is not a commit)")
+    shorts, unchanged, problems = [], set(), []
+    for commit in commits:
+        short = short_sha(commit)
+        shorts.append(short)
+        c_files, found = readonly_problems(commit, short, settings)
+        unchanged.update(c_files)
+        problems.extend(found)
+    problems = list(dict.fromkeys(problems))
     for problem in problems:
         print(problem)
     if problems:
         return 1
-    print(f"OK: {len(c_files)} test files unchanged since {short}")
+    print(f"OK: {len(unchanged)} test files unchanged since {', '.join(shorts)}")
     return 0
 
 
@@ -449,8 +479,8 @@ def build_parser():
     p.set_defaults(func=cmd_known)
 
     p = sub.add_parser("readonly", help="the Prosecutor's tests are unchanged since their commit")
-    p.add_argument("--tests-commit", required=True, dest="tests_commit",
-                   help="the commit that added the Prosecutor's tests")
+    p.add_argument("--tests-commit", required=True, dest="tests_commit", action="append",
+                   help="a commit that added Prosecutor's tests (repeat for each task)")
     p.add_argument("--config", help=f"config file (default {DEFAULT_CONFIG}, which may be absent)")
     p.set_defaults(func=cmd_readonly)
     return ap

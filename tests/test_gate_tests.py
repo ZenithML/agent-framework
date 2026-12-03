@@ -654,6 +654,66 @@ class ReadonlyTests(Base):
         self.assertIn("FAIL: tests/test_a.py:3 adds a skip marker (.skip(): ", out)
         self.assertEqual(out.count("FAIL:"), 2, out)
 
+    def test_appended_test_after_the_tests_commit_passes(self):
+        # The kill-mutant case: a later commit only adds lines to a Prosecutor file.
+        c = self.prosecutor_commit()
+        self.write("tests/test_a.py", "def test_a():\n    assert 1\n\ndef test_mutant():\n    assert 2\n")
+        self.commit("test: kill mutant")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 0, out)
+        short = self.git("rev-parse", "--short", c).strip()
+        self.assertEqual(out.strip(), f"OK: 1 test files unchanged since {short}")
+
+    def test_skip_added_to_an_existing_test_is_the_only_failure(self):
+        # QA 4: the file is only appended to, so the marker is the sole violation.
+        c = self.prosecutor_commit()
+        self.write("tests/test_a.py", "def test_a():\n    assert 1\n@unittest.skip('later')\ndef test_b():\n    pass\n")
+        self.commit("fix: skip")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py:3 adds a skip marker", out)
+        self.assertEqual(out.count("FAIL:"), 1, out)
+
+    def test_a_file_with_two_removed_lines_is_reported_once(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "a\nb\nc\n")
+        c = self.commit("test: add")
+        self.write("tests/test_a.py", "x\ny\nc\n")
+        self.commit("fix: edit two lines")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.count("was modified after"), 1, out)
+
+    def test_every_tests_commit_is_checked_and_ok_names_them_all(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "a\n")
+        c1 = self.commit("test: add a")
+        self.write("tests/test_b.py", "b\n")
+        c2 = self.commit("test: add b")
+        code, out = self.run_script("readonly", "--tests-commit", c1, "--tests-commit", c2)
+        self.assertEqual(code, 0, out)
+        s1 = self.git("rev-parse", "--short", c1).strip()
+        s2 = self.git("rev-parse", "--short", c2).strip()
+        self.assertEqual(out.strip(), f"OK: 2 test files unchanged since {s1}, {s2}")
+
+    def test_a_violation_against_one_tests_commit_fails_the_run(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "a\n")
+        c1 = self.commit("test: add a")
+        self.write("tests/test_b.py", "b\n")
+        c2 = self.commit("test: add b")
+        self.write("tests/test_a.py", "changed\n")
+        self.commit("fix: edit a")
+        code, out = self.run_script("readonly", "--tests-commit", c1, "--tests-commit", c2)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py was modified after the Prosecutor's commit", out)
+        self.assertEqual(out.count("FAIL:"), 1, out)
+
+    def test_one_foreign_commit_among_several_is_a_usage_error(self):
+        c = self.prosecutor_commit()
+        code, out = self.run_script("readonly", "--tests-commit", c, "--tests-commit", "deadbeef")
+        self.assertEqual(code, 2, out)
+
     def test_explicit_missing_config_is_a_usage_error(self):
         c = self.prosecutor_commit()
         code, out = self.run_script("readonly", "--tests-commit", c, "--config", "nope.json")
