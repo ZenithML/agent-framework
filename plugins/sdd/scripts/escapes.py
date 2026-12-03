@@ -37,6 +37,7 @@ FIX = re.compile(r"^fix(\([^)]*\))?!?: ")
 PR = re.compile(r"\(#(\d+)\)$")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) \d+ \d+")
+C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 
 
 class UsageError(Exception):
@@ -101,19 +102,50 @@ def is_doc(path, docs_root):
 
 # ---------------------------------------------------------------- git
 
-def git(*args):
+def run_git(*args):
     try:
-        r = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8")
+        return subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace")
     except OSError as e:
-        raise UsageError(f"cannot run git: {e}")
+        raise UsageError(f"cannot run git: {e.strerror}")
+
+
+def git(*args):
+    r = run_git(*args)
     if r.returncode != 0:
         raise UsageError(f"git {' '.join(args)} failed: {r.stderr.strip()}")
     return r.stdout
 
 
 def git_ok(*args):
-    r = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8")
-    return r.returncode == 0
+    return run_git(*args).returncode == 0
+
+
+def unquote_path(text):
+    """A path as git writes it in ---/+++ headers: C-style quoted (octal bytes for non-ASCII)
+    when it holds special characters, else as is."""
+    if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+        return text
+    body = text[1:-1]
+    out = bytearray()
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch != "\\" or i + 1 >= len(body):
+            out += ch.encode("utf-8")
+            i += 1
+            continue
+        octal = body[i + 1:i + 4]
+        if len(octal) == 3 and all(c in "01234567" for c in octal):
+            out.append(int(octal, 8))
+            i += 4
+        elif body[i + 1] in C_ESCAPES:
+            out.append(C_ESCAPES[body[i + 1]])
+            i += 2
+        else:
+            out += ch.encode("utf-8")
+            i += 1
+    return out.decode("utf-8", errors="replace")
 
 
 def check_repository(branch):
@@ -124,8 +156,8 @@ def check_repository(branch):
 
 
 def changed_files(parent, sha):
-    out = git("diff", "--no-renames", "--name-only", parent, sha)
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    out = git("diff", "-z", "--no-renames", "--name-only", parent, sha)
+    return [name for name in out.split("\0") if name]
 
 
 def changed_ranges(parent, sha, paths):
@@ -140,7 +172,7 @@ def changed_ranges(parent, sha, paths):
             continue
         if in_header:
             if line.startswith("--- "):
-                old = line[4:].rstrip("\t")
+                old = unquote_path(line[4:].rstrip("\t"))
                 if old == "/dev/null":
                     path = None
                 else:
@@ -174,8 +206,8 @@ def origin_entry(sha, fix_time, max_age, docs_root):
     age = fix_time - int(when)
     if age > max_age * DAY:
         return None
-    names = git("show", "--name-only", "--no-renames", "--format=", sha)
-    spec = any(n.strip().startswith(docs_root + "/specs/") for n in names.splitlines())
+    names = git("show", "-z", "--name-only", "--no-renames", "--format=", sha)
+    spec = any(n.lstrip("\n").startswith(docs_root + "/specs/") for n in names.split("\0"))
     pr = PR.search(subject)
     return {
         "sha": sha,
@@ -287,8 +319,11 @@ def run(args):
         "summary": summarize(escapes),
     }
     out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render_markdown(data), encoding="utf-8")
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(render_markdown(data), encoding="utf-8")
+    except OSError as e:
+        raise UsageError(f"cannot write report {out}: {e.strerror}")
 
     if args.json:
         print(json.dumps(data, indent=2))

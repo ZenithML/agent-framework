@@ -62,9 +62,9 @@ class Base(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", subject, when=when)
         return self.git("rev-parse", "HEAD")
 
-    def run_script(self, *args):
+    def run_script(self, *args, env=None):
         r = subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], cwd=str(self.dir),
-                           capture_output=True, text=True, encoding="utf-8")
+                           capture_output=True, text=True, encoding="utf-8", env=env)
         return r.returncode, r.stdout, r.stderr
 
     def run_json(self, *args):
@@ -283,6 +283,269 @@ class JsonTests(Base):
         self.assertEqual(set(escape), {"sha", "subject", "tags", "origins"})
         self.assertEqual(set(escape["origins"][0]),
                          {"sha", "subject", "pr", "days", "spec"})
+
+
+
+def heading_lines(report):
+    return [line for line in report.splitlines() if line.startswith("## ")]
+
+
+class PathTests(Base):
+    def test_non_ascii_and_quoted_paths_are_traced(self):
+        self.init_repo()
+        origin = self.commit("feat: add e (#6)", {
+            "src/\u00e9.py": python_fn("e", 1),
+            'src/q"x.py': python_fn("q", 1),
+        }, ago(5))
+        self.commit("fix(e): return two", {
+            "src/\u00e9.py": python_fn("e", 2),
+            'src/q"x.py': python_fn("q", 2),
+        }, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(len(data["escapes"]), 1)
+        self.assertEqual([o["sha"] for o in data["escapes"][0]["origins"]], [origin])
+
+    def test_rename_with_edit_blames_the_old_path(self):
+        # A long body keeps git's rename similarity above 50% after the one-line edit.
+        body = "".join(f"line_{i} = {i}\n" for i in range(12))
+        self.init_repo()
+        origin = self.commit("feat: add old (#8)", {"src/old.py": body}, ago(5))
+        self.git("mv", "src/old.py", "src/new.py")
+        self.commit("fix(old): rename and edit one line",
+                    {"src/new.py": body.replace("= 3\n", "= 30\n")}, ago(2))
+        # Precondition: git sees this as a rename, so only --no-renames shows the old path.
+        self.assertTrue(self.git("diff", "-M", "--name-status", "HEAD~1", "HEAD").startswith("R"))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(len(data["escapes"]), 1)
+        self.assertEqual([o["sha"] for o in data["escapes"][0]["origins"]], [origin])
+
+    def test_deleted_file_blames_the_old_path_and_added_file_has_no_origin(self):
+        self.init_repo()
+        origin = self.commit("feat: add d (#2)", {"src/d2.py": python_fn("d", 1)}, ago(5))
+        self.git("rm", "-q", "src/d2.py")
+        self.git("commit", "-q", "-m", "fix(d): remove d2", when=ago(3))
+        self.commit("fix(n): add brand new file", {"src/brand_new.py": python_fn("n", 1)},
+                    ago(2))
+
+        data = self.run_json("--since", "30")
+
+        by_subject = {e["subject"]: e for e in data["escapes"]}
+        self.assertEqual([o["sha"] for o in by_subject["fix(d): remove d2"]["origins"]],
+                         [origin])
+        self.assertEqual(by_subject["fix(n): add brand new file"]["origins"], [])
+
+
+class SubjectTests(Base):
+    def test_only_fix_subjects_with_scope_or_bang_are_traced(self):
+        self.init_repo()
+        files = {f"src/s{i}.py": python_fn("s", 1) for i in range(6)}
+        self.commit("feat: add s (#1)", files, ago(6))
+        subjects = ["fix!: one", "fix(x)!: two", "fixup: a", "fix:x", "Fix: a", "fix(x): three"]
+        for i, subject in enumerate(subjects):
+            self.commit(subject, {f"src/s{i}.py": python_fn("s", 2)}, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(sorted(e["subject"] for e in data["escapes"]),
+                         sorted(["fix!: one", "fix(x)!: two", "fix(x): three"]))
+
+
+class ReportTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.init_repo()
+        self.origin = self.commit("feat: a | b (#4)", {
+            "src/p.py": python_fn("p", 1),
+            "src/q.py": python_fn("q", 1),
+        }, ago(5))
+        self.commit("fix(p): two", {"src/p.py": python_fn("p", 2)}, ago(2))
+        self.commit("fix(q): three", {"src/q.py": python_fn("q", 2)}, ago(2))
+
+    def test_one_section_per_fix_with_tags_and_origin_rows(self):
+        rc, _, err = self.run_script("--since", "30")
+
+        self.assertEqual(rc, 0, err)
+        report = self.report()
+        # git log lists the newer fix first
+        self.assertEqual(heading_lines(report), ["## fix(q): three", "## fix(p): two"])
+        self.assertEqual(report.count("- Tags: no-check"), 2)
+        self.assertIn("| Origin | Subject | PR | Days | Spec |", report)
+        self.assertIn(f"| `{self.origin[:7]}` | feat: a \\| b (#4) | #4 | 3 | no |", report)
+
+    def test_origin_without_pr_has_null_in_json_and_empty_cell_in_report(self):
+        self.git("checkout", "-q", "--orphan", "nopr")
+        self.git("rm", "-rfq", ".")
+        origin = self.commit("feat: no pr", {"src/n.py": python_fn("n", 1)}, ago(5))
+        self.commit("fix(n): two", {"src/n.py": python_fn("n", 2)}, ago(2))
+
+        data = self.run_json("--since", "30", "--branch", "nopr")
+
+        entry = [e for e in data["escapes"] if e["subject"] == "fix(n): two"][0]
+        self.assertIsNone(entry["origins"][0]["pr"])
+        self.assertEqual(entry["origins"][0]["sha"], origin)
+        rc, _, err = self.run_script("--since", "30", "--branch", "nopr")
+        self.assertEqual(rc, 0, err)
+        self.assertIn(f"| `{origin[:7]}` | feat: no pr |  | 3 | no |", self.report())
+
+    def test_unwritable_report_path_exits_2(self):
+        self.write("blocker", "not a directory\n")
+
+        rc, _, err = self.run_script("--out", "blocker/escapes.md")
+
+        self.assertEqual(rc, 2)
+        self.assertTrue(err.strip())
+
+
+class ConfigTests(Base):
+    def config(self, obj, path=".claude/sdd/config.json"):
+        self.write(path, json.dumps(obj) if not isinstance(obj, str) else obj)
+
+    def test_custom_docs_root_drives_exclusion_tags_and_spec(self):
+        self.init_repo()
+        self.config({"docs": {"root": "documentation"}})
+        origin = self.commit("feat: add d (#2)", {
+            "src/d.py": python_fn("d", 1),
+            "documentation/specs/d/requirements.md": "# d\n",
+            "docs/old.md": "old\n",
+        }, ago(6))
+        self.commit("fix(d): two", {
+            "src/d.py": python_fn("d", 2),
+            "documentation/specs/d/design.md": "# design\n",
+        }, ago(4))
+        self.commit("fix: touch docs dir", {"docs/old.md": "new\n"}, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        by_subject = {e["subject"]: e for e in data["escapes"]}
+        self.assertEqual(set(by_subject), {"fix(d): two", "fix: touch docs dir"})
+        self.assertEqual(by_subject["fix(d): two"]["tags"], ["changes-spec"])
+        self.assertEqual(by_subject["fix: touch docs dir"]["tags"], ["no-check"])
+        self.assertEqual(by_subject["fix(d): two"]["origins"][0]["sha"], origin)
+        self.assertTrue(by_subject["fix(d): two"]["origins"][0]["spec"])
+
+    def test_main_branch_from_config_is_the_default(self):
+        self.git("init", "-q", "-b", "trunk")
+        self.config({"branching": {"mainBranch": "trunk"}})
+        self.commit("feat: add x (#1)", {"src/x.py": python_fn("x", 1)}, ago(5))
+        self.commit("fix(x): two", {"src/x.py": python_fn("x", 2)}, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(data["branch"], "trunk")
+        self.assertEqual(len(data["escapes"]), 1)
+
+    def test_test_file_pattern_from_config(self):
+        self.init_repo()
+        self.config({"test": {"filePattern": "spec/**"}})
+        self.commit("feat: add t (#1)", {
+            "src/t.py": python_fn("t", 1),
+            "tests/test_t.py": "x\n",
+        }, ago(6))
+        self.commit("fix(t): return two", {
+            "src/t.py": python_fn("t", 2),
+            "spec/t_spec.rb": "spec\n",
+        }, ago(4))
+        self.commit("fix: edit tests dir", {"tests/test_t.py": "y\n"}, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        by_subject = {e["subject"]: e for e in data["escapes"]}
+        self.assertEqual(by_subject["fix(t): return two"]["tags"], ["adds-test"])
+        self.assertIn("fix: edit tests dir", by_subject)
+        self.assertEqual(by_subject["fix: edit tests dir"]["tags"], ["no-check"])
+
+    def test_readme_only_fix_is_left_out(self):
+        self.init_repo()
+        self.commit("feat: add r (#1)", {"src/r.py": python_fn("r", 1)}, ago(5))
+        self.commit("fix: readme", {"README.md": "readme\n"}, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(data["escapes"], [])
+
+    def test_missing_config_file_means_defaults(self):
+        self.init_repo()
+        self.commit("feat: add x (#1)", {"src/x.py": python_fn("x", 1)}, ago(5))
+        self.commit("fix(x): two", {"src/x.py": python_fn("x", 2)}, ago(2))
+
+        rc, _, err = self.run_script("--config", "nope.json", "--since", "30")
+
+        self.assertEqual(rc, 0, err)
+
+    def test_invalid_config_exits_2(self):
+        self.init_repo()
+        cases = {"invalid": "{not json", "non-object": "[]", "unreadable": None}
+        for name, text in cases.items():
+            with self.subTest(name):
+                if text is None:
+                    (self.dir / ".claude/sdd/config.json").mkdir(parents=True, exist_ok=True)
+                else:
+                    self.config(text)
+                rc, _, err = self.run_script("--since", "30")
+                self.assertEqual(rc, 2, err)
+                self.assertTrue(err.strip())
+                if text is None:
+                    (self.dir / ".claude/sdd/config.json").rmdir()
+                else:
+                    (self.dir / ".claude/sdd/config.json").unlink()
+
+
+class EdgeTests(Base):
+    def test_several_lines_and_files_from_one_origin_are_listed_once(self):
+        self.init_repo()
+        origin = self.commit("feat: add m (#9)", {
+            "src/m.py": "a = 1\nb = 2\nc = 3\n",
+            "src/n.py": "n = 1\n",
+        }, ago(6))
+        self.commit("fix(m): change lines", {
+            "src/m.py": "a = 9\nb = 2\nc = 9\n",
+            "src/n.py": "n = 9\n",
+        }, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        origins = data["escapes"][0]["origins"]
+        self.assertEqual([o["sha"] for o in origins], [origin])
+
+    def test_fix_with_adds_test_and_changes_spec_has_both_tags(self):
+        self.init_repo()
+        self.commit("feat: add m (#9)", {"src/m.py": python_fn("m", 1)}, ago(6))
+        self.commit("fix(m): two", {
+            "src/m.py": python_fn("m", 2),
+            "tests/test_m.py": "def test_m():\n    pass\n",
+            "docs/specs/m/design.md": "# design\n",
+        }, ago(2))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(data["escapes"][0]["tags"], ["adds-test", "changes-spec"])
+
+    def test_origin_exactly_at_max_age_is_kept(self):
+        self.init_repo()
+        origin = self.commit("feat: add x (#1)", {"src/x.py": python_fn("x", 1)}, ago(3))
+        self.commit("fix(x): two", {"src/x.py": python_fn("x", 2)}, ago(2))
+
+        data = self.run_json("--since", "30", "--max-age", "1")
+
+        origin_entry = data["escapes"][0]["origins"][0]
+        self.assertEqual(origin_entry["sha"], origin)
+        self.assertEqual(origin_entry["days"], 1)
+
+
+class GitErrorTests(Base):
+    def test_missing_git_exits_2(self):
+        empty = self.dir / "empty-bin"
+        empty.mkdir()
+        env = dict(os.environ, PATH=str(empty))
+
+        rc, _, err = self.run_script("--since", "30", env=env)
+
+        self.assertEqual(rc, 2)
+        self.assertIn("git", err)
 
 
 if __name__ == "__main__":
