@@ -579,6 +579,44 @@ class StoreAndLockTests(RepoCase):
         self.assertEqual(sorted(e["exit"] for e in self.ledger()["entries"]), list(range(20)))
 
 
+class EffectiveProfileTests(RepoCase):
+    """VI-3.5: the check uses the stronger of --profile and the latest readiness profile."""
+
+    def record_readiness(self, profile):
+        r = self.record("readiness", "ran", "0", "--profile", profile)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_explicit_fast_does_not_weaken_a_recorded_standard_run(self):
+        self.record_readiness("standard")
+        self.record_ok("test", "review")
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertTrue(any(line.startswith("FAIL: design:") for line in self.fail_lines(r)),
+                        r.stdout)
+
+    def test_explicit_fast_does_not_weaken_a_recorded_strict_run(self):
+        self.record_readiness("strict")
+        self.record_ok("test", "review", *STANDARD_EXTRA)
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertTrue(any(line.startswith("FAIL: mutation:") for line in self.fail_lines(r)),
+                        r.stdout)
+
+    def test_recorded_fast_does_not_weaken_an_explicit_strict_check(self):
+        self.record_readiness("fast")
+        self.record_ok("test", "review", *STANDARD_EXTRA)
+        r = self.check("--profile", "strict")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertTrue(any(line.startswith("FAIL: mutation:") for line in self.fail_lines(r)),
+                        r.stdout)
+
+    def test_recorded_standard_with_explicit_standard_passes_when_complete(self):
+        self.record_readiness("standard")
+        self.record_ok("test", "review", *STANDARD_EXTRA)
+        r = self.check("--profile", "standard")
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
 class ScriptTests(RepoCase):
     def test_script_has_python_shebang_and_docstring_with_exit_codes(self):
         self.assertTrue(SCRIPT.read_text(encoding="utf-8").startswith("#!/usr/bin/env python3"))

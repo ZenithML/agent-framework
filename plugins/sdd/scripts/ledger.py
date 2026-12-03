@@ -45,6 +45,7 @@ FAST = ("test", "review")
 STANDARD = FAST + ("design", "tests-ran", "critique", "qa", "explore", "proof")
 STRICT = STANDARD + ("mutation", "tests-readonly")
 REQUIRED = {"fast": FAST, "standard": STANDARD, "strict": STRICT}
+PROFILE_ORDER = ("fast", "standard", "strict")
 DEFAULT_LEDGER = ".review/ledger.json"
 DEFAULT_CONFIG = ".claude/sdd/config.json"
 DEFAULT_DOCS_ROOT = "docs"
@@ -360,11 +361,11 @@ def cmd_check(args):
         entries = load_entries(Path(args.ledger or DEFAULT_LEDGER))
     latest = latest_by_stage(entries)
 
-    readiness_profile = latest.get("readiness", {}).get("profile")
-    if args.profile:
-        required = list(REQUIRED[args.profile])
-    elif readiness_profile in REQUIRED:
-        required = list(REQUIRED[readiness_profile])
+    # The stronger of --profile and the recorded readiness profile, so neither can weaken the check.
+    recorded = latest.get("readiness", {}).get("profile")
+    known = [p for p in (args.profile, recorded) if p in REQUIRED]
+    if known:
+        required = list(REQUIRED[max(known, key=PROFILE_ORDER.index)])
     else:  # no profile to read: leaving it out must not weaken the check
         required = ["readiness", *STANDARD]
     if "readiness" in latest and "readiness" not in required:
