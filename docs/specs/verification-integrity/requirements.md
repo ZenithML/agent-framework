@@ -222,7 +222,8 @@ by a script, and a second opinion from another model family when I ask for one.
 - **VI-4.2** Then it also fails once for each line added in `C..HEAD` to a test file that matches a
   skip marker: `.skip(`, `xit(`, `xdescribe(`, `xtest(`, `@pytest.mark.skip`, `pytest.skip(`,
   `@unittest.skip`, `.skipTest(`, `t.Skip(`, `@Disabled`, `@Ignore`, `#[ignore]`. A marker matches
-  as a substring, so `@unittest.skipIf` and `@pytest.mark.skipif` count.
+  as a substring, so `@unittest.skipIf` and `@pytest.mark.skipif` count, except `@Disabled` and
+  `@Ignore`, which match only as whole annotations (so `@IgnoreRest` does not count).
 - **VI-4.3** Given C is not an ancestor of HEAD, Then it exits 2. Given no violations, Then it
   prints `OK: <n> test files unchanged since <short C>` and exits 0.
 - **VI-4.4 (pipeline)** Under `strict`, the ship runbook runs `readonly` after each Defender and
