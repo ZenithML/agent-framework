@@ -572,8 +572,8 @@ is checked against the whole final diff. Every other stage is recorded again at 
    record them. Appended regression tests pass this check. Where skipped, record the skip again.
 4. `test`: run `<TEST_CMD>` at HEAD and record it, with the known-failures rule when it is red.
 5. `review`: if a code commit came after the last `review` record, the review is stale. Run the verification
-   pass on the new commits: copy `.review/findings.json` to `.review/pass-prev.json`, run `/sdd:review-diff --verify`
-   (no `--second-opinion`), then `gate-review.py .review/findings.json --previous .review/pass-prev.json --final`,
+   pass on the new commits. Keep the last audit pass as `.review/pass1.json` (copy `.review/findings.json` there only when its `pass_mode` is `audit`; after an earlier verification pass, `.review/pass1.json` already holds it, and `gate-review.py` accepts only an audit pass as `--previous`). Run `/sdd:review-diff --verify`
+   (no `--second-opinion`), then `gate-review.py .review/findings.json --previous .review/pass1.json --final`,
    and record `review` at the new HEAD with that gate's exit code. A failed gate is recorded failed, and the run
    escalates. If no code commit came after the last `review` record, the record stands.
 6. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py check --profile <profile>` from the repo root.
