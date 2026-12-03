@@ -527,7 +527,7 @@ class ListTests(ProofTestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         rows = [line for line in r.stdout.splitlines() if line.startswith("|")]
         self.assertGreaterEqual(len(rows), 4)  # header, separator, two entries
-        self.assertEqual(rows[0], "| Scenario | Kind | Phase | Bug | File | Note |")
+        self.assertEqual(rows[0], "| Scenario | Kind | Phase | Bug | File | Commit | Note |")
         self.assertIn("Add an item", r.stdout)
         self.assertIn("Remove an item", r.stdout)
 
@@ -552,6 +552,56 @@ class ListTests(ProofTestCase):
             with self.subTest(args=args):
                 r = run(args, self.root)
                 self.assertEqual(r.stdout.splitlines()[0], "Proof skipped: docs only")
+
+
+class HeadTests(ProofTestCase):
+    """VI-3.3: each new entry records the commit it was made on (empty outside git)."""
+
+    def git(self, *args):
+        r = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def commit(self, message):
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+                 "commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def test_add_records_head_of_the_repository(self):
+        self.git("init", "-q")
+        head = self.commit("init")
+        self.add()
+        self.assertEqual(read_manifest(self.root)["entries"][0]["head"], head)
+
+    def test_head_follows_new_commits(self):
+        self.git("init", "-q")
+        self.commit("init")
+        self.add(scenario="First")
+        second = self.commit("second")
+        self.add(scenario="Second")
+        heads = [e["head"] for e in read_manifest(self.root)["entries"]]
+        self.assertEqual(heads[1], second)
+        self.assertNotEqual(heads[0], heads[1])
+
+    def test_add_outside_git_records_empty_head(self):
+        self.add()
+        self.assertEqual(read_manifest(self.root)["entries"][0]["head"], "")
+
+    def test_list_md_commit_column_shows_first_seven_characters(self):
+        self.git("init", "-q")
+        head = self.commit("init")
+        self.add()
+        md = run(["list", "--md"], self.root).stdout
+        rows = [line for line in md.splitlines() if line.startswith("|")]
+        self.assertIn("Commit", rows[0])
+        self.assertIn(f" {head[:7]} ", rows[2])
+        self.assertNotIn(head, md)
+
+    def test_list_md_commit_column_is_blank_for_entries_without_head(self):
+        write_manifest(self.root, manifest(entry("P001")))
+        md = run(["list", "--md"], self.root).stdout
+        rows = [line for line in md.splitlines() if line.startswith("|")]
+        self.assertEqual(rows[2].count("|"), rows[0].count("|"))
 
 
 class ConcurrencyTests(ProofTestCase):
