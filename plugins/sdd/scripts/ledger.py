@@ -265,10 +265,10 @@ def is_doc(path, docs_root):
 
 
 def docs_only_change(from_sha, to_sha, docs_root):
-    rc, out = git("diff", "--name-only", "--no-renames", from_sha, to_sha)
+    rc, out = git("diff", "-z", "--name-only", "--no-renames", from_sha, to_sha)
     if rc != 0:
         return False
-    return all(is_doc(f, docs_root) for f in out.splitlines() if f)
+    return all(is_doc(f, docs_root) for f in out.split("\0") if f)  # -z: names are not quoted
 
 
 def is_ancestor(sha, head):
@@ -316,6 +316,18 @@ def stage_problem(stage, e, head, docs_root, review_problem):
     return None
 
 
+def well_formed_row(r):
+    """Each decoded field has the type check relies on; anything else is malformed (exit 2)."""
+    exit_code = r.get("x")
+    return (isinstance(r.get("s"), str)
+            and r.get("t") in STATUSES
+            and (exit_code is None or (isinstance(exit_code, int) and not isinstance(exit_code, bool)))
+            and (r.get("h") is None or isinstance(r.get("h"), str))
+            and isinstance(r.get("d"), bool)
+            and (r.get("r") is None or isinstance(r.get("r"), str))
+            and (r.get("p") is None or (isinstance(r.get("p"), str) and r.get("p") in REQUIRED)))
+
+
 def entries_from_body(path):
     """Entries decoded from the embedded line of a PR body, or None when there is no such line."""
     try:
@@ -342,7 +354,7 @@ def entries_from_body(path):
         raise UsageError("the sdd-ledger line in the PR body is not a version 1 payload")
     entries = []
     for r in rows:
-        if not (isinstance(r, dict) and isinstance(r.get("s"), str)):
+        if not (isinstance(r, dict) and well_formed_row(r)):
             raise UsageError("the sdd-ledger line in the PR body has a malformed entry")
         entries.append({"stage": r["s"], "status": r.get("t"), "exit": r.get("x"),
                         "head": r.get("h"), "dirty": r.get("d"), "reason": r.get("r"),
@@ -378,6 +390,7 @@ def cmd_check(args):
 
     # The stronger of --profile and the recorded readiness profile, so neither can weaken the check.
     recorded = latest.get("readiness", {}).get("profile")
+    recorded = recorded if isinstance(recorded, str) else None
     known = [p for p in (args.profile, recorded) if p in REQUIRED]
     if known:
         required = list(REQUIRED[max(known, key=PROFILE_ORDER.index)])

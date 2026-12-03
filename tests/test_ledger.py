@@ -677,6 +677,66 @@ class PerTaskStageTests(RepoCase):
         self.assertEqual(r.returncode, 0, r.stdout)
 
 
+class NonAsciiPathTests(RepoCase):
+    """VI-3.5: documentation is matched on the real path, not git's C-quoted form."""
+
+    def test_non_ascii_docs_file_is_documentation(self):
+        self.commit("docs/r\u00e9sum\u00e9.md", "a\n", message="docs: seed")
+        self.record_ok("test", "review")
+        self.commit("docs/r\u00e9sum\u00e9.md", "b\n", message="docs: edit")
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_non_ascii_code_file_is_still_code(self):
+        self.record_ok("test", "review")
+        self.commit("src/caf\u00e9.py", message="feat: code")
+        r = self.check("--profile", "fast")
+        self.assertEqual(r.returncode, 1, r.stdout)
+
+
+class MalformedPayloadTests(RepoCase):
+    """A decoded PR-body payload with a wrong-typed or unknown field is a usage error (exit 2),
+    never a traceback."""
+
+    def payload_body(self, **override):
+        row = {"s": "test", "t": "ran", "x": 0, "h": self.head(), "d": False, "r": None, "p": None}
+        row.update(override)
+        review = {"s": "review", "t": "ran", "x": 0, "h": self.head(), "d": False, "r": None,
+                  "p": None}
+        encoded = base64.b64encode(json.dumps({"v": 1, "e": [row, review]},
+                                              separators=(",", ":")).encode("utf-8")).decode()
+        return f"## Verification\n\n<!-- sdd-ledger:v1:{encoded} -->\n"
+
+    def run_body(self, body):
+        f = Path(self._tmp.name) / "payload.md"
+        f.write_text(body, encoding="utf-8")
+        return self.check("--profile", "fast", "--from-body", str(f))
+
+    def test_well_formed_payload_passes(self):
+        r = self.run_body(self.payload_body())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_wrong_or_unknown_fields_are_usage_errors(self):
+        bad = {
+            "profile list": {"p": ["fast"]},
+            "profile object": {"p": {"name": "fast"}},
+            "profile unknown": {"p": "turbo"},
+            "status list": {"t": ["ran"]},
+            "status unknown": {"t": "maybe"},
+            "exit string": {"x": "0"},
+            "exit bool": {"x": True},
+            "head list": {"h": ["abc"]},
+            "dirty string": {"d": "no"},
+            "reason list": {"r": ["why"]},
+            "stage number": {"s": 3},
+        }
+        for name, override in bad.items():
+            with self.subTest(case=name):
+                r = self.run_body(self.payload_body(**override))
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+
+
 class ScriptTests(RepoCase):
     def test_script_has_python_shebang_and_docstring_with_exit_codes(self):
         self.assertTrue(SCRIPT.read_text(encoding="utf-8").startswith("#!/usr/bin/env python3"))
