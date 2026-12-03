@@ -12,7 +12,7 @@ description: >
 
 `--verify` selects the verification pass (see [Pass modes](#pass-modes)); without it the review
 is the audit pass. `--second-opinion` adds a second reviewer after the pass (Step 4b). The second
-opinion runs under `strict` or with `--second-opinion`; the ship runbook passes the flag under `strict`.
+opinion runs under `strict` or with `--second-opinion`; the ship runbook passes the flag under `strict`. It runs on the audit pass only: a `--verify` pass does not run it, and the script prints `SKIPPED: second opinion runs on the audit pass only` for a verification file.
 
 A read-only review of the change in the current worktree, written for the owner of the change to
 read before the change goes public. It works the same for any agent that can run `git` and write
@@ -123,7 +123,7 @@ Create `.review/` with a `.gitignore` containing `*`, then write `.review/findin
 
 ## Step 4b: Second opinion (`strict` or `--second-opinion`)
 
-Run this after Step 4 when the second opinion is on. It is a second reviewer from another model
+Run this after Step 4 when the second opinion is on and the pass is `audit`. A `--verify` pass skips it: `second-opinion.py` prints `SKIPPED: second opinion runs on the audit pass only` for a verification file and changes nothing. It is a second reviewer from another model
 family, configured by `review.secondOpinion` in `.claude/sdd/config.json`.
 
 1. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/second-opinion.py run --base <base>`, with `<base>` the

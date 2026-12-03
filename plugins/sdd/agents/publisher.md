@@ -151,7 +151,7 @@ For UI changes: put before/after screenshots under After, or note there that the
 
 ### 4. Run `/create-pr` with the description
 
-Pass the drafted description to `/create-pr`. The skill handles: branch push, base branch selection, and PR creation.
+Pass the drafted description to `/create-pr`. The skill handles: branch push, base branch selection, and PR creation. On an update it rewrites the Verification section before the push (its Step 3), so the `synchronize` event carries the current ledger.
 
 ### 5. Monitor CI
 
@@ -169,7 +169,7 @@ Wait for all checks to complete.
 **A check fails:**
 1. Fetch the failure log: `gh run view <run-id> --log-failed`
 2. Analyze the failure. A failing test, build error or lint error is a code issue. An infrastructure failure (no test ran: runner or job lost, stuck or cancelled, registry unreachable; GitHub Actions or GitLab CI) is not.
-3. If it's a code issue: hand off to the orchestrator (the `/ship` session) with failure details for executor routing. At most three CI_FAIL fix rounds per PR, then escalate (same definition of a round as create-pr Step 9). A failing test is never re-run to green.
+3. If it's a code issue: hand off to the orchestrator (the `/ship` session) with failure details for executor routing. At most three CI_FAIL fix rounds per PR, then escalate (same definition of a round as create-pr Step 9). A failing test is never re-run to green. After the fix, the ship runbook's Ledger refresh runs again before the push, so CI's ledger check sees the new HEAD.
 4. If it's an infrastructure failure: re-run once and re-poll. A second failure escalates.
 5. If the cause is unclear, or the re-run fails again: escalate to user with run ID, log excerpt, and diagnosis
 

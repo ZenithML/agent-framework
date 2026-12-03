@@ -212,22 +212,28 @@ re-checks that line against the pull request's head commit. A repository that in
 as a flat copy adds this job; the script is `.claude/scripts/ledger.py`:
 
 ```yaml
-ledger:
-  runs-on: ubuntu-latest
-  steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: 0   # the ledger's commits must exist in the clone
-    - uses: actions/setup-python@v5
-      with:
-        python-version: "3.12"
-    - name: Verification ledger
-      run: python3 .claude/scripts/ledger.py check --from-body "$GITHUB_EVENT_PATH" --head ${{ github.event.pull_request.head.sha }}
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the ledger's commits must exist in the clone
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verification ledger
+        run: python3 .claude/scripts/ledger.py check --from-body "$GITHUB_EVENT_PATH" --head ${{ github.event.pull_request.head.sha }}
 ```
 
-Trigger the job on `pull_request` (the default types). Add `types: [opened, synchronize, reopened, edited]`
-if the body is rewritten after the push, because the event payload carries the body as it was when
-the event fired; `edited` makes the job run again on that rewrite.
+The job runs on `pull_request` with these four types, not the defaults. The check reads the PR body, and the
+event payload carries the body as it was when the event fired. A push fires `synchronize`, and `create-pr`
+rewrites the body before an update push, so the body names that push's HEAD. A body rewrite that is not a
+push fires `edited`. The default types (`opened`, `synchronize`, `reopened`) leave out `edited`, so a body
+rewrite alone would never be checked; list `edited` as shown.
 
 A plugin install has no `.claude/scripts/` directory. Point the step at a copy of `ledger.py`; the
 script is one standard-library file, so vendoring it is enough. `ledger.py check --help` lists the
@@ -235,14 +241,20 @@ flags (`--from-body`, `--head`, `--profile`, `--ledger`).
 
 The job fails with one `FAIL:` line per stage, the first reason only:
 
-| Message | Why | What to do |
+| Message (printed as `FAIL: <stage>: <message>`) | Why | What to do |
 |---|---|---|
 | `no sdd-ledger line in the PR body` | The body was not written by the pipeline, or was edited by hand | Run `ledger.py render` and paste its output unchanged |
-| `<stage>: missing` | A required stage was never recorded | Run that stage, or record it as `skipped` with a reason |
-| `<stage>: failed` or a non-zero exit | The stage ran and failed, or the run was refused (for example a `strict` readiness exit 1) | Fix the failure and rerun the stage |
-| `<stage>: dirty` | The stage was recorded with uncommitted changes, so its result is not tied to a commit | Commit, then rerun the stage |
-| `<stage>: commit <sha> not found; fetch full history (fetch-depth: 0)` | The clone is shallow | Set `fetch-depth: 0` |
-| `<stage>: stale` | The stage ran at another commit, and the change since is not documentation-only | Rerun the stage at the head commit |
+| `missing: no entry recorded` | A required stage was never recorded | Run that stage, or record it as `skipped` with a reason |
+| `failed` or `failed (exit N)` | The stage ran and failed, or a run was refused (for example a `strict` readiness exit 1) | Fix the failure and rerun the stage |
+| `ran with no exit code` | A `ran` entry has no exit code | Record the stage again with `--exit` |
+| `skipped without a reason` | A `skipped` entry has no reason | Record the stage again with `--reason` |
+| `recorded on a dirty tree` | The stage was recorded with uncommitted changes, so it is not tied to a commit | Commit, then record the stage again |
+| `no commit recorded` | The entry has no commit | Record the stage again |
+| `commit <sha> not found; fetch full history (fetch-depth: 0)` | The clone is shallow | Set `fetch-depth: 0` |
+| `stale: recorded at <sha>, not an ancestor of <head>` | A per-task stage was recorded on a commit that is not in the head's history | Rerun the stage at the head commit |
+| `stale: review is not fresh at <head>` | A per-task stage is fine, but `review` is not recorded at the head | Run the verification pass and record `review` at the head |
+| `stale: recorded at <sha>, the change to <head> is not documentation-only` | Code changed after the stage ran | Rerun the stage at the head commit |
+| `unknown status` | A hand-edited entry has a status other than `ran`, `skipped` or `failed` | Record the stage again |
 
 Required stages come from the profile. `fast` needs `test` and `review`; `standard` adds `design`,
 `tests-ran`, `critique`, `qa`, `explore` and `proof`; `strict` adds `mutation` and `tests-readonly`.

@@ -331,15 +331,17 @@ disagreement survives one round, treat it as a `DESIGN_GAP` and route to the pla
 dispute round per task; the Defender never resolves a dispute by editing tests.
 
 **Readonly gate (`strict`).** Run it after each Defender and kill-mutant commit (3c), from the repo
-root, with the commit the Prosecutor made for this task:
+root, with that task's Prosecutor commit:
 ```
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py readonly --tests-commit <Prosecutor commit>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py readonly --tests-commit <Prosecutor commit of this task>
 ```
-Exit 0 passes: record `ledger.py record --stage tests-readonly --status ran --exit 0`. Exit 1 lists the
-test files or skip markers that changed: send the `FAIL:` lines back to the executor. Under this gate,
-exit 1 goes back to the executor once, then escalate, recording `--status failed --exit 1 --reason
-"<FAIL line>"`. Exit 2 means the commit is not an ancestor of HEAD or git failed: stop and escalate,
-recording `--status failed --exit 2 --reason "<message>"`.
+`--tests-commit` repeats, one per task's Prosecutor commit. The gate fails on a Prosecutor test file that
+was deleted or renamed, or that had a line removed or changed, and on a skip marker in an added line. A
+modification that only adds lines passes, so a kill-mutant test or a regression test appended later
+passes. Record it as `ledger.py record --stage tests-readonly --status ran --exit 0` on exit 0. Exit 1
+lists what changed: send the `FAIL:` lines back to the executor once, then escalate, recording
+`--status failed --exit 1 --reason "<FAIL line>"`. Exit 2 means a commit is not an ancestor of HEAD or git
+failed: stop and escalate, recording `--status failed --exit 2 --reason "<message>"`.
 
 ### 3c. Mutation Testing Gate (`strict`, or `--mutate`)
 
@@ -526,7 +528,7 @@ because review-diff reads the committed change.
 1. **Pass 1.** Run `/sdd:review-diff` (read-only; it writes `.review/findings.json`). Under `strict`, run
    `/sdd:review-diff --second-opinion` instead: the skill then runs a second reviewer after its own pass and
    records `review-second` (`ledger.py record --stage review-second`) as ran or skipped with the printed
-   reason, or as failed on exit 2. Then:
+   reason, or as failed on exit 2. The second opinion runs on the audit pass only, never on pass 2. Then:
    ```
    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py .review/findings.json
    ```
@@ -541,7 +543,7 @@ because review-diff reads the committed change.
    `high` finding, spawn `executor` (`mode: full`) with the finding's file, line, failure scenario
    and reproduction only: it turns the reproduction into a failing test, fixes the code, and
    commits. Do not pass the review transcript or other findings.
-4. **Pass 2.** Run `/sdd:review-diff --verify`, then:
+4. **Pass 2.** Run `/sdd:review-diff --verify` (no `--second-opinion`: the second opinion runs on the audit pass only), then:
    ```
    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py .review/findings.json --previous .review/pass1.json --final
    ```
@@ -555,21 +557,25 @@ because review-diff reads the committed change.
 ## Ledger refresh
 
 Runs after the last fix commit of Stage 4c, or straight after Stage 4c when there was none, and before
-Stage 5. It makes the ledger fresh at the final HEAD, so `ledger.py check` can pass. The per-task stages
+Stage 5. It makes the ledger fresh at the final HEAD, so `ledger.py check` can pass. It runs again after
+any later code commit: a create-pr 2d fix or a CI_FAIL fix (see CI_FAIL in Stage 5). The per-task stages
 (`tests-ran`, `critique`, `qa`, `explore`) stay as recorded: each passed on its own commit, and `review`
-reads the whole final diff. Every other stage is recorded again at HEAD:
+is checked against the whole final diff. Every other stage is recorded again at HEAD:
 
 1. `readiness`: run `gate-readiness.py --profile <profile>` and record it.
 2. `design`, `boundaries`, `mutation`, `proof` and `lint`: where the stage ran earlier in this run, run its
    command again at HEAD (`gate-design.py`, `gate-boundaries.py`, `<MUTATE_CMD>` on the changed files,
    `proof.py check`, `<LINT_CMD>`) and record the result. Where it was skipped, record the skip again with
    the same reason.
-3. `tests-listed` and `tests-readonly` (strict): run `gate-tests.py listed` and
-   `gate-tests.py readonly --tests-commit <Prosecutor commit>` again and record them. Where skipped, record
-   the skip again.
+3. `tests-listed` and `tests-readonly` (strict): run `gate-tests.py listed`, and run
+   `gate-tests.py readonly --tests-commit C1 --tests-commit C2 ...` with every task's Prosecutor commit, then
+   record them. Appended regression tests pass this check. Where skipped, record the skip again.
 4. `test`: run `<TEST_CMD>` at HEAD and record it, with the known-failures rule when it is red.
-5. `review`: if a code commit came after the last `review` record, the review is stale: return to Stage 4c,
-   run pass 2 again, and come back here.
+5. `review`: if a code commit came after the last `review` record, the review is stale. Run the verification
+   pass on the new commits: copy `.review/findings.json` to `.review/pass-prev.json`, run `/sdd:review-diff --verify`
+   (no `--second-opinion`), then `gate-review.py .review/findings.json --previous .review/pass-prev.json --final`,
+   and record `review` at the new HEAD with that gate's exit code. A failed gate is recorded failed, and the run
+   escalates. If no code commit came after the last `review` record, the record stands.
 6. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py check --profile <profile>` from the repo root.
    Exit 0 goes on to Stage 5. Any other exit stops the run: tell the user which `FAIL:` lines remain (or
    which setup problem exit 2 names), and do not publish.
@@ -607,7 +613,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/agents/publisher.md` yourself with the inputs belo
 }
 ```
 
-**If CI_FAIL (code issue):** route to executor for fixes, then re-run the publish stage. At most three code fix rounds per PR; after the third, escalate. publisher.md
+**If CI_FAIL (code issue):** route to executor for fixes. A fix is a code commit after the Ledger refresh, so before the push the Ledger refresh runs again (its step 5 runs the verification pass on the fix and re-records `review` at the new HEAD), then `ledger.py check --profile <profile>`, and only then the publish stage is re-run and pushes. Without this, CI's ledger check fails on the stale entries. At most three code fix rounds per PR; after the third, escalate. publisher.md
 hands a code failure to the orchestrator, which is this session; it routes the failure to the
 executor itself.
 
@@ -716,6 +722,7 @@ LEDGER_REFRESH  → review stale (code after last review) → REVIEWING (pass 2)
 
 PUBLISHING       → SUCCESS           → DONE
                  → CI_FAIL (code, round < 3) → IMPLEMENTATION(fix) → PUBLISHING
+                 → CI_FAIL (code, round < 3) fix committed → LEDGER_REFRESH → PUBLISHING
                  → CI_FAIL (code, round = 3) → ESCALATION
                  → CI_FAIL (infrastructure) → re-run once → DONE | ESCALATION
 ```

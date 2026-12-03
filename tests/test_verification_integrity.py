@@ -163,6 +163,7 @@ class RunbookStageZeroAndLedgerTests(unittest.TestCase):
             "READONLY (strict) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)",
             "READONLY (strict) → exit 2 → ESCALATION (setup problem)",
             "LEDGER_REFRESH → check exit 0 → PUBLISHING",
+            "→ CI_FAIL (code, round < 3) fix committed → LEDGER_REFRESH → PUBLISHING",
             "LEDGER_REFRESH → check exit 1 or 2 → ESCALATION (do not publish)",
         ]:
             with self.subTest(needle=needle):
@@ -210,11 +211,13 @@ class RunbookTestGateTests(unittest.TestCase):
     def test_readonly_gate_under_strict(self):
         readonly = flat(section(self.raw, "**Readonly gate (`strict`).**", "### 3c. Mutation"))
         for needle in [
-            "Run it after each Defender and kill-mutant commit (3c), from the repo root",
-            "gate-tests.py readonly --tests-commit <Prosecutor commit>",
-            "ledger.py record --stage tests-readonly --status ran --exit 0",
-            "exit 1 goes back to the executor once, then escalate",
-            "Exit 2 means the commit is not an ancestor of HEAD or git failed: stop and escalate",
+            "Run it after each Defender and kill-mutant commit (3c), from the repo root, with that task's Prosecutor commit",
+            "gate-tests.py readonly --tests-commit <Prosecutor commit of this task>",
+            "`--tests-commit` repeats, one per task's Prosecutor commit",
+            "A modification that only adds lines passes, so a kill-mutant test or a regression test appended later passes",
+            "Record it as `ledger.py record --stage tests-readonly --status ran --exit 0` on exit 0",
+            "send the `FAIL:` lines back to the executor once, then escalate",
+            "Exit 2 means a commit is not an ancestor of HEAD or git failed: stop and escalate",
         ]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, readonly)
@@ -233,6 +236,8 @@ class RunbookTestGateTests(unittest.TestCase):
             "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py .review/findings.json --previous .review/pass1.json --final",
             "Record `review` again with this gate's exit code, so the latest `review` entry is the final verdict.",
             "go to the Ledger refresh, then Stage 5",
+            "The second opinion runs on the audit pass only, never on pass 2.",
+            "Run `/sdd:review-diff --verify` (no `--second-opinion`: the second opinion runs on the audit pass only)",
         ]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, stage4c)
@@ -242,15 +247,21 @@ class RunbookTestGateTests(unittest.TestCase):
         refresh = flat(section(self.raw, "## Ledger refresh", "## Stage 5: Publish"))
         for needle in [
             "Runs after the last fix commit of Stage 4c, or straight after Stage 4c when there was none, and before Stage 5.",
+            "It runs again after any later code commit: a create-pr 2d fix or a CI_FAIL fix",
             "The per-task stages (`tests-ran`, `critique`, `qa`, `explore`) stay as recorded",
             "1. `readiness`: run `gate-readiness.py --profile <profile>` and record it.",
             "2. `design`, `boundaries`, `mutation`, `proof` and `lint`",
             "3. `tests-listed` and `tests-readonly` (strict)",
+            "`gate-tests.py readonly --tests-commit C1 --tests-commit C2 ...` with every task's Prosecutor commit",
+            "Appended regression tests pass this check.",
             "4. `test`: run `<TEST_CMD>` at HEAD and record it",
-            "5. `review`: if a code commit came after the last `review` record, the review is stale",
-            "ledger.py check --profile <profile>",
+            "5. `review`: if a code commit came after the last `review` record, the review is stale.",
+            "copy `.review/findings.json` to `.review/pass-prev.json`",
+            "run `/sdd:review-diff --verify` (no `--second-opinion`)",
+            "and record `review` at the new HEAD with that gate's exit code",
+            "6. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py check --profile <profile>` from the repo root.",
             "Any other exit stops the run",
-            "do not publish",
+            "and do not publish.",
         ]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, refresh)
@@ -436,6 +447,115 @@ class FlagDriftTests(unittest.TestCase):
                 if flag.startswith("--") and flag not in out:
                     problems.append(f"{where}: flag {flag} is not in its argparse help")
         self.assertEqual(problems, [])
+
+
+class StageFiveCiFailTests(unittest.TestCase):
+    def test_code_fix_after_refresh_reruns_the_refresh_before_push(self):
+        publish = flat(section(read(RUNBOOK), "## Stage 5: Publish", "## Ledger\n"))
+        for needle in [
+            "**If CI_FAIL (code issue):** route to executor for fixes. A fix is a code commit after the Ledger refresh, "
+            "so before the push the Ledger refresh runs again",
+            "its step 5 runs the verification pass on the fix and re-records `review` at the new HEAD",
+            "then `ledger.py check --profile <profile>`, and only then the publish stage is re-run and pushes",
+        ]:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, publish)
+
+
+class ReviewDiffAuditOnlyTests(unittest.TestCase):
+    def test_second_opinion_is_audit_pass_only(self):
+        raw = skill("review-diff")
+        text = flat(raw)
+        self.assertIn("It runs on the audit pass only: a `--verify` pass does not run it, and the script prints "
+                      "`SKIPPED: second opinion runs on the audit pass only` for a verification file.", text)
+        step = flat(section(raw, "## Step 4b: Second opinion", "## Step 5: Report"))
+        self.assertIn("when the second opinion is on and the pass is `audit`. A `--verify` pass skips it", step)
+
+
+class CreatePrPushAndFixTests(unittest.TestCase):
+    def setUp(self):
+        self.raw = skill("create-pr")
+
+    def test_step3_rewrites_body_before_push_on_update(self):
+        step3 = flat(section(self.raw, "## Step 3: Push", "## Step 4: Infer title"))
+        for needle in [
+            "On an update (a PR already exists for the branch), rewrite the PR body before `git push`, not after",
+            "Then push, so the `synchronize` event carries the current ledger.",
+            "A new PR gets its body in Step 6, and its `opened` event carries that body.",
+        ]:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, step3)
+
+    def test_2d_fix_redoes_records_and_keeps_the_pinned_review_sentence(self):
+        step2 = flat(section(self.raw, "## Step 2: Verify before push", "## Step 3: Push"))
+        for needle in [
+            "The review is not repeated after later fix commits in this step; Review notes name them.",
+            "**After a fix.** A fix commit from 2a to 2d is a code commit after the records above",
+            "Copy `.review/findings.json` to `.review/pass-prev.json`, run `/sdd:review-diff --verify` on the fix",
+            "This verification pass does not repeat the review.",
+            "Run the 2b snapshot again and record `test`, `lint` and `pre-pr` at the new HEAD.",
+            "ends with `ledger.py check --profile <profile>`",
+        ]:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, step2)
+
+    def test_step5_rebuilds_on_update_before_push(self):
+        step5 = flat(section(self.raw, "## Step 5: Build PR body", "## Step 6: Create or update PR"))
+        self.assertIn("On an update, Step 3 rebuilds both before the push, and the Step 6 update carries them.", step5)
+
+
+class PublisherFixRoundTests(unittest.TestCase):
+    def test_publisher_rewrites_before_push_and_reruns_refresh_after_fix(self):
+        raw = read(PUBLISHER)
+        step4 = flat(section(raw, "### 4. Run `/create-pr` with the description", "### 5. Monitor CI"))
+        self.assertIn("On an update it rewrites the Verification section before the push (its Step 3), so the "
+                      "`synchronize` event carries the current ledger.", step4)
+        step6 = flat(section(raw, "### 6. Handle CI result", "## Handoff"))
+        self.assertIn("After the fix, the ship runbook's Ledger refresh runs again before the push, so CI's ledger "
+                      "check sees the new HEAD.", step6)
+
+
+class DocsCiTests(unittest.TestCase):
+    """docs/configuration.md must name the trigger types and the failure messages ledger.py prints."""
+
+    DOCS = ROOT / "docs/configuration.md"
+    LEDGER = PLUGIN / "scripts/ledger.py"
+    MESSAGES = [
+        "no sdd-ledger line in the PR body",
+        "missing: no entry recorded",
+        "failed (exit",
+        "ran with no exit code",
+        "skipped without a reason",
+        "recorded on a dirty tree",
+        "no commit recorded",
+        "not found; fetch full history (fetch-depth: 0)",
+        "stale: recorded at",
+        "not an ancestor of",
+        "stale: review is not fresh at",
+        "is not documentation-only",
+        "unknown status",
+    ]
+
+    def test_ci_trigger_lists_all_four_types_with_the_reason(self):
+        ci = flat(section(read(self.DOCS), "### Consumer CI: the ledger check", "A plugin install has no"))
+        for needle in [
+            "types: [opened, synchronize, reopened, edited]",
+            "The job runs on `pull_request` with these four types, not the defaults.",
+            "`create-pr` rewrites the body before an update push",
+            "A body rewrite that is not a push fires `edited`.",
+            "The default types (`opened`, `synchronize`, `reopened`) leave out `edited`",
+        ]:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, ci)
+        self.assertNotIn("default types are enough", flat(read(self.DOCS)))
+
+    def test_failure_table_matches_the_messages_ledger_prints(self):
+        table = flat(section(read(self.DOCS), "| Message (printed as", "Required stages come from the profile."))
+        source = read(self.LEDGER)
+        for message in self.MESSAGES:
+            with self.subTest(message=message):
+                self.assertIn(message, source)
+                self.assertIn(message, table)
 
 
 if __name__ == "__main__":
