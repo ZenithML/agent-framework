@@ -199,6 +199,15 @@ class ExclusionTests(Base):
         self.assertEqual(data["escapes"], [])
         self.assertEqual(data["summary"], {"fixes": 0, "with_origin": 0, "spec_origins": 0})
 
+    def test_fixes_outside_the_since_window_are_left_out(self):
+        self.init_repo()
+        self.commit("feat: add w (#1)", {"src/w.py": python_fn("w", 1)}, ago(50))
+        self.commit("fix(w): return two", {"src/w.py": python_fn("w", 2)}, ago(40))
+
+        data = self.run_json("--since", "30")
+
+        self.assertEqual(data["escapes"], [])
+
     def test_root_commit_fix_is_skipped(self):
         self.init_repo()
         self.commit("fix: start", {"src/s.py": python_fn("s", 1)}, ago(3))
