@@ -70,6 +70,9 @@ def load_findings(path):
         raise UsageError(f"findings file {path} is not valid JSON: {e}")
     if not isinstance(doc, dict) or not isinstance(doc.get("findings"), list):
         raise UsageError(f"findings file {path} must be a JSON object with a 'findings' list")
+    for index, item in enumerate(doc["findings"]):
+        if not isinstance(item, dict):
+            raise UsageError(f"findings file {path} entry {index} is not a JSON object")
     return doc
 
 
@@ -168,9 +171,10 @@ def dedupe_key(finding):
 
 
 def merge(existing, incoming, name):
-    """The kept findings in file order, and the verdict. Existing findings are never dropped
+    """The kept findings in priority order (existing highs, new highs, existing others, new
+    others; file order within each group), and the verdict. Existing findings are never dropped
     unless the cap requires it; new findings that duplicate an earlier one are dropped."""
-    seen = {dedupe_key(f) for f in existing if isinstance(f, dict)}
+    seen = {dedupe_key(f) for f in existing}
     new = []
     for item in incoming:
         if not isinstance(item, dict):
@@ -188,8 +192,8 @@ def merge(existing, incoming, name):
             return 0 if is_existing else 1
         return 2 if is_existing else 3
 
-    chosen = set(sorted(range(len(entries)), key=lambda i: (rank(entries[i]), i))[:MAX_FINDINGS])
-    kept = [entries[i][1] for i in sorted(chosen)]
+    order = sorted(range(len(entries)), key=lambda i: (rank(entries[i]), i))[:MAX_FINDINGS]
+    kept = [entries[i][1] for i in order]
     verdict = "revise" if any(f.get("severity") == "high" for f in kept) else "pass"
     return kept, verdict, len(new)
 
