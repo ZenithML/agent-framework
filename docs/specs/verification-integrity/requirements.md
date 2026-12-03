@@ -78,7 +78,7 @@ can tell whether they did. Checked on 2026-12-03:
   `ledger.py check`): every file in `git diff --name-only <commit> T` is under `docs.root` (default `docs/`) or is Markdown at the repository root (the `create-pr`
   Step 2a rule).
 - **Test file**: a repo-relative POSIX path matching any glob in the existing key
-  `test.filePattern` (comma-separated; default `**/*.test.*, **/*_test.*, **/test_*.py, tests/**`).
+  `test.filePattern` (comma-separated; default `**/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.py`; paths under a `__pycache__/` directory are never test files).
   Globs use `fnmatch`, where `*` also crosses `/`; a leading `**/` also matches at the root, so
   `**/*.test.*` matches `a.test.js`; a glob with no `/` is also tried against the basename.
 - **Explore on**: `--explore`/`--no-explore` for a run, else `pipeline.explore` when set (it
@@ -137,17 +137,19 @@ tolerated failure to have an owner.
   `gate-tests.py ran --before B.json --after A.json --added F...` runs, Then it fails when
   `passed + failed` in A is not greater than in B, with `FAIL: <n> test file(s) added but the
   test count did not rise (<before> -> <after>); is the new file run by commands.test?`.
-- **VI-2.2** Given either snapshot has `tests: null`, Then it prints `UNKNOWN: <which> snapshot has
+- **VI-2.2** Given `--added` files and either snapshot has `tests: null`, Then it prints `UNKNOWN: <which> snapshot has
   no parsed test counts` and exits 0. It never prints `OK` in that case.
 - **VI-2.3** Given `--added` with no files, Then it prints `OK: no test files added` and exits 0.
-  Given a snapshot path that cannot be read or parsed, Then it exits 2.
+  Given a snapshot path that cannot be read or parsed, or an `--added` path that does not
+  exist, Then it exits 2.
 - **VI-2.4** Given `test.suiteList` (a repo-relative path to a file holding a JSON array of paths,
   or one path per line with blank lines and `#` lines ignored; JSON is tried first), When
   `gate-tests.py listed` runs, Then it fails once per test file that is tracked by git, is not
   matched by a glob in `test.suiteExclude`, and is not in the list. `suiteExclude` wins over the
   pattern.
 - **VI-2.5** Given `test.suiteList` is unset, Then `listed` prints `SKIP: test.suiteList is not
-  set` and exits 0. Given it is set but the file is missing, Then it exits 2.
+  set` and exits 0. Given `--config PATH` naming a file that does not exist, Then it exits 2 (only the
+  default config path may be absent). Given it is set but the file is missing, Then it exits 2.
 - **VI-2.6** Given `.claude/sdd/known-failures.json` (a JSON array), When `gate-tests.py known`
   runs, Then it fails for each entry missing `test`, `reason`, `owner` or `expires`, for an
   `expires` that is not `YYYY-MM-DD`, and for one whose date is before today in UTC (an entry is
