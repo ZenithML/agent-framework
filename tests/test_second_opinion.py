@@ -305,6 +305,19 @@ class OutputParsingTests(Base):
         self.assertEqual(path.read_text(encoding="utf-8"), before)
 
 
+    def test_the_reviewers_stderr_is_saved_beside_its_output(self):
+        self.findings([finding("Existing low.")])
+        self.write("reviewer-output.txt", "not json")
+        self.set_review("cat reviewer-output.txt; echo 'auth failed: token expired' >&2; exit 4")
+        code, out = self.run_review()
+        self.assertEqual(code, 0, out)
+        saved = (self.dir / ".review/second-opinion/stderr.txt").read_text(encoding="utf-8")
+        self.assertIn("auth failed: token expired", saved)
+        self.assertIn("stderr.txt", out)
+        stdout_saved = (self.dir / ".review/second-opinion/output.txt").read_text(encoding="utf-8")
+        self.assertNotIn("auth failed", stdout_saved)
+
+
 class TimeoutTests(Base):
     def test_timeout_kills_the_command_group_and_never_parses_its_output(self):
         path = self.findings([finding("Existing low.")])

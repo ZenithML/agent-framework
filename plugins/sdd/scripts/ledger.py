@@ -174,7 +174,11 @@ def cmd_record(args):
              "created": utc_now()}
     if args.output is not None:
         try:
-            entry["output_sha256"] = hashlib.sha256(Path(args.output).read_bytes()).hexdigest()
+            digest = hashlib.sha256()
+            with open(args.output, "rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    digest.update(chunk)
+            entry["output_sha256"] = digest.hexdigest()
         except OSError as exc:
             raise UsageError(f"cannot read --output {args.output}: {exc}")
     path = Path(args.ledger)

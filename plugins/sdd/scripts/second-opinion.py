@@ -9,7 +9,7 @@ Harness-agnostic (python3 standard library only). Subcommand:
 Reads review.secondOpinion from the config: command (string, unset means no second opinion),
 name (reviewer name, default second-opinion), timeout (seconds, default 600). It writes the
 review prompt and `git diff B...HEAD` to .review/second-opinion/prompt.md, runs the command with
-the prompt on stdin in its own process group, and saves stdout to .review/second-opinion/output.txt.
+the prompt on stdin in its own process group, and saves stdout to .review/second-opinion/output.txt and stderr to stderr.txt.
 The first JSON object in stdout with a `findings` list is merged in: each new finding gets
 "reviewer": name, exact duplicates (same file, line and summary) are dropped, and when the total
 exceeds 15 the kept findings are existing highs, new highs, existing others, new others, in that
@@ -150,21 +150,21 @@ def kill_group(proc):
 
 
 def run_command(command, prompt, timeout):
-    """(returncode, stdout, timed_out). On timeout the whole process group is killed and what it
-    printed so far is returned."""
+    """(returncode, stdout, stderr, timed_out). On timeout the whole process group is killed and
+    what it printed so far is returned. stderr is kept apart so it cannot break the JSON in stdout."""
     proc = subprocess.Popen(command, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            start_new_session=(os.name != "nt"), text=True, encoding="utf-8",
-                            errors="replace")
+                            stderr=subprocess.PIPE, start_new_session=(os.name != "nt"), text=True,
+                            encoding="utf-8", errors="replace")
     try:
-        out, _ = proc.communicate(prompt, timeout=timeout)
-        return proc.returncode, out, False
+        out, err = proc.communicate(prompt, timeout=timeout)
+        return proc.returncode, out, err or "", False
     except subprocess.TimeoutExpired:
         kill_group(proc)
         try:
-            out, _ = proc.communicate(timeout=10)
+            out, err = proc.communicate(timeout=10)
         except subprocess.TimeoutExpired:
-            out = ""
-        return None, out or "", True
+            out, err = "", ""
+        return None, out or "", err or "", True
 
 
 def first_findings_object(text):
@@ -254,8 +254,12 @@ def summarize(report, name, path, kept, verdict):
 def write_atomic(path, doc):
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.is_file():
+            tmp.unlink()
 
 
 # ---------------------------------------------------------------- command
@@ -274,14 +278,16 @@ def cmd_run(args):
     prompt = PROMPT_RULES + f"\n--- diff: git diff {args.base}...HEAD ---\n" + diff
     (OUT_DIR / "prompt.md").write_text(prompt, encoding="utf-8")
 
-    code, stdout, timed_out = run_command(command, prompt, timeout)
+    code, stdout, stderr, timed_out = run_command(command, prompt, timeout)
     (OUT_DIR / "output.txt").write_text(stdout, encoding="utf-8")
+    (OUT_DIR / "stderr.txt").write_text(stderr, encoding="utf-8")
     if timed_out:
         print(f"SKIPPED: review.secondOpinion.command timed out after {timeout} s; "
               "findings unchanged")
         return 0
     if code != 0:
-        print(f"SKIPPED: review.secondOpinion.command exited with status {code}; findings unchanged")
+        print(f"SKIPPED: review.secondOpinion.command exited with status {code}; findings unchanged "
+              f"(stderr saved to {OUT_DIR / 'stderr.txt'})")
         return 0
     found = first_findings_object(stdout)
     if found is None:
