@@ -85,12 +85,11 @@ jobs:
 
   plugin-validate:
     runs-on: ubuntu-latest
-    continue-on-error: true     # advisory until the CLI version is pinned — see below
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Claude Code CLI
-        run: npm install -g @anthropic-ai/claude-code
+        run: npm install -g @anthropic-ai/claude-code@2.1.335
 
       - name: Validate marketplace manifest
         run: claude plugin validate . --strict
@@ -104,8 +103,7 @@ jobs:
       - name: Validate learn plugin manifest
         run: claude plugin validate ./plugins/learn --strict
 
-# plugin-validate is advisory (continue-on-error) on purpose: it installs the
-# CLI unpinned, so a validator change upstream would break unrelated pull
-# requests. Pin the version and drop continue-on-error in the same change —
-# an advisory gate is a preference, and this one is only meant to stay advisory
-# until the pin lands.
+# plugin-validate pins the CLI version because an unpinned install let an upstream
+# validator change (2.1.336 turns undeclared network hosts into --strict failures)
+# break unrelated pull requests. Raising the pin is a deliberate change: run the four
+# validations above with the new version, fix what they report, then bump it here.
