@@ -30,6 +30,7 @@
 | ship-orchestration: inline /ship, planning and publishing in the calling session (0.15.0, 0.16.0; architect mode removed in 0.19.0) | [`requirements.md`](specs/ship-orchestration/requirements.md), [`design.md`](specs/ship-orchestration/design.md), [`tasks.md`](specs/ship-orchestration/tasks.md) | Approved |
 | flat-skill-prefix: `sdd-`/`render-` prefix for flat-installed skills, with upgrade migration (0.20.0) | [`requirements.md`](specs/flat-skill-prefix/requirements.md), [`design.md`](specs/flat-skill-prefix/design.md), [`tasks.md`](specs/flat-skill-prefix/tasks.md) | Approved |
 | proof-and-checks: proof record and gate, boundary gate, `/sdd:codify` with recall, `/sdd:verify-kit` (0.22.0) | [`requirements.md`](specs/proof-and-checks/requirements.md), [`design.md`](specs/proof-and-checks/design.md), [`tasks.md`](specs/proof-and-checks/tasks.md) | Review |
+| pre-pr-verification: `create-pr` verifies before push, Risk section, fix and CI-failure caps (0.23.0) | [`requirements.md`](specs/pre-pr-verification/requirements.md), [`design.md`](specs/pre-pr-verification/design.md), [`tasks.md`](specs/pre-pr-verification/tasks.md) | Approved |
 
 ## Research
 
@@ -38,6 +39,7 @@
 | DeepSeek Harness analysis + harness-quality rubric | [`research/deepseek-harness-analysis.md`](research/deepseek-harness-analysis.md) |
 | Refactoring with evidence: PoC to production and migrations, sources and ideas for later | [`research/refactoring-evidence.md`](research/refactoring-evidence.md) |
 | Harness² analysis — prompt and evidence discipline to borrow | [`research/harness2-analysis.md`](research/harness2-analysis.md) |
+| Pre-PR verification: what `create-pr` checks before it pushes, sources and later work | [`research/pre-pr-verification.md`](research/pre-pr-verification.md) |
 
 ## Decisions
 

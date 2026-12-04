@@ -122,6 +122,37 @@ class SnapshotCompareTests(unittest.TestCase):
         self.assertIn("mutate", s["skipped"])
         self.assertNotIn("mutate", s["commands"])
 
+    def test_verify_is_a_named_check(self):
+        self.assertIn("verify", ev.CHECKS)
+
+    def test_unconfigured_checks_are_skipped_never_passed(self):
+        self.config()
+        r = self.snap("pre", "--only", "typecheck,lint,test,build,verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = json.loads((self.root / ".review/evidence/pre.json").read_text())
+        for name in ["typecheck", "lint", "test", "build", "verify"]:
+            with self.subTest(check=name):
+                self.assertIn(name, s["skipped"])
+                self.assertNotIn(name, s["commands"])
+
+    def test_verify_command_is_a_recorded_check(self):
+        self.config(verify=py("import sys; sys.exit(0)"))
+        self.snap("pass", "--only", "verify")
+        s = json.loads((self.root / ".review/evidence/pass.json").read_text())
+        self.assertTrue(s["commands"]["verify"]["ok"])
+        self.config(verify=py("import sys; sys.exit(3)"))
+        self.snap("fail", "--only", "verify")
+        s = json.loads((self.root / ".review/evidence/fail.json").read_text())
+        self.assertFalse(s["commands"]["verify"]["ok"])
+        self.assertEqual(s["commands"]["verify"]["exit"], 3)
+
+    def test_hung_verify_is_a_failing_check(self):
+        self.config(verify=py("import time; time.sleep(5)"))
+        self.snap("hung", "--only", "verify", "--timeout", "1")
+        s = json.loads((self.root / ".review/evidence/hung.json").read_text())
+        self.assertEqual(s["commands"]["verify"]["exit"], 124)
+        self.assertFalse(s["commands"]["verify"]["ok"])
+
     def test_unknown_check_and_missing_config_are_usage_errors(self):
         self.assertEqual(self.snap("x").returncode, 2)
         self.config(test="true")

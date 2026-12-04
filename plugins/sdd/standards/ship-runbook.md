@@ -475,6 +475,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/agents/publisher.md` yourself with the inputs belo
 - When explore was on: the Stage 4b report, or its `Exploratory QA skipped: <reason>` line,
   for an "Exploratory QA" section of the PR description
 - The Stage 4c summary and non-blocking findings, for the "Review notes" section
+- create-pr reuses the Stage 4c findings (the `/prepare-docs` checkpoint commit only touches documentation) and runs the checks once at the final HEAD (its Step 2)
 
 ```json
 // SUCCESS:
@@ -496,7 +497,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/agents/publisher.md` yourself with the inputs belo
 }
 ```
 
-**If CI_FAIL (code issue):** route to executor for fixes, then re-run the publish stage. publisher.md
+**If CI_FAIL (code issue):** route to executor for fixes, then re-run the publish stage. At most three code fix rounds per PR; after the third, escalate. publisher.md
 hands a code failure to the orchestrator, which is this session; it routes the failure to the
 executor itself.
 
@@ -548,8 +549,9 @@ REVIEWING        → pass 1 pass       → PUBLISHING
                  → pass 2 revise / gate-review fails → ESCALATION (no third pass)
 
 PUBLISHING       → SUCCESS           → DONE
-                 → CI_FAIL (code)    → IMPLEMENTATION(fix) → PUBLISHING
-                 → CI_FAIL (flake)   → retry once → DONE | ESCALATION
+                 → CI_FAIL (code, round < 3) → IMPLEMENTATION(fix) → PUBLISHING
+                 → CI_FAIL (code, round = 3) → ESCALATION
+                 → CI_FAIL (infrastructure) → re-run once → DONE | ESCALATION
 ```
 
 ---

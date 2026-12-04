@@ -57,6 +57,10 @@
           "type": "string",
           "description": "<BENCH_CMD> \u2014 run a benchmark of the hot path; evidence.py times it over several runs and records any 'METRIC name=value' lines it prints. e.g. 'pnpm bench', 'pytest benchmarks/ --benchmark-only'."
         },
+        "verify": {
+          "type": "string",
+          "description": "<VERIFY_CMD> \u2014 run the change end to end: an e2e suite or a smoke script. evidence.py records it as the 'verify' check and create-pr runs it before push. e.g. 'npm run e2e', 'make smoke'."
+        },
         "shoot": {
           "type": "string",
           "description": "<SHOOT_CMD> \u2014 run the named observation set headless and exit non-zero on a budget breach. e.g. 'npm run shoot'. Read by the render plugin's skills."
@@ -183,6 +187,20 @@
         "template": {
           "type": "string",
           "description": "Path, relative to the repo root, of the description template that the create-pr skill and the publisher agent fill. Works on any code host, e.g. .github/pull_request_template.md or .gitlab/merge_request_templates/Default.md. When absent, the common GitHub and GitLab locations are searched, then a built-in default is used."
+        }
+      },
+      "additionalProperties": false
+    },
+    "review": {
+      "type": "object",
+      "description": "Self-review settings, read by review-diff and create-pr.",
+      "properties": {
+        "sensitivePaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Glob patterns (fnmatch; ** crosses directories) for files whose change is always Risk tier high in a PR body, e.g. 'src/auth/**', 'db/migrations/**'."
         }
       },
       "additionalProperties": false
