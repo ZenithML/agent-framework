@@ -48,6 +48,10 @@ publish (`"pipeline": {"explore": true}` is the default in `config.schema.json`)
 `/sdd:ship <feature> --no-explore` to skip it for one run, or set `"pipeline": {"explore": false}`
 in `.claude/sdd/config.json` (`--explore` turns it back on for one run).
 
+`/sdd:create-pr` verifies the change before it pushes: the self-review (reused while it is still
+current), the checks in `evidence.py`, and a run of the change, with three fix rounds shared
+across them. `--no-verify <reason>` skips it and records the reason in Testing.
+
 `/sdd:bug-hunt <area | --all> [--report-only] [--autonomous]` goes deeper over a whole area: the
 critic reads all of its code for bugs (`bugs` context, read-only), `qa-engineer` uses it in the
 running app in report-only mode, and both are merged into one prioritised report under

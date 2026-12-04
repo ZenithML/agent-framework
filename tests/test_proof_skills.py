@@ -271,13 +271,15 @@ class EvalsAndRegistrationTests(unittest.TestCase):
                 self.assertIn(name, cfg["strict_skills"])
                 self.assertIn(name, cfg["evals_required"])
 
-    def test_version_is_0_22_0(self):
+    def test_version_is_at_least_0_22_0(self):
+        """These skills shipped in 0.22.0; later releases keep the three version keys in step."""
         plugin = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
         market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
         sdd = [p for p in market["plugins"] if p["name"] == "sdd"][0]
-        self.assertEqual(plugin["version"], "0.22.0")
-        self.assertEqual(market["version"], "0.22.0")
-        self.assertEqual(sdd["version"], "0.22.0")
+        as_tuple = lambda v: tuple(int(x) for x in v.split("."))
+        self.assertGreaterEqual(as_tuple(plugin["version"]), (0, 22, 0))
+        self.assertEqual(market["version"], plugin["version"])
+        self.assertEqual(sdd["version"], plugin["version"])
 
 
 class RoutingTests(unittest.TestCase):

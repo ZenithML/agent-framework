@@ -500,6 +500,12 @@ Otherwise write the template below to that path. The host pre-fills the GitHub a
 
 **After:** <!-- what they see once this merges; screenshots go here for UI changes -->
 
+## Risk
+
+**Tier:** <low | medium | high>: <one-line reason>
+**How to undo:** <revert this PR | turn off <flag> | <migration down step>>
+**Written by:** <agent (prompted by <person>) | person | both>
+
 ## Changes
 
 <!-- Grouped by area, a few bullets each; add task ids when there is a spec (e.g. "Data model (T1–T2)").

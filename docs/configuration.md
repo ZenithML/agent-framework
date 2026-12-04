@@ -60,6 +60,7 @@ Skills use placeholders that map to config keys:
 | `<LINT_CMD>` · `<BUILD_CMD>` | `commands.lint` · `commands.build` |
 | `<DEV_CMD>` · `<DEV_HOST_CMD>` | `commands.dev` · `commands.devHost` |
 | `<SHOOT_CMD>` | `commands.shoot` |
+| `<VERIFY_CMD>` | `commands.verify` |
 | `<SOURCE_DIR>` | `source.dir` |
 | `<ADR_DIR>` | `docs.adrDir` (default `<docs.root>/decisions`) |
 | `<MAIN_BRANCH>` · `<DEV_BRANCH>` | `branching.mainBranch` · `branching.devBranch` |
@@ -130,6 +131,26 @@ The path is relative to the repo root. `sdd-init` looks for an existing ADR fold
 files in it), proposes it, and asks when it finds more than one. New ADRs follow the naming the
 existing files use. On a repo that already has `.claude/sdd/config.json`, run `sdd-init` and
 choose "add missing keys" to add `docs.adrDir` without rewriting the rest.
+
+## Pre-PR verification
+
+`/sdd:create-pr` verifies the change before it pushes (its Step 2): a self-review, the checks
+recorded by `scripts/evidence.py`, and one run of the change as a user would. Two optional keys
+shape it:
+
+```json
+"commands": { "verify": "npm run e2e" },
+"review": { "sensitivePaths": ["src/auth/**", "db/migrations/**"] }
+```
+
+- `commands.verify` (`<VERIFY_CMD>`) runs the change end to end, such as an e2e suite or a smoke
+  script. It is recorded as the `verify` check. Unset, it is reported as skipped, never as passed.
+- `review.sensitivePaths` lists glob patterns (`fnmatch`; `**` crosses directories). A PR that
+  changes a matching file gets Risk tier `high` in its description.
+
+The self-review has its own two passes; three fix rounds are shared across the checks and the run. A red check is not
+pushed unless you say so. `/sdd:create-pr --no-verify "<reason>"` skips the step and records the
+reason in Testing.
 
 ## Pull request template
 
