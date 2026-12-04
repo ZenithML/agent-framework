@@ -294,7 +294,7 @@ and starts or stops no service.
   a shared function, not copied); scale-up uses `install_one`.
 - **Privilege.** Writing the slice and drop-ins needs sudo, like `svc.sh install` today. Jobs still
   never run as root.
-- **Shellcheck clean.** `shellcheck plugins/ci-runner/bin/ci-runner tests/ci-runner.sh` passes,
+- **Shellcheck clean.** `shellcheck plugins/ci-runner/scripts/ci-runner tests/ci-runner.sh` passes,
   as CI runs it.
 - **Tests offline.** `tests/ci-runner.sh` stays runnable without GitHub, systemd or sudo, using
   stubs on `PATH`, and under `/bin/bash` 3.2 on macOS.
@@ -307,7 +307,7 @@ and starts or stops no service.
 
 - [`plugins/ci-runner/README.md`](../../../plugins/ci-runner/README.md) — current behaviour and the
   "Making jobs runner-safe" guidance that `check` automates
-- [`plugins/ci-runner/bin/ci-runner`](../../../plugins/ci-runner/bin/ci-runner) — `install_one`,
+- [`plugins/ci-runner/scripts/ci-runner`](../../../plugins/ci-runner/scripts/ci-runner) — `install_one`,
   `cmd_uninstall`, `instance_dirs`
 - [`tests/ci-runner.sh`](../../../tests/ci-runner.sh)
 - [`docs/standards/release/design.md`](../../standards/release/design.md)

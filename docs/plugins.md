@@ -169,8 +169,8 @@ from ZenithML/zenith's `self-hosted-runner/` scripts.
 ```
 plugins/ci-runner/
   .claude-plugin/plugin.json   — plugin manifest
-  bin/ci-runner                 — the command (bash 3.2 safe)
-  install.sh                    — links bin/ci-runner into ~/.local/bin
+  scripts/ci-runner             — the command (bash 3.2 safe)
+  install.sh                    — links scripts/ci-runner into ~/.local/bin
   templates/select-runner.yml   — the reusable workflow `ci-runner workflow` writes
   skills/setup/SKILL.md         — /ci-runner:setup, the order to run it in
 ```

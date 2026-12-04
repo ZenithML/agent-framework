@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: ShellCheck
-        run: shellcheck plugins/ci-runner/bin/ci-runner plugins/ci-runner/install.sh tests/ci-runner.sh
+        run: shellcheck plugins/ci-runner/scripts/ci-runner plugins/ci-runner/install.sh tests/ci-runner.sh
 
       - name: Test ci-runner
         run: ./tests/ci-runner.sh
