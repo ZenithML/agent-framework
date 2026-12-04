@@ -95,8 +95,15 @@ def check_map(root, rel, text):
         for path in paths:
             if GLOB_CHARS & set(path):
                 problems.append(f'FAIL: {where}: Code path "{path}" is a glob, not a path')
+            elif Path(path).is_absolute() or ".." in Path(path).parts:
+                problems.append(f'FAIL: {where}: Code path "{path}" must be relative and inside the repository')
             elif not (root / path).exists():
                 problems.append(f'FAIL: {where}: Code path "{path}" does not exist')
+            else:
+                try:
+                    (root / path).resolve().relative_to(root.resolve())
+                except (ValueError, OSError):  # a symlink that leads out of the repository
+                    problems.append(f'FAIL: {where}: Code path "{path}" must be relative and inside the repository')
     return problems, len(data)
 
 

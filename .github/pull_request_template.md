@@ -35,6 +35,10 @@
 - [ ] Build:
 - [ ] Manual / QA:
 
+## Verification
+
+<!-- The readiness table (`gate-readiness.py --md`), then the output of `ledger.py render`. Paste both unchanged; rebuild both on every push. -->
+
 ## Review notes
 
 <!-- Where to start reading, the risky parts, anything you are unsure about. -->

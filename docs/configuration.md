@@ -152,6 +152,127 @@ The self-review has its own two passes; three fix rounds are shared across the c
 pushed unless you say so. `/sdd:create-pr --no-verify "<reason>"` skips the step and records the
 reason in Testing.
 
+## Verification integrity
+
+The pipeline records what ran on which commit in `.review/ledger.json`, and CI can check that
+record. Three optional keys shape the test gates and the second reviewer; all three are in
+[`config.schema.json`](../plugins/sdd/config/config.schema.json).
+
+```json
+"test": {
+  "suiteList": "tests/suites.txt",
+  "suiteExclude": ["e2e/**", "**/*.integration.test.ts"]
+},
+"review": {
+  "secondOpinion": { "command": "your-reviewer --json", "name": "second-opinion", "timeout": 600 }
+}
+```
+
+- `test.suiteList` is a repo-relative path to the file that lists the suites your test command
+  runs. The file is a JSON array of paths, or one path per line; blank lines and lines starting
+  with `#` are ignored. `gate-tests.py listed` fails for each tracked test file that is neither in
+  the list nor matched by `test.suiteExclude`, so a test file no command runs cannot pass. Unset,
+  the check prints `SKIP`.
+- `test.suiteExclude` lists globs (fnmatch, as for `test.filePattern`) for test files that the test
+  command deliberately does not run, such as end-to-end or integration suites.
+- `review.secondOpinion` runs a reviewer from another model family after `/sdd:review-diff`.
+  `command` is a shell command that reads the review prompt on stdin and prints one JSON object with
+  a `findings` list on stdout. `name` (default `second-opinion`) is written to each merged finding.
+  `timeout` (default `600`, seconds) kills the command's process group; a timed-out run is skipped
+  and its output is never merged. Unset, `scripts/second-opinion.py` reports `SKIPPED`.
+
+### Known failures
+
+A test that is red for a reason the current change does not own can be tolerated, but only by name,
+with an owner and an expiry date. The entries live in `.claude/sdd/known-failures.json`, a JSON
+array:
+
+```json
+[
+  {
+    "test": "applies the VAT rate once at checkout",
+    "owner": "payments",
+    "reason": "Rounding fix is tracked in #412",
+    "expires": "2027-01-15"
+  }
+]
+```
+
+Every entry needs all four keys. `test` must equal the failing test's name exactly. `expires` is
+`YYYY-MM-DD`, and an entry is valid through that day (UTC) and no longer after. `gate-tests.py known`
+fails for an entry with a missing key, a malformed or expired date, and for any `--failing` name
+that is not the `test` of a valid entry. Each tolerated failure is named with its owner and
+`expires` in the PR's Testing section, and it is recorded in the ledger as `known-failures`.
+
+### Consumer CI: the ledger check
+
+`/sdd:create-pr` and the publisher write a Verification section into the PR body, with a
+`sdd-ledger:v1` line that encodes the latest result of each stage and the commit it ran on. CI
+re-checks that line against the pull request's head commit. A repository that installs the harness
+as a flat copy adds this job; the script is `.claude/scripts/ledger.py`:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+jobs:
+  ledger:
+    # Only PRs opened by an SDD run carry a ledger; small fixes made without /sdd:ship do not.
+    if: contains(github.event.pull_request.body, 'sdd-ledger:v1')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the ledger's commits must exist in the clone
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verification ledger
+        run: python3 .claude/scripts/ledger.py check --from-body "$GITHUB_EVENT_PATH" --head ${{ github.event.pull_request.head.sha }}
+```
+
+The job runs on `pull_request` with these four types, not the defaults. The check reads the PR body, and the
+event payload carries the body as it was when the event fired. A push fires `synchronize`, and `create-pr`
+rewrites the body before an update push, so the body names that push's HEAD. A body rewrite that is not a
+push fires `edited`. The default types (`opened`, `synchronize`, `reopened`) leave out `edited`, so a body
+rewrite alone would never be checked; list `edited` as shown.
+
+The `if:` line skips the job for PRs whose body has no ledger line, such as a small fix or a docs
+change made without `/sdd:ship` (a standalone `create-pr` records no `readiness`, so its ledger
+could never pass the standard set). Drop the `if:` to require a ledger on every PR. The check makes
+a skipped or stale gate visible and red; it does not stop an agent that leaves the ledger out.
+
+A plugin install has no `.claude/scripts/` directory. Point the step at a copy of `ledger.py`; the
+script is one standard-library file, so vendoring it is enough. `ledger.py check --help` lists the
+flags (`--from-body`, `--head`, `--profile`, `--ledger`).
+
+The job fails with one `FAIL:` line per stage, the first reason only:
+
+| Message (printed as `FAIL: <stage>: <message>`) | Why | What to do |
+|---|---|---|
+| `no sdd-ledger line in the PR body` | The body was not written by the pipeline, or was edited by hand | Run `ledger.py render` and paste its output unchanged |
+| `missing: no entry recorded` | A required stage was never recorded | Run that stage, or record it as `skipped` with a reason |
+| `failed` or `failed (exit N)` | The stage ran and failed, or a run was refused (for example a `strict` readiness exit 1) | Fix the failure and rerun the stage |
+| `ran with no exit code` | A `ran` entry has no exit code | Record the stage again with `--exit` |
+| `skipped without a reason` | A `skipped` entry has no reason | Record the stage again with `--reason` |
+| `recorded on a dirty tree` | The stage was recorded with uncommitted changes, so it is not tied to a commit | Commit, then record the stage again |
+| `no commit recorded` | The entry has no commit | Record the stage again |
+| `commit <sha> not found; fetch full history (fetch-depth: 0)` | The clone is shallow | Set `fetch-depth: 0` |
+| `stale: recorded at <sha>, not an ancestor of <head>` | A per-task stage was recorded on a commit that is not in the head's history | Rerun the stage at the head commit |
+| `stale: review is not fresh at <head>` | A per-task stage is fine, but `review` is not recorded at the head | Run the verification pass and record `review` at the head |
+| `stale: recorded at <sha>, the change to <head> is not documentation-only` | Code changed after the stage ran | Rerun the stage at the head commit |
+| `unknown status` | A hand-edited entry has a status other than `ran`, `skipped` or `failed` | Record the stage again |
+
+Required stages come from the profile. `fast` needs `test` and `review`; `standard` adds `design`,
+`tests-ran`, `critique`, `qa`, `explore` and `proof`; `strict` adds `mutation` and `tests-readonly`.
+The profile is the stronger of the latest `readiness` entry's profile and `--profile`, so a run
+declared `strict` is never checked as `fast`. A ledger with no `readiness` entry and no `--profile`
+fails on `readiness` itself, so leaving the profile out cannot pass.
+
+Per-task stages (`tests-ran`, `critique`, `qa`, `explore`) ran on each task's commit, before later
+tasks and fix commits. They stay fresh when their commit is an ancestor of the head, as long as
+`review` is itself fresh at the head, because `review` reads the whole final diff.
+
 ## Pull request template
 
 `/sdd:create-pr` and the publisher fill one description template, so PRs opened by the pipeline

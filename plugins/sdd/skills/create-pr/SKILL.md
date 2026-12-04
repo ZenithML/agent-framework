@@ -43,15 +43,23 @@ Write the steps and what was seen to `.review/evidence/run.md`. Nothing runnable
 
 **2d Fix budget.** A failing check in 2b or a defect seen in 2c is fixed (test-first for a defect) and committed. Then run a new full `pre-pr` snapshot (2b) and, if the fix touched what 2c ran, a new run. At most three such rounds in total for the step. When they are used up and something is still red, do not push. Tell the user the failing check or defect, the output tail and what was tried. Open the PR only on the user's say-so, with that Testing line unticked and naming the failure. Never edit, skip or disable a test or check configuration to get green, and never re-run a failing check without a change in between.
 
+**Known failures.** When `<TEST_CMD>` is red and `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py known --failing <names>` exits 0 (with the failing test names), the suite is red only on known failures. Record `ledger.py record --stage test --status skipped --reason "red only on known failures; see known-failures"` and `ledger.py record --stage known-failures --status ran --exit 0`, then continue. Each tolerated failure goes into the Testing section with its owner and `expires`, from its entry in `.claude/sdd/known-failures.json`. Exit 1 is a failing check. Exit 2 is a setup problem: stop and ask.
+
+**Ledger.** Record each check after it runs, at HEAD: `ledger.py record --stage review --status ran --exit <code>` after 2a; `ledger.py record --stage test` after the test check of 2b; `ledger.py record --stage lint` after the lint check; `ledger.py record --stage pre-pr` after the full snapshot, with `--exit 1` when any check in it failed or timed out (the snapshot itself exits 0). A check that was not run is recorded `--status skipped --reason "<why>"`. A reused result is recorded as ran with exit 0 only when it passed at this HEAD; a red one is recorded failed. A red `test` that is red only on known failures follows the Known failures rule above.
+
+**After a fix.** A fix commit from 2a to 2d is a code commit after the records above, so the records are redone at its HEAD before the push. Keep the last audit pass as `.review/pass1.json` (copy `.review/findings.json` there only when its `pass_mode` is `audit`; after an earlier verification pass, `.review/pass1.json` already holds it, and `gate-review.py` accepts only an audit pass as `--previous`). Run `/sdd:review-diff --verify` on the fix, then `gate-review.py .review/findings.json --previous .review/pass1.json --final`, and record `review` at the new HEAD. This verification pass does not repeat the review. Run the 2b snapshot again and record `test`, `lint` and `pre-pr` at the new HEAD. Under a ship run, the ship runbook's Ledger refresh then runs before the push and ends with `ledger.py check --profile <profile>`. Outside a ship run, run `ledger.py check` and report its `FAIL:` lines in Testing.
+
 When the publisher called this skill (a `/sdd:ship` run), this session does not write the fix itself: a high finding, failing check or defect goes to the orchestrator, which routes it to the executor, as for a CI code failure. The same budgets apply.
 
-`--no-verify <reason>` skips 2a to 2d. Testing says "Verification skipped: <reason>". With no reason, ask for one.
+`--no-verify <reason>` skips 2a to 2d. Testing says "Verification skipped: <reason>". `--no-verify <reason>` records `review`, `test`, `lint` and `pre-pr` as skipped with that reason. With no reason, ask for one.
 
 ## Step 3: Push
 
 ```bash
 git push -u origin <current-branch>
 ```
+
+On an update (a PR already exists for the branch), rewrite the PR body before `git push`, not after: Step 5 builds the Verification section from the ledger at the HEAD being pushed, and Step 6 updates the PR with it. Then push, so the `synchronize` event carries the current ledger. A new PR gets its body in Step 6, and its `opened` event carries that body.
 
 A rejected push (the remote branch moved) stops and asks. Never force-push.
 
@@ -122,6 +130,10 @@ If a template is found, its headings are the description's headings, in its orde
 - [ ] Run: <steps run and what was seen, from .review/evidence/run.md>
 - [ ] Self-review: <verdict and finding counts, from .review/findings.json>
 
+## Verification
+
+<!-- The readiness table (`gate-readiness.py --md`), then the output of `ledger.py render`. Paste both unchanged; rebuild both on every push. -->
+
 ## Review notes
 
 <Where to start reading, the risky parts, anything you are unsure about.>
@@ -154,6 +166,7 @@ Rules for filling it, whichever source the sections came from:
 - Each Testing line names what was run and the result. Tick a box only once that check has actually passed; a box stays unchecked only with a reason.
 - Testing lines come from the final `pre-pr.json`, `run.md` and `findings.json`, even when a description was supplied. A supplied claim the evidence contradicts is replaced. When Step 2 was skipped, Testing says "Verification skipped: <reason>" and the Run and Self-review lines are removed.
 - Review notes say which findings were reused (Step 2a) and which medium or low findings were left open.
+- The Verification section is the readiness `--md` table, then the `ledger.py render` output, both pasted unchanged. The readiness table goes under the Verification heading, before the render output. Both are rebuilt on every push: run `gate-readiness.py --md`, then `ledger.py render`. Both are rebuilt on every push, after Step 2 on this run. The `--profile` of a ship run goes on the `gate-readiness.py` call when one set it. Always include the section, even when the render says `No verification recorded.` On an update, Step 3 rebuilds both before the push, and the Step 6 update carries them.
 - Put `Closes #N` for every linked issue in Related, never in a section of its own.
 - The description may start with lines the platform or tool adds (an attribution line, for example). Keep them where they are and put the sections below them.
 

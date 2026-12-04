@@ -101,19 +101,19 @@ def coverage_from_files(root, since):
     p = root / "coverage" / "coverage-summary.json"          # istanbul / v8 json-summary
     if fresh(p):
         try:
-            return float(json.loads(p.read_text())["total"]["lines"]["pct"])
+            return float(json.loads(p.read_text(encoding="utf-8"))["total"]["lines"]["pct"])
         except (ValueError, KeyError, TypeError):
             pass
     p = root / "coverage.json"                                # coverage.py `coverage json`
     if fresh(p):
         try:
-            return float(json.loads(p.read_text())["totals"]["percent_covered"])
+            return float(json.loads(p.read_text(encoding="utf-8"))["totals"]["percent_covered"])
         except (ValueError, KeyError, TypeError):
             pass
     for rel in ("coverage.xml", "coverage/cobertura-coverage.xml"):  # Cobertura
         p = root / rel
         if fresh(p):
-            m = re.search(r'<coverage[^>]*\bline-rate="([\d.]+)"', p.read_text(errors="replace"))
+            m = re.search(r'<coverage[^>]*\bline-rate="([\d.]+)"', p.read_text(encoding="utf-8", errors="replace"))
             if m:
                 return round(float(m.group(1)) * 100, 2)
     return None
@@ -139,7 +139,7 @@ def mutation_from_files(root, since):
         return None
     try:
         detected = valid = 0
-        for f in json.loads(p.read_text())["files"].values():
+        for f in json.loads(p.read_text(encoding="utf-8"))["files"].values():
             for m in f.get("mutants", []):
                 s = m.get("status")
                 if s in ("CompileError", "RuntimeError", "Ignored"):
@@ -172,13 +172,14 @@ def metrics_from_output(out):
 
 def size_of(root, paths):
     files = lines = 0
+    resolved_root = root.resolve()
     for rel in paths:
         base = (root / rel)
         items = [base] if base.is_file() else (p for p in base.rglob("*") if p.is_file())
         for p in items:
             try:
-                parents = p.resolve().relative_to(root.resolve()).parts[:-1]
-            except ValueError:  # outside the repository: not part of the area
+                parents = p.resolve().relative_to(resolved_root).parts[:-1]
+            except (ValueError, OSError):  # outside the repository or unresolvable: not part of the area
                 continue
             if any(part in SKIP_DIRS for part in parents):
                 continue
@@ -196,7 +197,7 @@ def size_of(root, paths):
 def git(root, *args):
     try:
         return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                              timeout=30).stdout.strip()
+                              encoding="utf-8", errors="replace", timeout=30).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
 
@@ -205,7 +206,7 @@ def run(cmd, root, timeout):
     start = time.time()
     try:
         proc = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True,
-                              timeout=timeout)
+                              encoding="utf-8", errors="replace", timeout=timeout)
         code, out = proc.returncode, (proc.stdout or "") + "\n" + (proc.stderr or "")
     except subprocess.TimeoutExpired as e:
         code = 124
@@ -218,7 +219,7 @@ def snapshot(args):
     root = Path(args.root).resolve()
     cfg_path = root / args.config
     try:
-        cfg = json.loads(cfg_path.read_text())
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     except OSError:
         print(f"cannot read {cfg_path}; run the sdd-init skill or pass --config", file=sys.stderr)
         return 2
@@ -291,9 +292,9 @@ def snapshot(args):
     review = root / ".review"
     inside_review = review.resolve() in (out_dir.resolve(), *out_dir.resolve().parents)
     if inside_review and not (review / ".gitignore").exists():
-        (review / ".gitignore").write_text("*\n")
+        (review / ".gitignore").write_text("*\n", encoding="utf-8")
     target = out_dir / f"{args.label}.json"
-    target.write_text(json.dumps(snap, indent=2) + "\n")
+    target.write_text(json.dumps(snap, indent=2) + "\n", encoding="utf-8")
 
     if args.json:
         print(json.dumps(snap, indent=2))
@@ -424,7 +425,7 @@ def compare(args):
     snaps = []
     for p in (args.before, args.after):
         try:
-            s = json.loads(Path(p).read_text())
+            s = json.loads(Path(p).read_text(encoding="utf-8"))
         except OSError as e:
             print(f"cannot read {p}: {e}", file=sys.stderr)
             return 2
@@ -440,7 +441,7 @@ def compare(args):
     md = markdown(before, after, rows, problems, notes)
     if args.md:
         Path(args.md).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.md).write_text(md)
+        Path(args.md).write_text(md, encoding="utf-8")
     if args.json:
         print(json.dumps({"rows": rows, "problems": problems, "notes": notes,
                           "verdict": "regressed" if problems else "pass"}, indent=2))
