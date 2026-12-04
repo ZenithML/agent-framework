@@ -91,6 +91,17 @@
         "configFile": {
           "type": "string",
           "description": "The test runner's config file, used by /test to detect whether tests are configured. e.g. 'vitest.config.ts', 'pyproject.toml'"
+        },
+        "suiteList": {
+          "type": "string",
+          "description": "Repo-relative path to the file that lists the suites the test command runs, checked by scripts/gate-tests.py listed. The file is a JSON array of paths, or one path per line (blank lines and lines starting with # are ignored). Every tracked test file not in the list fails the gate unless test.suiteExclude matches it. Leave unset to skip the check, e.g. 'tests/suites.txt'."
+        },
+        "suiteExclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Glob patterns (fnmatch, same rules as test.filePattern) for test files that the test command deliberately does not run and that need not be in test.suiteList, e.g. 'e2e/**', '**/*.integration.test.ts'."
         }
       },
       "additionalProperties": false
@@ -201,6 +212,28 @@
             "type": "string"
           },
           "description": "Glob patterns (fnmatch; ** crosses directories) for files whose change is always Risk tier high in a PR body, e.g. 'src/auth/**', 'db/migrations/**'."
+        },
+        "secondOpinion": {
+          "type": "object",
+          "description": "A second reviewer from another model family, run by scripts/second-opinion.py after review-diff's own pass. Its findings are merged into .review/findings.json.",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "Shell command that reads the review prompt on stdin and prints one JSON object with a `findings` list on stdout. Unset means no second opinion."
+            },
+            "name": {
+              "type": "string",
+              "default": "second-opinion",
+              "description": "Reviewer name written to each merged finding."
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 600,
+              "description": "Seconds before the command's process group is killed; the second opinion is then skipped."
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

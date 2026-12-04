@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Put the ci-runner command on PATH by linking bin/ci-runner into a bin directory.
+# Put the ci-runner command on PATH by linking scripts/ci-runner into a bin directory.
 #
 # Usage:
 #   plugins/ci-runner/install.sh [--bin-dir DIR] [--uninstall]
@@ -19,7 +19,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-SRC="$(cd "$(dirname "$0")" && pwd)/bin/ci-runner"
+SRC="$(cd "$(dirname "$0")" && pwd)/scripts/ci-runner"
 DEST="$BIN_DIR/ci-runner"
 
 if $UNINSTALL; then

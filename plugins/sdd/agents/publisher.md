@@ -98,6 +98,10 @@ If a template is found, its headings are the description's headings, in its orde
 - [ ] QA scenarios: <design.md QA Scenarios exercised, or why not>
 - [ ] Exploratory QA: <Stage 4b report, or the skip reason>
 
+## Verification
+
+<The readiness `--md` table, then the output of `ledger.py render`, both unchanged. Rebuild both on every push.>
+
 ## Proof
 
 <The output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md`, unchanged.>
@@ -128,6 +132,7 @@ If a template is found, its headings are the description's headings, in its orde
 | Risk | `design.md` decisions, the diff and `review.sensitivePaths` in `.claude/sdd/config.json`; the tier rule is in `/create-pr` Step 5 |
 | Review notes | design decisions in `design.md` a reviewer should check first, and anything the critic flagged |
 | Exploratory QA (only when `--explore` was on; under Testing in a repo template) | the Stage 4b report (bugs fixed with their tests, friction noted, not fixed and why), or the skip reason |
+| Verification | the readiness `--md` table from Stage 0, then the `ledger.py render` output; the rule is below |
 | Proof | the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md`, pasted unchanged; it prints the skip reason when proof was skipped |
 | Deploy notes | migrations, config or env changes, and breaking changes in the diff |
 | Related | `Closes #N` for each issue in `tasks.md`, the spec path, and overlapping open PRs |
@@ -137,6 +142,7 @@ Rules for filling it, whichever source the sections came from:
 - Keep the sections in the template's order. Delete the guidance comments (`<!-- … -->`) once a section is filled.
 - Leave out an optional section that has nothing to say (in the default: Changes on a small PR, Not in this PR, Deploy notes) instead of writing "None".
 - The Proof section is always included, so it is exempt from the rule above. Paste the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md` unchanged, even when it says `No proof recorded.` or `Proof skipped: <reason>`. When the template has no Proof heading, put the Proof section under Testing, the way Exploratory QA is placed.
+- The Verification section is the readiness `--md` table, then the `ledger.py render` output, both pasted unchanged. The readiness table goes under the Verification heading, before the render output. Both are rebuilt on every push: run `gate-readiness.py --md`, then `ledger.py render`. `/create-pr` does this on every push (its Step 5), with the Stage 0 table as the readiness input. Always include the section, even when the render says `No verification recorded.`
 - Each Testing line names what was run and the result. Tick a box only once that check has actually passed; a box stays unchecked only with a reason.
 - Put `Closes #N` for every linked issue in Related, never in a section of its own.
 - The description may start with lines the platform or tool adds (an attribution line, for example). Keep them where they are and put the sections below them.
@@ -145,7 +151,7 @@ For UI changes: put before/after screenshots under After, or note there that the
 
 ### 4. Run `/create-pr` with the description
 
-Pass the drafted description to `/create-pr`. The skill handles: branch push, base branch selection, and PR creation.
+Pass the drafted description to `/create-pr`. The skill handles: branch push, base branch selection, and PR creation. On an update it rewrites the Verification section before the push (its Step 3), so the `synchronize` event carries the current ledger.
 
 ### 5. Monitor CI
 
@@ -163,7 +169,7 @@ Wait for all checks to complete.
 **A check fails:**
 1. Fetch the failure log: `gh run view <run-id> --log-failed`
 2. Analyze the failure. A failing test, build error or lint error is a code issue. An infrastructure failure (no test ran: runner or job lost, stuck or cancelled, registry unreachable; GitHub Actions or GitLab CI) is not.
-3. If it's a code issue: hand off to the orchestrator (the `/ship` session) with failure details for executor routing. At most three CI_FAIL fix rounds per PR, then escalate (same definition of a round as create-pr Step 9). A failing test is never re-run to green.
+3. If it's a code issue: hand off to the orchestrator (the `/ship` session) with failure details for executor routing. At most three CI_FAIL fix rounds per PR, then escalate (same definition of a round as create-pr Step 9). A failing test is never re-run to green. After the fix, the ship runbook's Ledger refresh runs again before the push, so CI's ledger check sees the new HEAD.
 4. If it's an infrastructure failure: re-run once and re-poll. A second failure escalates.
 5. If the cause is unclear, or the re-run fails again: escalate to user with run ID, log excerpt, and diagnosis
 

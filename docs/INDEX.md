@@ -31,6 +31,7 @@
 | flat-skill-prefix: `sdd-`/`render-` prefix for flat-installed skills, with upgrade migration (0.20.0) | [`requirements.md`](specs/flat-skill-prefix/requirements.md), [`design.md`](specs/flat-skill-prefix/design.md), [`tasks.md`](specs/flat-skill-prefix/tasks.md) | Approved |
 | proof-and-checks: proof record and gate, boundary gate, `/sdd:codify` with recall, `/sdd:verify-kit` (0.22.0) | [`requirements.md`](specs/proof-and-checks/requirements.md), [`design.md`](specs/proof-and-checks/design.md), [`tasks.md`](specs/proof-and-checks/tasks.md) | Review |
 | pre-pr-verification: `create-pr` verifies before push, Risk section, fix and CI-failure caps (0.23.0) | [`requirements.md`](specs/pre-pr-verification/requirements.md), [`design.md`](specs/pre-pr-verification/design.md), [`tasks.md`](specs/pre-pr-verification/tasks.md) | Approved |
+| verification-integrity: gate readiness, test gates, run ledger checked by CI, read-only tests and second-opinion review, escape tracing (0.24.0) | [`requirements.md`](specs/verification-integrity/requirements.md), [`design.md`](specs/verification-integrity/design.md), [`tasks.md`](specs/verification-integrity/tasks.md) | Approved |
 
 ## Research
 
