@@ -150,8 +150,8 @@ def read_session(path):
 def inside(path, folder):
     """True when path is folder or inside it (Path.is_relative_to needs Python 3.9)."""
     try:
-        path.relative_to(folder)
-    except ValueError:
+        path.resolve().relative_to(folder.resolve())
+    except (ValueError, OSError):
         return False
     return True
 

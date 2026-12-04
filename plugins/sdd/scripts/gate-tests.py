@@ -120,7 +120,7 @@ def norm(path):
 
 def git(*args):
     try:
-        r = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError as e:
         raise UsageError(f"cannot run git: {e}")
     if r.returncode != 0:
