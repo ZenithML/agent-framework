@@ -43,11 +43,12 @@ class FrontmatterTests(unittest.TestCase):
     def test_strict_schema_on_both_skills(self):
         expected = {"version": "1.0.0", "owner": "zenithml", "updated": "2026-12-02",
                     "source": "docs/specs/proof-and-checks/design.md"}
+        bumped = {"codify": {"version": "1.1.0", "updated": "2026-12-03"}}
         for name in NEW_SKILLS:
             fm = frontmatter(name)
             with self.subTest(skill=name):
                 self.assertEqual(fm.get("name"), name)
-                for key, value in expected.items():
+                for key, value in {**expected, **bumped.get(name, {})}.items():
                     self.assertEqual(fm.get(key), value, key)
                 self.assertIn("changelog", fm)
 

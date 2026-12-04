@@ -20,7 +20,7 @@ Usage:
   skip   record that no proof is needed (for example a docs-only change).
   check  validate the manifest; with --design, require one entry per QA scenario of the design.
          Prints FAIL: lines, then SKIPPED: <reason> or OK: <n> entries.
-  list   print the entries, or a Markdown table with --md.
+  list   print the entries, or a Markdown table with --md (with a Commit column).
 
 Exit:  0 ok, 1 check failed, 2 usage, bad input, or a manifest that cannot be written to.
 """
@@ -30,6 +30,7 @@ import datetime
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -55,6 +56,16 @@ def empty_manifest():
 
 def store_dir(root):
     return Path(root) / ".review" / "proof"
+
+
+def git_head(root):
+    """HEAD of the repository containing root, or '' outside git (VI-3.3)."""
+    try:
+        r = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True,
+                           encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def ensure_store(proof_dir):
@@ -186,7 +197,7 @@ def cmd_add(args):
             name = f"{entry_id}-{slugify(scenario)}-{args.phase}{ext}"
             (proof_dir / name).write_bytes(data)
             entry = {"id": entry_id, "scenario": scenario, "kind": args.kind, "phase": args.phase,
-                     "file": name, "created": utc_now()}
+                     "file": name, "created": utc_now(), "head": git_head(args.root)}
             entry.update(optional)
             manifest["entries"].append(entry)
             manifest["skipped"] = None  # proof now exists
@@ -359,10 +370,13 @@ def cmd_list(args):
     if not entries and not m.get("skipped"):
         lines.append("No proof recorded.")
     if args.md and entries:
-        lines.append("| Scenario | Kind | Phase | Bug | File | Note |")
-        lines.append("|---|---|---|---|---|---|")
+        lines.append("| Scenario | Kind | Phase | Bug | File | Commit | Note |")
+        lines.append("|---|---|---|---|---|---|---|")
         for e in entries:
-            cells = [e.get(k) for k in ("scenario", "kind", "phase", "bug", "file", "note")]
+            head = e.get("head") if isinstance(e.get("head"), str) else ""
+            cells = [e.get(k) for k in ("scenario", "kind", "phase", "bug", "file")]
+            cells.append(head[:7])
+            cells.append(e.get("note"))
             lines.append("| " + " | ".join(md_cell(c) for c in cells) + " |")
     elif entries:
         for e in entries:

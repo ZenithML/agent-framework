@@ -11,7 +11,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASH_BIN="${1:-bash}"
-CLI="$ROOT/plugins/ci-runner/bin/ci-runner"
+CLI="$ROOT/plugins/ci-runner/scripts/ci-runner"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 FAILS=0

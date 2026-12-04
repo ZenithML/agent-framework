@@ -55,7 +55,8 @@ Log `[Ship] Profile: <profile> (<flag | config | default>)`.
 | `standard` (default) | spec and design with critic, tests, exploratory QA, review-diff | ordinary features and fixes |
 | `strict` | full Failure Modes & Degradation Matrix, critic, Prosecutor/Defender tests, mutation gate, exploratory QA, review-diff | payments, auth, data loss, concurrency |
 
-The runbook's **Profiles** section has the per-stage table. If a `fast` change turns out to need a
+The runbook's **Profiles** section has the per-stage table. Before Stage 1 the run checks readiness
+with `gate-readiness.py`. Under `strict`, a `gate-readiness.py` exit 1 (an inert test or mutation gate) stops the run before Stage 1, and the user sets the key the output names. If a `fast` change turns out to need a
 design decision (it touches an interface, data or auth), stop and ask the user whether to rerun
 with `--profile standard`; do not escalate silently.
 

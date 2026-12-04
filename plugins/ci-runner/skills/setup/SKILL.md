@@ -14,7 +14,7 @@ Run `command -v ci-runner`. If it is missing, run the installer from the plugin'
 which is the parent of this skill's `skills/` folder:
 
 ```bash
-<plugin-dir>/install.sh            # links bin/ci-runner into ~/.local/bin
+<plugin-dir>/install.sh            # links scripts/ci-runner into ~/.local/bin
 ```
 
 Without the plugin on disk: `git clone https://github.com/zenithml/agent-framework` and run

@@ -1,0 +1,829 @@
+"""Tests for gate-tests.py: `ran` (the test count rises when test files are added), `listed`
+(every tracked test file is in test.suiteList or matched by test.suiteExclude) and `known`
+(failing tests have valid, unexpired known-failure entries). Each test runs the script as a
+subprocess in a temp git repository or directory."""
+import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "plugins/sdd/scripts/gate-tests.py"
+
+
+def utc_today():
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def days_from_today(n):
+    return (utc_today() + datetime.timedelta(days=n)).isoformat()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def run_script(self, *args, env=None):
+        full_env = {**os.environ, **env} if env else None
+        r = subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], cwd=str(self.dir),
+                           env=full_env, capture_output=True, text=True, encoding="utf-8")
+        return r.returncode, r.stdout + r.stderr
+
+    def write(self, name, content):
+        path = self.dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+        return path
+
+    def snapshot(self, name, tests):
+        return self.write(name, {"version": 1, "label": name, "tests": tests})
+
+    def config(self, test_section):
+        return self.write(".claude/sdd/config.json", {"test": test_section})
+
+    def git_repo(self, *files):
+        """A git repository with the given files tracked (added to the index, not committed)."""
+        subprocess.run(["git", "init", "-q"], cwd=str(self.dir), check=True)
+        for name in files:
+            self.write(name, "")
+        subprocess.run(["git", "add", "--", *files], cwd=str(self.dir), check=True)
+
+
+class RanTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.write("tests/test_new.py", "")
+        self.write("other/test_new.py", "")
+
+    def before_after(self, before, after):
+        return (self.snapshot("before.json", before), self.snapshot("after.json", after))
+
+    def test_count_rising_with_an_added_file_passes(self):
+        b, a = self.before_after({"passed": 10, "failed": 0}, {"passed": 12, "failed": 0})
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added", "tests/test_new.py")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.startswith("OK"), out)
+
+    def test_count_not_rising_with_an_added_file_fails(self):
+        b, a = self.before_after({"passed": 10, "failed": 0}, {"passed": 10, "failed": 0})
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added", "other/test_new.py")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: 1 test file(s) added but the test count did not rise (10 -> 10)", out)
+        self.assertIn("is the new file run by commands.test?", out)
+
+    def test_failed_tests_count_toward_the_total(self):
+        b, a = self.before_after({"passed": 10, "failed": 0}, {"passed": 9, "failed": 2})
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added", "tests/test_new.py")
+        self.assertEqual(code, 0, out)
+
+    def test_a_falling_count_fails(self):
+        b, a = self.before_after({"passed": 10, "failed": 0}, {"passed": 8, "failed": 0})
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added", "tests/test_new.py")
+        self.assertEqual(code, 1, out)
+        self.assertIn("(10 -> 8)", out)
+
+    def test_no_added_files_is_ok(self):
+        b, a = self.before_after({"passed": 10, "failed": 0}, {"passed": 10, "failed": 0})
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added")
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK: no test files added", out)
+
+    def test_unparsed_before_counts_are_unknown_not_ok(self):
+        b, a = self.before_after(None, {"passed": 12, "failed": 0})
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added", "tests/test_new.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("UNKNOWN: before snapshot has no parsed test counts", out)
+        self.assertNotIn("OK", out)
+
+    def test_unparsed_after_counts_are_unknown_not_ok(self):
+        b, a = self.before_after({"passed": 10, "failed": 0}, None)
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added", "tests/test_new.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("UNKNOWN: after snapshot has no parsed test counts", out)
+        self.assertNotIn("OK", out)
+
+    def test_added_file_that_does_not_exist_is_a_usage_error(self):
+        b, a = self.before_after({"passed": 10, "failed": 0}, {"passed": 12, "failed": 0})
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added", "tests/test_gone.py")
+        self.assertEqual(code, 2, out)
+
+    def test_missing_snapshot_is_a_usage_error(self):
+        b = self.snapshot("before.json", {"passed": 10, "failed": 0})
+        code, out = self.run_script("ran", "--before", b, "--after", self.dir / "nope.json",
+                                    "--added", "tests/test_new.py")
+        self.assertEqual(code, 2, out)
+
+    def test_snapshot_that_is_not_json_is_a_usage_error(self):
+        b = self.snapshot("before.json", {"passed": 10, "failed": 0})
+        bad = self.write("after.json", "not json {")
+        code, out = self.run_script("ran", "--before", b, "--after", bad, "--added", "tests/test_new.py")
+        self.assertEqual(code, 2, out)
+
+
+class ListedTests(Base):
+    SUITES = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+
+    def test_unlisted_test_file_fails_with_a_json_list(self):
+        self.git_repo(*self.SUITES)
+        self.write("suites.json", ["tests/test_a.py", "tests/test_b.py"])
+        self.config({"suiteList": "suites.json"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_c.py", out)
+        self.assertNotIn("FAIL: tests/test_a.py", out)
+        self.assertNotIn("FAIL: tests/test_b.py", out)
+
+    def test_unlisted_test_file_fails_with_a_line_list(self):
+        self.git_repo(*self.SUITES)
+        self.write("suites.txt", "# suites run by npm test\n\ntests/test_a.py\n./tests/test_b.py\n")
+        self.config({"suiteList": "suites.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_c.py", out)
+        self.assertNotIn("FAIL: tests/test_b.py", out)
+
+    def test_every_test_file_listed_passes(self):
+        self.git_repo(*self.SUITES)
+        self.write("suites.txt", "tests/test_a.py\ntests/test_b.py\ntests/test_c.py\n")
+        self.config({"suiteList": "suites.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK", out)
+
+    def test_excluded_file_passes_without_being_listed(self):
+        self.git_repo(*self.SUITES)
+        self.write("suites.txt", "tests/test_a.py\ntests/test_b.py\n")
+        self.config({"suiteList": "suites.txt", "suiteExclude": ["tests/test_c.py"]})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 0, out)
+
+    def test_suite_exclude_wins_over_the_pattern(self):
+        self.git_repo(*self.SUITES)
+        self.write("suites.txt", "tests/test_a.py\n")
+        self.config({"suiteList": "suites.txt", "suiteExclude": ["tests/test_[bc].py"]})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 0, out)
+
+    def test_leading_double_star_matches_a_root_test_file(self):
+        # The default filePattern '**/*.test.*' matches a.test.js at the root (the leading
+        # '**/' also matches at the root), so it must be listed or excluded.
+        self.git_repo(*self.SUITES, "a.test.js")
+        self.write("suites.txt", "\n".join(self.SUITES) + "\n")
+        self.config({"suiteList": "suites.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: a.test.js", out)
+
+    def test_leading_double_star_exclude_matches_a_root_test_file(self):
+        self.git_repo(*self.SUITES, "a.test.js")
+        self.write("suites.txt", "\n".join(self.SUITES) + "\n")
+        self.config({"suiteList": "suites.txt", "suiteExclude": ["**/a.test.js"]})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 0, out)
+
+    def test_glob_without_a_slash_matches_the_basename(self):
+        self.git_repo("pkg/deep/x_test.py")
+        self.write("suites.txt", "tests/test_a.py\n")
+        self.config({"suiteList": "suites.txt", "filePattern": "x_test.py"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: pkg/deep/x_test.py", out)
+
+    def test_untracked_test_file_is_not_reported(self):
+        self.git_repo(*self.SUITES)
+        self.write("suites.txt", "tests/test_a.py\ntests/test_b.py\ntests/test_c.py\n")
+        self.write("tests/test_untracked.py", "")
+        self.config({"suiteList": "suites.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 0, out)
+
+    def test_unset_suite_list_skips(self):
+        self.git_repo(*self.SUITES)
+        self.config({"filePattern": "tests/**"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 0, out)
+        self.assertIn("SKIP: test.suiteList is not set", out)
+
+    def test_no_config_file_skips(self):
+        self.git_repo(*self.SUITES)
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 0, out)
+        self.assertIn("SKIP: test.suiteList is not set", out)
+
+    def test_suite_list_pointing_at_a_missing_file_is_a_usage_error(self):
+        self.git_repo(*self.SUITES)
+        self.config({"suiteList": "nope.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 2, out)
+
+
+class KnownTests(Base):
+    def entry(self, **overrides):
+        entry = {"test": "a", "reason": "flaky on CI", "owner": "ana", "expires": days_from_today(7)}
+        entry.update(overrides)
+        return entry
+
+    def known_file(self, *entries):
+        return self.write(".claude/sdd/known-failures.json", list(entries))
+
+    def test_valid_entry_covers_the_failing_test(self):
+        self.known_file(self.entry())
+        code, out = self.run_script("known", "--failing", "a")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"KNOWN: a (owner ana, expires {days_from_today(7)})", out)
+
+    def test_expired_yesterday_fails(self):
+        yesterday = days_from_today(-1)
+        self.known_file(self.entry(expires=yesterday))
+        code, out = self.run_script("known", "--failing", "a")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"FAIL: known-failures entry 'a' expired {yesterday}", out)
+
+    def test_expired_entry_fails_even_without_a_failing_test(self):
+        self.known_file(self.entry(expires=days_from_today(-1)))
+        code, out = self.run_script("known")
+        self.assertEqual(code, 1, out)
+        self.assertIn("expired", out)
+
+    def test_expires_today_is_valid(self):
+        self.known_file(self.entry(expires=days_from_today(0)))
+        code, out = self.run_script("known", "--failing", "a")
+        self.assertEqual(code, 0, out)
+        self.assertIn("KNOWN: a", out)
+
+    def test_bad_date_fails(self):
+        for bad in ("12/31/2026", "2026-1-5", "tomorrow"):
+            with self.subTest(expires=bad):
+                self.known_file(self.entry(expires=bad))
+                code, out = self.run_script("known")
+                self.assertEqual(code, 1, out)
+                self.assertIn("is not YYYY-MM-DD", out)
+
+    def test_impossible_calendar_date_is_not_a_valid_date(self):
+        self.write(".claude/sdd/known-failures.json", [{
+            "test": "a", "reason": "flaky", "owner": "ana", "expires": "2027-02-30"}])
+        code, out = self.run_script("known", "--failing", "a")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: known-failures entry 'a' expires '2027-02-30' is not a valid date", out)
+        self.assertNotIn("YYYY-MM-DD", out)
+
+    def test_missing_field_fails(self):
+        for field in ("test", "reason", "owner", "expires"):
+            with self.subTest(missing=field):
+                entry = self.entry()
+                del entry[field]
+                self.known_file(entry)
+                code, out = self.run_script("known")
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"has no {field}", out)
+
+    def test_failing_name_without_a_valid_entry_fails(self):
+        self.known_file(self.entry())
+        code, out = self.run_script("known", "--failing", "a", "b")
+        self.assertEqual(code, 1, out)
+        self.assertIn("KNOWN: a", out)
+        self.assertIn("FAIL: b is failing and has no valid known-failures entry", out)
+        self.assertNotIn("FAIL: a is failing", out)
+
+    def test_failing_name_must_match_the_entry_exactly(self):
+        self.known_file(self.entry(test="login"))
+        code, out = self.run_script("known", "--failing", "login flow")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: login flow is failing", out)
+
+    def test_failing_name_with_no_known_failures_file_fails(self):
+        code, out = self.run_script("known", "--failing", "a")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: a is failing", out)
+
+    def test_no_known_failures_file_and_no_failing_tests_is_ok(self):
+        code, out = self.run_script("known")
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK: no known failures", out)
+
+    def test_known_failures_file_that_is_not_json_is_a_usage_error(self):
+        self.write(".claude/sdd/known-failures.json", "[{")
+        code, out = self.run_script("known")
+        self.assertEqual(code, 2, out)
+
+
+class ListedFormatTests(Base):
+    SUITES = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+
+    def setUp(self):
+        super().setUp()
+        self.git_repo(*self.SUITES)
+
+    def test_commented_out_test_path_is_still_unlisted(self):
+        self.write("suites.txt", "tests/test_a.py\ntests/test_b.py\n# tests/test_c.py\n")
+        self.config({"suiteList": "suites.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_c.py is a test file", out)
+
+    def test_hash_line_is_a_comment_even_when_it_names_a_tracked_file(self):
+        # The list rule is "# lines are ignored", so the line "#test_odd_test.py" lists nothing and
+        # the tracked file "#test_odd_test.py" is reported as unlisted.
+        self.write("#odd_test.py", "")
+        subprocess.run(["git", "add", "--", "#odd_test.py"], cwd=str(self.dir), check=True)
+        self.write("suites.txt", "\n".join(self.SUITES) + "\n#odd_test.py\n")
+        self.config({"suiteList": "suites.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: #odd_test.py is a test file", out)
+
+    def test_backslash_and_dot_slash_spellings_are_normalised_in_both_formats(self):
+        for spelling in ("tests\\test_c.py", "./tests/test_c.py"):
+            for fmt in ("json", "line"):
+                with self.subTest(spelling=spelling, fmt=fmt):
+                    listed = ["tests/test_a.py", "tests/test_b.py", spelling]
+                    if fmt == "json":
+                        self.write("suites.json", listed)
+                        self.config({"suiteList": "suites.json"})
+                    else:
+                        self.write("suites.txt", "\n".join(listed) + "\n")
+                        self.config({"suiteList": "suites.txt"})
+                    code, out = self.run_script("listed")
+                    self.assertEqual(code, 0, out)
+
+    def test_exact_ok_line_when_every_file_is_listed(self):
+        self.write("suites.txt", "\n".join(self.SUITES) + "\n")
+        self.config({"suiteList": "suites.txt"})
+        code, out = self.run_script("listed")
+        self.assertEqual((code, out.strip()), (0, "OK: every test file is in test.suiteList"))
+
+    def test_config_option_reads_the_given_file(self):
+        self.write("suites.txt", "tests/test_a.py\n")
+        self.write("cfg/custom.json", {"test": {"suiteList": "suites.txt"}})
+        code, out = self.run_script("listed", "--config", "cfg/custom.json")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_b.py", out)
+        self.assertNotIn("FAIL: tests/test_a.py", out)
+
+    def test_config_option_ignores_the_default_config_file(self):
+        # The default config points at a suite list that does not exist; reading it would exit 2.
+        self.write(".claude/sdd/config.json", {"test": {"suiteList": "missing.txt"}})
+        self.write("cfg/custom.json", {"test": {}})
+        code, out = self.run_script("listed", "--config", "cfg/custom.json")
+        self.assertEqual(code, 0, out)
+        self.assertIn("SKIP: test.suiteList is not set", out)
+
+
+class KnownFormatTests(Base):
+    def entry(self, **overrides):
+        entry = {"test": "a", "reason": "flaky on CI", "owner": "ana", "expires": days_from_today(7)}
+        entry.update(overrides)
+        return entry
+
+    def test_exact_ok_line_when_failing_tests_are_known(self):
+        self.write(".claude/sdd/known-failures.json", [self.entry()])
+        code, out = self.run_script("known", "--failing", "a")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[-1], "OK: every failing test is known")
+
+    def test_exact_ok_line_counts_valid_entries(self):
+        self.write(".claude/sdd/known-failures.json", [self.entry()])
+        code, out = self.run_script("known")
+        self.assertEqual((code, out.strip()), (0, "OK: 1 valid known-failure entry"))
+        self.write(".claude/sdd/known-failures.json", [self.entry(), self.entry(test="b")])
+        code, out = self.run_script("known")
+        self.assertEqual((code, out.strip()), (0, "OK: 2 valid known-failure entries"))
+
+    def test_file_option_reads_the_given_path(self):
+        self.write("custom/known.json", [self.entry()])
+        code, out = self.run_script("known", "--failing", "a", "--file", "custom/known.json")
+        self.assertEqual(code, 0, out)
+        self.assertIn("KNOWN: a", out)
+
+    def test_file_option_ignores_the_default_file(self):
+        self.write(".claude/sdd/known-failures.json", [self.entry(expires=days_from_today(-1))])
+        self.write("custom/known.json", [])
+        code, out = self.run_script("known", "--file", "custom/known.json")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.strip(), "OK: no known failures")
+
+    def test_non_object_entry_fails(self):
+        self.write(".claude/sdd/known-failures.json", ["just a string", self.entry()])
+        code, out = self.run_script("known")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: known-failures entry #1 is not an object", out)
+
+    def test_known_failures_file_that_is_not_an_array_is_a_usage_error(self):
+        self.write(".claude/sdd/known-failures.json", {"test": "a"})
+        code, out = self.run_script("known")
+        self.assertEqual(code, 2, out)
+
+    def test_blank_field_fails(self):
+        self.write(".claude/sdd/known-failures.json", [self.entry(owner="   ")])
+        code, out = self.run_script("known")
+        self.assertEqual(code, 1, out)
+        self.assertIn("has no owner", out)
+
+
+class ConfigTypeTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.git_repo("tests/test_a.py")
+
+    def test_wrong_types_are_usage_errors(self):
+        cases = {
+            "suiteList is a list": {"test": {"suiteList": ["tests/test_a.py"]}},
+            "suiteList is blank": {"test": {"suiteList": "   "}},
+            "suiteList is a number": {"test": {"suiteList": 3}},
+            "suiteExclude is a string": {"test": {"suiteExclude": "e2e/**"}},
+            "suiteExclude has a non-string": {"test": {"suiteExclude": ["e2e/**", 4]}},
+            "filePattern is a number": {"test": {"filePattern": 5}},
+            "test is not an object": {"test": "tests/**"},
+            "config is not an object": ["tests/**"],
+        }
+        for label, config in cases.items():
+            with self.subTest(case=label):
+                self.write(".claude/sdd/config.json", config)
+                code, out = self.run_script("listed")
+                self.assertEqual(code, 2, out)
+
+    def test_invalid_config_json_is_a_usage_error(self):
+        self.write(".claude/sdd/config.json", "{")
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 2, out)
+
+
+class SnapshotShapeTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.write("tests/test_new.py", "")
+
+    def test_tests_without_both_counts_is_unknown(self):
+        b = self.write("before.json", {"tests": {"passed": 10}})
+        a = self.write("after.json", {"tests": {"passed": 12, "failed": 0}})
+        code, out = self.run_script("ran", "--before", b, "--after", a, "--added", "tests/test_new.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("UNKNOWN: before snapshot has no parsed test counts", out)
+
+
+class UtcExpiryTests(Base):
+    # Pacific/Kiritimati (UTC+14) and Etc/GMT+12 (UTC-12) put the local date one day ahead of
+    # and one day behind the UTC date for part of every day, so reading the local date fails.
+    ZONES = ("Pacific/Kiritimati", "Etc/GMT+12")
+
+    def test_expiry_is_judged_on_the_utc_date_in_any_timezone(self):
+        today = utc_today()
+        cases = {
+            "expires on the UTC date is valid": (today.isoformat(), 0),
+            "expired the UTC day before is expired": ((today - datetime.timedelta(days=1)).isoformat(), 1),
+        }
+        for tz in self.ZONES:
+            for label, (expires, want) in cases.items():
+                with self.subTest(tz=tz, case=label):
+                    self.write(".claude/sdd/known-failures.json", [{
+                        "test": "a", "reason": "flaky", "owner": "ana", "expires": expires}])
+                    code, out = self.run_script("known", "--failing", "a", env={"TZ": tz})
+                    self.assertEqual(code, want, out)
+
+
+class ReadonlyTests(Base):
+    """`readonly --tests-commit C`: the Prosecutor's test files are not changed after C, and no
+    skip marker is added to a test file after C."""
+
+    # (line added to a test file, marker the gate must name)
+    MARKERS = [
+        ("it.skip('works', () => {});", "it.skip("),
+        ("xit('works', () => {});", "xit("),
+        ("xdescribe('suite', () => {});", "xdescribe("),
+        ("xtest('works', () => {});", "xtest("),
+        ("@pytest.mark.skip(reason='later')", "@pytest.mark.skip"),
+        ("pytest.skip('not yet')", "pytest.skip("),
+        ("@unittest.skip('later')", "@unittest.skip"),
+        ('t.Skip("not yet")', "t.Skip("),
+        ("@Disabled", "@Disabled"),
+        ("@Ignore", "@Ignore"),
+        ("#[ignore]", "#[ignore]"),
+        ("@unittest.skipIf(True, 'later')", "@unittest.skip"),
+        ("@pytest.mark.skipif(True, reason='later')", "@pytest.mark.skip"),
+        ('self.skipTest("not yet")', ".skipTest("),
+    ]
+
+    def fresh_repo(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.git("init", "-q")
+        # The fixtures name their test files tests/..., which the default filePattern no longer
+        # matches for every file, so the repository declares its test files explicitly. The
+        # config is excluded from git: readonly counts every file of the tests commit.
+        self.write(".claude/sdd/config.json", {"test": {"filePattern": "tests/**"}})
+        self.write(".git/info/exclude", ".claude/\n")
+
+    def git(self, *args):
+        r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                           cwd=str(self.dir), capture_output=True, text=True, encoding="utf-8")
+        if r.returncode != 0:
+            raise AssertionError(f"git {' '.join(args)} failed: {r.stderr}")
+        return r.stdout
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def prosecutor_commit(self):
+        """A Prosecutor commit adding tests/test_a.py, and the sha of that commit."""
+        self.fresh_repo()
+        self.write("tests/test_a.py", "def test_a():\n    assert 1\n")
+        return self.commit("test: add failing tests")
+
+    def test_modified_test_file_after_the_tests_commit_fails(self):
+        c = self.prosecutor_commit()
+        self.write("tests/test_a.py", "def test_a():\n    assert True\n")
+        self.commit("fix: weaken test")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py was modified after the Prosecutor's commit", out)
+
+    def test_deleted_test_file_after_the_tests_commit_fails(self):
+        c = self.prosecutor_commit()
+        (self.dir / "tests/test_a.py").unlink()
+        self.commit("fix: drop test")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py was deleted after the Prosecutor's commit", out)
+
+    def test_renamed_test_file_fails_on_its_old_path(self):
+        c = self.prosecutor_commit()
+        self.git("mv", "tests/test_a.py", "tests/test_renamed.py")
+        self.commit("fix: rename test")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py was renamed", out)
+
+    def test_each_skip_marker_added_to_a_test_file_fails(self):
+        for line, marker in self.MARKERS:
+            with self.subTest(marker=marker):
+                self.fresh_repo()
+                self.write("tests/base.txt", "// base\n")
+                c = self.commit("test: add base")
+                self.write("tests/new_suite.txt", line + "\n")
+                self.commit("fix: skip")
+                code, out = self.run_script("readonly", "--tests-commit", c)
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL: tests/new_suite.txt:1 adds a skip marker", out)
+                self.assertIn(marker, out)
+
+    def test_marker_on_a_later_line_of_an_existing_test_file_reports_its_line(self):
+        cases = [
+            ("a\nxit('a', () => {});\nb\nc\n", 2),
+            ("a\nb\nc\nok();\nit.skip('w', () => {});\n", 5),
+        ]
+        for content, want in cases:
+            with self.subTest(line=want):
+                self.fresh_repo()
+                self.write("tests/test_a.py", "a\nb\nc\n")
+                c = self.commit("test: add")
+                self.write("tests/test_a.py", content)
+                self.commit("fix: add a skip")
+                code, out = self.run_script("readonly", "--tests-commit", c)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"FAIL: tests/test_a.py:{want} adds a skip marker", out)
+
+    def test_mixed_diff_counts_a_marker_only_in_the_test_file(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "a\n")
+        c = self.commit("test: add")
+        self.write("src/app.py", "it.skip('not a test', () => {});\nmore();\n")
+        self.write("tests/new_suite.txt", "ok();\nxit('x', () => {});\n")
+        self.commit("fix: add")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/new_suite.txt:2 adds a skip marker", out)
+        self.assertNotIn("src/app.py", out)
+        self.assertEqual(out.count("FAIL:"), 1, out)
+
+    def test_deleted_test_file_is_not_scanned_for_markers(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "a\n")
+        self.write("tests/old.txt", "it.skip('gone', () => {});\n")
+        c = self.commit("test: add")
+        (self.dir / "tests/old.txt").unlink()
+        self.commit("chore: drop the old suite")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/old.txt was deleted after the Prosecutor's commit", out)
+        self.assertNotIn("adds a skip marker", out)
+
+    def test_added_line_that_looks_like_a_file_header_is_scanned(self):
+        cases = [
+            ("++ b/other.py\nit.skip('x', () => {});\n", 2),
+            ("++ it.skip('x', () => {});\n", 1),
+        ]
+        for content, want in cases:
+            with self.subTest(content=content):
+                self.fresh_repo()
+                self.write("tests/test_a.py", "a\n")
+                c = self.commit("test: add")
+                self.write("tests/new_suite.txt", content)
+                self.commit("fix: add")
+                code, out = self.run_script("readonly", "--tests-commit", c)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"FAIL: tests/new_suite.txt:{want} adds a skip marker", out)
+
+    def test_quoted_and_spaced_test_file_names_are_scanned(self):
+        for name in ("tests/t\u00e9st_new.txt", "tests/my suite.txt", 'tests/q"x.txt'):
+            with self.subTest(name=name):
+                self.fresh_repo()
+                self.write("tests/test_a.py", "a\n")
+                c = self.commit("test: add")
+                self.write(name, "it.skip('x', () => {});\n")
+                self.commit("fix: skip")
+                code, out = self.run_script("readonly", "--tests-commit", c)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"FAIL: {name}:1 adds a skip marker", out)
+
+    def test_modified_and_marked_in_one_commit_gives_both_fail_lines(self):
+        c = self.prosecutor_commit()
+        self.write("tests/test_a.py", "def test_a():\n    assert True\nit.skip('x', () => {});\n")
+        self.commit("fix: weaken and skip")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py was modified after the Prosecutor's commit", out)
+        self.assertIn("FAIL: tests/test_a.py:3 adds a skip marker (.skip(): ", out)
+        self.assertEqual(out.count("FAIL:"), 2, out)
+
+    def test_appended_test_after_the_tests_commit_passes(self):
+        # The kill-mutant case: a later commit only adds lines to a Prosecutor file.
+        c = self.prosecutor_commit()
+        self.write("tests/test_a.py", "def test_a():\n    assert 1\n\ndef test_mutant():\n    assert 2\n")
+        self.commit("test: kill mutant")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 0, out)
+        short = self.git("rev-parse", "--short", c).strip()
+        self.assertEqual(out.strip(), f"OK: 1 test files unchanged since {short}")
+
+    def test_skip_added_to_an_existing_test_is_the_only_failure(self):
+        # QA 4: the file is only appended to, so the marker is the sole violation.
+        c = self.prosecutor_commit()
+        self.write("tests/test_a.py", "def test_a():\n    assert 1\n@unittest.skip('later')\ndef test_b():\n    pass\n")
+        self.commit("fix: skip")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py:3 adds a skip marker", out)
+        self.assertEqual(out.count("FAIL:"), 1, out)
+
+    def test_a_file_with_two_removed_lines_is_reported_once(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "a\nb\nc\n")
+        c = self.commit("test: add")
+        self.write("tests/test_a.py", "x\ny\nc\n")
+        self.commit("fix: edit two lines")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.count("was modified after"), 1, out)
+
+    def test_every_tests_commit_is_checked_and_ok_names_them_all(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "a\n")
+        c1 = self.commit("test: add a")
+        self.write("tests/test_b.py", "b\n")
+        c2 = self.commit("test: add b")
+        code, out = self.run_script("readonly", "--tests-commit", c1, "--tests-commit", c2)
+        self.assertEqual(code, 0, out)
+        s1 = self.git("rev-parse", "--short", c1).strip()
+        s2 = self.git("rev-parse", "--short", c2).strip()
+        self.assertEqual(out.strip(), f"OK: 2 test files unchanged since {s1}, {s2}")
+
+    def test_a_violation_against_one_tests_commit_fails_the_run(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "a\n")
+        c1 = self.commit("test: add a")
+        self.write("tests/test_b.py", "b\n")
+        c2 = self.commit("test: add b")
+        self.write("tests/test_a.py", "changed\n")
+        self.commit("fix: edit a")
+        code, out = self.run_script("readonly", "--tests-commit", c1, "--tests-commit", c2)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_a.py was modified after the Prosecutor's commit", out)
+        self.assertEqual(out.count("FAIL:"), 1, out)
+
+    def test_one_foreign_commit_among_several_is_a_usage_error(self):
+        c = self.prosecutor_commit()
+        code, out = self.run_script("readonly", "--tests-commit", c, "--tests-commit", "deadbeef")
+        self.assertEqual(code, 2, out)
+
+    def test_explicit_missing_config_is_a_usage_error(self):
+        c = self.prosecutor_commit()
+        code, out = self.run_script("readonly", "--tests-commit", c, "--config", "nope.json")
+        self.assertEqual(code, 2, out)
+
+    def test_skip_marker_lookalikes_are_not_flagged(self):
+        lookalikes = ["sys.exit(1)", "process.exit(0)", "@IgnoreRest", "reexit(3)"]
+        for line in lookalikes:
+            with self.subTest(line=line):
+                self.fresh_repo()
+                self.write("tests/base.txt", "// base\n")
+                c = self.commit("test: add base")
+                self.write("tests/new_suite.txt", line + "\n")
+                self.commit("fix: add check")
+                code, out = self.run_script("readonly", "--tests-commit", c)
+                self.assertEqual(code, 0, out)
+
+    def test_skip_marker_in_a_non_test_file_is_not_flagged(self):
+        c = self.prosecutor_commit()
+        self.write("src/app.js", "it.skip(() => {});\n")
+        self.commit("feat: app")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 0, out)
+
+    def test_markers_in_the_tests_commit_itself_are_not_flagged(self):
+        self.fresh_repo()
+        self.write("tests/test_a.py", "@pytest.mark.skip\ndef test_a():\n    pass\n")
+        c = self.commit("test: add skipped test")
+        self.write("tests/test_b.py", "def test_b():\n    assert 1\n")
+        self.commit("feat: unrelated")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 0, out)
+
+    def test_untouched_tests_pass_with_the_ok_line(self):
+        c = self.prosecutor_commit()
+        self.write("src/app.py", "VALUE = 1\n")
+        self.commit("feat: app")
+        code, out = self.run_script("readonly", "--tests-commit", c)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"OK: 1 test files unchanged since {c[:7]}", out)
+
+    def test_foreign_commit_is_a_usage_error(self):
+        self.fresh_repo()
+        self.write("README.md", "base\n")
+        self.commit("chore: base")
+        self.git("checkout", "-q", "-b", "side")
+        self.write("tests/test_side.py", "def test_side():\n    pass\n")
+        side = self.commit("test: on another branch")
+        self.git("checkout", "-q", "-")
+        self.write("src/app.py", "VALUE = 1\n")
+        self.commit("feat: main")
+        code, out = self.run_script("readonly", "--tests-commit", side)
+        self.assertEqual(code, 2, out)
+        self.assertIn("is not an ancestor of HEAD", out)
+
+    def test_unknown_commit_is_a_usage_error(self):
+        self.fresh_repo()
+        self.write("README.md", "base\n")
+        self.commit("chore: base")
+        code, out = self.run_script("readonly", "--tests-commit", "0123456789abcdef0123456789abcdef01234567")
+        self.assertEqual(code, 2, out)
+        self.assertIn("gate-tests:", out)
+
+
+class ExplicitConfigTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.git_repo("tests/test_a.py")
+
+    def test_explicit_missing_config_is_a_usage_error_for_listed(self):
+        code, out = self.run_script("listed", "--config", "nope.json")
+        self.assertEqual(code, 2, out)
+
+    def test_absent_default_config_is_not_an_error(self):
+        code, out = self.run_script("listed")
+        self.assertEqual(code, 0, out)
+        self.assertIn("SKIP: test.suiteList is not set", out)
+
+
+class DefaultPatternTests(Base):
+    SUITES = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+
+    def listed_with(self, tracked, pattern=None):
+        self.git_repo(*self.SUITES, *tracked)
+        self.write("suites.txt", "\n".join(self.SUITES) + "\n")
+        section = {"suiteList": "suites.txt"}
+        if pattern is not None:
+            section["filePattern"] = pattern
+        self.config(section)
+        return self.run_script("listed")
+
+    def test_helper_under_tests_is_not_a_test_file_by_default(self):
+        code, out = self.listed_with(["tests/helper.py"])
+        self.assertEqual(code, 0, out)
+
+    def test_spec_files_are_test_files_by_default(self):
+        code, out = self.listed_with(["src/app.spec.ts"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: src/app.spec.ts is a test file", out)
+
+    def test_pycache_test_file_is_never_a_test_file_under_the_default_pattern(self):
+        code, out = self.listed_with(["tests/__pycache__/test_x.py"])
+        self.assertEqual(code, 0, out)
+
+    def test_pycache_is_skipped_even_when_a_configured_pattern_matches_it(self):
+        code, out = self.listed_with(["pkg/__pycache__/helper.py", "pkg/helper.py"], pattern="**/*.py")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: pkg/helper.py is a test file", out)
+        self.assertNotIn("__pycache__", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
