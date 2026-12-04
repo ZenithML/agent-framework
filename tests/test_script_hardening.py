@@ -46,7 +46,9 @@ class ExplicitEncodingTests(unittest.TestCase):
         for path in sorted(SCRIPTS.glob("*.py")):
             for call in self.calls(path):
                 f = call.func
-                is_run = isinstance(f, ast.Attribute) and f.attr in ("run", "check_output", "Popen")
+                names = ("run", "check_output", "Popen")
+                is_run = ((isinstance(f, ast.Attribute) and f.attr in names)
+                          or (isinstance(f, ast.Name) and f.id in names))
                 text_mode = any(k.arg == "text" and getattr(k.value, "value", False) is True
                                 for k in call.keywords)
                 if is_run and text_mode:
@@ -91,6 +93,21 @@ class FeatureMapPathTests(unittest.TestCase):
                     proc = self.check(root, code)
                     self.assertEqual(proc.returncode, 1, proc.stdout)
                     self.assertIn("must be relative and inside the repository", proc.stdout)
+
+
+class FeatureMapSymlinkTests(FeatureMapPathTests):
+    def test_paths_outside_the_repository_fail(self):
+        pass  # covered by the parent class
+
+    def test_symlink_leading_out_of_the_repository_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            (Path(tmp) / "outside.py").write_text("", encoding="utf-8")
+            os.symlink(Path(tmp) / "outside.py", root / "link.py")
+            proc = self.check(root, "`link.py`")
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("must be relative and inside the repository", proc.stdout)
 
 
 class EvidenceSizeTests(unittest.TestCase):

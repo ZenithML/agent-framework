@@ -172,12 +172,13 @@ def metrics_from_output(out):
 
 def size_of(root, paths):
     files = lines = 0
+    resolved_root = root.resolve()
     for rel in paths:
         base = (root / rel)
         items = [base] if base.is_file() else (p for p in base.rglob("*") if p.is_file())
         for p in items:
             try:
-                parents = p.resolve().relative_to(root.resolve()).parts[:-1]
+                parents = p.resolve().relative_to(resolved_root).parts[:-1]
             except (ValueError, OSError):  # outside the repository or unresolvable: not part of the area
                 continue
             if any(part in SKIP_DIRS for part in parents):
