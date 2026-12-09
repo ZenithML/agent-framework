@@ -225,8 +225,8 @@ manifest, the new upstream) so it can tell your edits from upstream changes:
 
 ![Upgrade decision tree: without a manifest every file is overwritten; with one, unedited files are updated or deleted, edited files are kept, and if upstream changed them too the upstream copy lands in .claude/sdd/upstream/ for a hand merge](assets/how-it-works/12-upgrade.excalidraw.svg)
 
-Compare `.claude/sdd/.harness-version` with this repo's plugin version to see whether a
-consumer is behind. Every route is exercised in CI by `tests/install-paths.sh`; the commands are
+`scripts/install-skills.sh --status <project>` reports whether a consumer is behind, read-only:
+version, files a re-run would change, local edits, conflicts, pending merges and Codex MCP drift. Every route is exercised in CI by `tests/install-paths.sh`; the commands are
 in [Installation](installation.md).
 
 ---

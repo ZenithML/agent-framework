@@ -81,8 +81,20 @@ or pass `--overwrite-local` to take the upstream version. Unresolved incoming co
 subsequent reruns until reconciled. Customized retired files remain
 tracked so an explicit later `--overwrite-local` can retire them. An install from before the manifest
 existed has no record of your edits, so its first re-run overwrites them. Check `git diff` after
-that run. Compare `.claude/sdd/.harness-version` against this
-repo's plugin version to see whether you are behind.
+that run.
+
+**To check whether an install is behind** without changing anything, run:
+
+```bash
+./scripts/install-skills.sh --status /path/to/your-project
+```
+
+It compares the project's install with this checkout and lists what a re-run would add, update
+or remove, the local edits it would keep, conflicts (edited locally and changed upstream),
+copies still waiting in `.claude/sdd/upstream/`, and Codex MCP drift when `.codex/config.toml`
+exists. It exits `0` when a re-run would change nothing, `3` when an update is available or a merge
+is pending, and `2` when the project has no harness install, so a scheduled CI job in the consumer
+repository can flag drift. An install with the render plugin is detected automatically.
 
 ### Upgrading from before 0.20
 
