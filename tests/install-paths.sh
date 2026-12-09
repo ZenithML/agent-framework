@@ -106,7 +106,7 @@ test_flat_codex() {
   check "codex: canonical critic role available" test -f "$c/.claude/agents/critic.md"
   check "codex: .agents/skills reaches the skills" test -f "$c/.agents/skills/sdd-ship/SKILL.md"
   check "codex: config.toml parses, keeps existing keys, mirrors .mcp.json" \
-    python3 -c "import tomllib,sys; d=tomllib.load(open('$c/.codex/config.toml','rb')); m=d['mcp_servers']; sys.exit(not(d['features']['foo'] and m['gh']['bearer_token_env_var']=='GH_TOKEN' and m['pw']['command']=='npx'))"
+    python3 -c "import sys; toml=__import__('tomllib' if sys.version_info >= (3, 11) else 'tomli'); d=toml.load(open('$c/.codex/config.toml','rb')); m=d['mcp_servers']; sys.exit(not(d['features']['foo'] and m['gh']['bearer_token_env_var']=='GH_TOKEN' and m['pw']['command']=='npx'))"
   git -C "$c" add -A && git -C "$c" -c user.name=t -c user.email=t@t commit -qm installed
   "$install" --harness claude,codex "$c" >/dev/null 2>&1
   check "codex: re-run is idempotent" test -z "$(git -C "$c" status --porcelain)"
@@ -123,7 +123,7 @@ test_flat_codex() {
   printf '%s\n' '{"mcpServers":{"dyn":{"url":"https://d.test/mcp","headersHelper":"echo {}"},"ok":{"url":"https://o.test/mcp"}}}' > "$w/.mcp.json"
   check "codex: unsupported MCP server is skipped with a warning" bash -c '
     out="$("$1" --harness codex "$2" 2>&1)" && printf "%s" "$out" | grep -q "skipped server dyn" &&
-    python3 -c "import tomllib,sys; m=tomllib.load(open(sys.argv[1],\"rb\"))[\"mcp_servers\"]; sys.exit(set(m)!={\"ok\"})" "$2/.codex/config.toml"
+    python3 -c "import sys; toml=__import__(\"tomllib\" if sys.version_info >= (3, 11) else \"tomli\"); m=toml.load(open(sys.argv[1],\"rb\"))[\"mcp_servers\"]; sys.exit(set(m)!={\"ok\"})" "$2/.codex/config.toml"
   ' _ "$install" "$w"
   printf '%s\n' '{"mcpServers":{"hosted":{"serverUrl":"https://s.test/mcp"}}}' > "$u/.mcp.json"
   "$install" --harness codex "$u" >/dev/null 2>&1
