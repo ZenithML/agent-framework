@@ -1,7 +1,7 @@
 # ci-runner: scale, resource caps and workflow readiness — Tasks
 
 **Source:** [requirements.md](requirements.md) | [design.md](design.md)
-**Last Updated:** 2026-10-16
+**Last Updated:** 2026-12-09
 
 Per-task issues are not used for this domain; the PR links the spec.
 
@@ -13,3 +13,4 @@ Per-task issues are not used for this domain; the PR links the spec.
 - [x] 4. Closing next steps for install, scale and limits; status shows instance count and caps; tests (S17, S24)
 - [x] 5. `ci-runner check [DIR]`: rules R1–R9, ignore marker, comment and select-runner.yml skipping, sorted file:line output, exit 0/1/2; fixture workflows and tests (S19–S23)
 - [x] 6. Docs and release: usage text, README sections for scale, caps/limits and check plus the runner-safe checklist, `docs/plugins.md`, `/ci-runner:setup` skill, version 0.3.0 in the script, plugin.json and marketplace.json
+- [x] 7. Shared-machine rules (0.4.0): R10 uncapped matrix on the runner and R11 fixed local port in `check`; fixtures and tests; README "Queue the heavy jobs" recipe (needs + `!cancelled()`, `max-parallel`, a free port per job); `workflow` prints the same advice; version 0.4.0

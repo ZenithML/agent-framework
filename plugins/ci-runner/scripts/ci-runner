@@ -16,7 +16,7 @@
 # and no empty-array expansions under `set -u`.
 set -euo pipefail
 
-VERSION="0.3.1"
+VERSION="0.4.0"
 
 # ── locate our own files through any symlink (no readlink -f on macOS) ──────
 self="${BASH_SOURCE[0]}"
@@ -1039,8 +1039,12 @@ function flush_job(   i) {
   flush_step()
   for (i = 1; i <= np; i++)
     if (!job_guard) report(pend[i], "warning", "caching (actions/cache, or cache: on a setup action) is slow on the self-hosted runner and not needed there (its disk persists); add if: needs.select-runner.outputs.self-hosted != \"true\" to the step or job")
+  if (job_routed && mx_line && !mx_capped)
+    report(mx_line, "warning", "job \047" job "\047 starts every matrix entry at once, and on your machine they all share it; cap it with max-parallel: ${{ needs.select-runner.outputs.self-hosted == \047true\047 && 2 || 6 }} under strategy:")
   np = 0; job_guard = 0; insteps = 0; inrunson = 0; jk_ind = -1; st_ind = -1
+  job_routed = 0; instrat = 0; sg_ind = -1; mx_line = 0; mx_capped = 0
 }
+function routed(v) { if (v ~ /select-runner\.outputs\.target|CI_RUNNER_LABEL|(^|[^A-Za-z0-9_-])self-hosted([^A-Za-z0-9_-]|$)/) job_routed = 1 }
 function runs_on(v, nr,   n, t, i) {
   if (v ~ /\$\{\{/) return
   gsub(/[][",]/, " ", v); gsub("\047", " ", v)
@@ -1069,7 +1073,8 @@ function script(s, nr) {
 BEGIN {
   home = "\"?(~|[$]HOME|[$][{]HOME[}])/"
   tmp = "(^|[^A-Za-z0-9_.$}/-])/tmp(/|[ \t\"]|$)"
-  job_ind = -1; jk_ind = -1; st_ind = -1
+  job_ind = -1; jk_ind = -1; st_ind = -1; sg_ind = -1
+  port = "((localhost|127[.]0[.]0[.]1|0[.]0[.]0[.]0):[0-9][0-9]+|(^|[^A-Za-z0-9_])([A-Z0-9_]*_)?PORT(_[A-Z0-9_]*)?[ \t]*[=:][ \t]*[\"\047]?[0-9][0-9]+)"
 }
 {
   sub(/\r$/, "")
@@ -1079,6 +1084,8 @@ BEGIN {
   ind = indent(line)
   if (line !~ /mktemp/ && line ~ tmp)
     report(NR, "warning", "fixed /tmp path: it survives between jobs and collides between instances; use $RUNNER_TEMP")
+  if (line ~ port)
+    report(NR, "warning", "fixed port: jobs that run at once on your machine collide on it (\"already used\"); pick a free port in each job and pass it in an env var (the README shows how)")
 
   if (inrun) { if (ind > run_ind) { script(line, NR); next } inrun = 0 }
 
@@ -1089,12 +1096,13 @@ BEGIN {
   if (jk_ind < 0) jk_ind = ind
 
   # A list may sit at the same indent as its key (steps:\n- run: ...).
-  if (inrunson && ind >= jk_ind && line ~ /^ *- /) { v = line; sub(/^ *- */, "", v); runs_on(v, NR); next }
+  if (inrunson && ind >= jk_ind && line ~ /^ *- /) { v = line; sub(/^ *- */, "", v); routed(v); runs_on(v, NR); next }
   if (ind == jk_ind && !(insteps && line ~ /^ *- /)) {
     if (insteps) { flush_step(); insteps = 0 }
     inrunson = 0
     k = keyof(line); v = valof(line)
-    if (k == "runs-on") { if (v == "") inrunson = 1; else runs_on(v, NR) }
+    instrat = (k == "strategy"); sg_ind = -1
+    if (k == "runs-on") { if (v == "") inrunson = 1; else { routed(v); runs_on(v, NR) } }
     else if (k == "container" || k == "services")
       report(NR, "warning", k ": needs Docker on the runner machine; keep job \047" job "\047 GitHub-hosted if it has none")
     else if (k == "if" && v ~ /self-hosted/) job_guard = 1
@@ -1102,6 +1110,11 @@ BEGIN {
     next
   }
   if (inrunson) next
+  if (instrat) {
+    if (sg_ind < 0) sg_ind = ind
+    if (ind == sg_ind) { k = keyof(line); if (k == "matrix") mx_line = NR; else if (k == "max-parallel") mx_capped = 1 }
+    next
+  }
   if (!insteps) next
 
   if (line ~ /^ *- / && (st_ind < 0 || ind == st_ind)) {
@@ -1192,6 +1205,17 @@ Jobs that can land on the self-hosted runner should skip actions/cache-backed
 caching there (the runner's disk persists between jobs anyway), e.g.
   if: needs.select-runner.outputs.self-hosted != 'true'
 and must not rely on passwordless sudo.
+
+Every instance on the machine runs a job at the same time, so queue the heavy
+jobs (browser tests) behind the light ones, and still run them when those fail:
+  e2e:
+    needs: [select-runner, build]
+    if: \${{ !cancelled() && needs.select-runner.result == 'success' }}
+Cap a matrix on the runner:
+    strategy:
+      max-parallel: \${{ needs.select-runner.outputs.self-hosted == 'true' && 2 || 6 }}
+and give each job a free port instead of a fixed one. ci-runner check flags the
+last two; the README's "Sharing one machine" has the details.
 EOF
 }
 

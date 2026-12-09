@@ -88,7 +88,9 @@ under `jobs:`); current job name and its key indent; inside `steps:`; current st
 `uses:`, `if:` and `cache:`; inside a `run:` block scalar (lines deeper than the `run:` key).
 Rules on `runs-on:`/`container:`/`services:`/`if:` look at job keys; R5 is decided at job end
 (a job-level `if:` may follow the steps); R4/R7/R9 look at script lines (inline `run:` values and
-block lines); R8 looks at every non-comment line except `mktemp` lines.
+block lines); R8 and R11 look at every non-comment line (R8 except `mktemp` lines). R10 is
+decided at job end: the job's `runs-on` (scalar or list) marks it routed, and the direct children of
+`strategy:` give the `matrix:` line and whether `max-parallel:` is set.
 
 ## Decisions
 
@@ -131,7 +133,7 @@ Behaviour checked through the command, with stubs on `PATH` (`gh`, `id`, `sudo`,
 - `scale` for `widget` leaves `widget-tools` alone.
 - `status` shows the instance count and the caps line.
 - Next steps after `install`, `scale`, `limits` name `ci-runner scale`, `ci-runner limits`, `ci-runner on`, `ci-runner check`.
-- `check` on the `bad` fixture reports each of R1..R9 with the right file:line and exits 1; on `clean` exits 0 with no findings; on `info-only` prints info and exits 0; on a dir without workflows exits 2; comment lines, `# ci-runner: ignore` lines and `select-runner.yml` are not reported.
+- `check` on the `bad` fixture reports each of R1..R11 with the right file:line and exits 1; on `clean` exits 0 with no findings; on `info-only` prints info and exits 0; on a dir without workflows exits 2; comment lines, `# ci-runner: ignore` lines and `select-runner.yml` are not reported.
 
 ### BDD Scenarios
 
@@ -153,7 +155,7 @@ Behaviour checked through the command, with stubs on `PATH` (`gh`, `id`, `sudo`,
 - **S16:** Given macOS, When caps flags are used, Then a notice and exit 0. (Story 6)
 - **S17:** When `status`, Then count and caps shown. (Story 7)
 - **S18:** When an instance is removed, Then its drop-in is removed. (Story 8)
-- **S19:** Given the bad fixture, When `check`, Then R1..R9 reported, exit 1. (Story 9)
+- **S19:** Given the bad fixture, When `check`, Then R1..R11 reported, exit 1. (Story 9)
 - **S20:** Given the clean fixture, When `check`, Then exit 0. (Story 9)
 - **S21:** Given info-only findings, When `check`, Then exit 0. (Story 9)
 - **S22:** Given comments, ignore markers and select-runner.yml, When `check`, Then not reported. (Story 9)
