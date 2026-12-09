@@ -9,10 +9,10 @@ effort are rough (H/M/L). Evidence links point to the source behind each item, l
 
 | # | Candidate | Impact | Effort | Status | Evidence |
 |---|---|---|---|---|---|
-| 1 | `install-skills.sh --status`: read-only drift report (version, add/update/remove, local edits, conflicts, pending upstream merges, Codex MCP drift) with exit codes a consumer CI job can use | H | L | In PR (iteration 1) | [S1], [S2], [S3] |
+| 1 | `install-skills.sh --status`: read-only drift report (version, add/update/remove, local edits, conflicts, pending upstream merges, Codex MCP drift) with exit codes a consumer CI job can use | H | L | In PR #42 | [S1], [S2], [S3] |
 | 2 | Trigger evals: extend `baseline-evals.json` with near-miss `should_trigger` / `should_not_trigger` query sets; gate their shape; an opt-in runner over `claude plugin eval` / `claude -p` (never in CI by default) | H | M | Candidate | [S4], [S5], [S6] |
-| 3 | Skill size and spec-limit gate: SKILL.md body ≤ 500 lines, description ≤ 1,024 chars, `name` matches directory; baseline the one current offender (`sdd-init`, 590 lines) | M | L | Candidate | [S7], [S8] |
-| 4 | `tests/install-paths.sh` fails 9 Codex checks on a stock macOS `python3` (3.9, no `tomli`) with no hint; skip them locally with a clear message, keep them failing in CI | M | L | Candidate | Observed locally |
+| 3 | Skill size and spec-limit gate: SKILL.md body ≤ 500 lines, description ≤ 1,024 chars, `name` matches directory; baseline the one current offender (`sdd-init`, 590 lines) | M | L | In PR #44 (body ceiling; name/description limits were already gated) | [S7], [S8] |
+| 4 | `tests/install-paths.sh` fails 9 Codex checks on a stock macOS `python3` (3.9, no `tomli`) with no hint; skip them locally with a clear message, keep them failing in CI | M | L | In PR #43 | Observed locally |
 | 5 | Baseline evals for the core pipeline skills (`spec`, `plan`, `critique`, `review-pr`, `create-pr`, `fix-pr`, `ship`): only 8 of 25 skills are in `evals_required` | H | M | Candidate | [S4], [S7] |
 | 6 | Critic verdict as a binary checklist (each criterion yes/no with cited evidence) instead of one holistic PASS/REVISE | M | M | Candidate | [S9], [S10] |
 | 7 | Spec-drift gate: flag a change that touches a domain's code but not its spec, or acceptance criteria with no linked test | M | H | Candidate | [S11], [S12] |
