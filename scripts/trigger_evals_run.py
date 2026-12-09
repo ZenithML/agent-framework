@@ -84,6 +84,8 @@ def find_sets(plugin_dir, only):
 
 def build(plugin_dir, only, max_turns):
     out = plugin_dir / EVAL_DIR
+    if out.is_symlink() or (out.exists() and not out.is_dir()):
+        raise ValueError(f"refusing to replace non-directory or symlink output: {out}")
     if out.exists():
         for child in out.iterdir():
             if child.name == "results":
@@ -127,7 +129,11 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     plugin_dir = (ROOT / args.plugin).resolve() if not Path(args.plugin).is_absolute() else Path(args.plugin)
-    out, counts = build(plugin_dir, set(args.skill or []), args.max_turns)
+    try:
+        out, counts = build(plugin_dir, set(args.skill or []), args.max_turns)
+    except (OSError, ValueError) as e:
+        print(f"cannot build trigger suite: {e}", file=sys.stderr)
+        return 2
     if not counts:
         print("no trigger-evals.json found" + (f" for {', '.join(args.skill)}" if args.skill else ""), file=sys.stderr)
         return 2

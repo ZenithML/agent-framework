@@ -71,6 +71,21 @@ class TriggerEvalSuite(unittest.TestCase):
         run.main(["--plugin", str(self.plugin)])
         self.assertEqual(result.read_text(), "evidence")
 
+    def test_output_file_is_rejected_without_deletion(self):
+        output = self.plugin / run.EVAL_DIR
+        output.write_text("keep this file")
+        self.assertEqual(run.main(["--plugin", str(self.plugin)]), 2)
+        self.assertEqual(output.read_text(), "keep this file")
+
+    def test_output_symlink_is_rejected_without_mutating_target(self):
+        target = Path(self.tmp.name) / "other-directory"
+        target.mkdir()
+        sentinel = target / "keep.txt"
+        sentinel.write_text("keep this file")
+        (self.plugin / run.EVAL_DIR).symlink_to(target, target_is_directory=True)
+        self.assertEqual(run.main(["--plugin", str(self.plugin)]), 2)
+        self.assertEqual(sentinel.read_text(), "keep this file")
+
     def test_skill_filter_with_no_match_exits_2(self):
         self.assertEqual(run.main(["--plugin", str(self.plugin), "--skill", "nope"]), 2)
 
