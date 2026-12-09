@@ -69,3 +69,23 @@ jobs:
       with: {path: x, key: y}
     - run: |
         sudo systemctl restart compact-service
+  e2e:
+    needs: select-runner
+    runs-on: ${{ needs.select-runner.outputs.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - run: pnpm dev --port 3100 &
+      - run: curl -fsS http://localhost:3100/api/health
+      - run: npx playwright test
+        env:
+          PLAYWRIGHT_PORT: 3100
+  hosted-matrix:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-14, windows-2022]
+    steps:
+      - run: echo uncapped is fine off your machine

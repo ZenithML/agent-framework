@@ -31,6 +31,13 @@ name: Select CI runner
 # Jobs that can land on the self-hosted runner should skip actions/cache there
 # (`if: needs.select-runner.outputs.self-hosted != 'true'`) and must not need
 # passwordless sudo.
+#
+# Every runner instance on the machine takes a job at the same time, so on it:
+# - queue heavy jobs (browser tests) behind light ones, and still run them when
+#   those fail:  needs: [select-runner, build]
+#                if: ${{ !cancelled() && needs.select-runner.result == 'success' }}
+# - cap a matrix: max-parallel: ${{ needs.select-runner.outputs.self-hosted == 'true' && 2 || 6 }}
+# - give each job a free port, never a fixed one (`ci-runner check` flags both).
 
 on:
   workflow_call:
