@@ -1,0 +1,47 @@
+[
+  {
+    "query": "Review pull request #212 and leave inline comments on the problems",
+    "should_trigger": true
+  },
+  {
+    "query": "You were tagged on PR 57 - please review it",
+    "should_trigger": true
+  },
+  {
+    "query": "Look at https://github.com/acme/app/pull/88 and give feedback as review comments",
+    "should_trigger": true
+  },
+  {
+    "query": "Can you assess the open PR for the billing change and comment where it's wrong?",
+    "should_trigger": true
+  },
+  {
+    "query": "Do a code review of PR 301 on GitHub",
+    "should_trigger": true
+  },
+  {
+    "query": "Review my local branch before I push it",
+    "should_trigger": false,
+    "routes_to": "review-diff"
+  },
+  {
+    "query": "Fix the review feedback on PR 212 and resolve the merge conflicts",
+    "should_trigger": false,
+    "routes_to": "fix-pr"
+  },
+  {
+    "query": "Open a pull request for this branch",
+    "should_trigger": false,
+    "routes_to": "create-pr"
+  },
+  {
+    "query": "PR 400 is enormous - where should I look first and what is safe to skip?",
+    "should_trigger": false,
+    "routes_to": "triage-pr"
+  },
+  {
+    "query": "What does a good pull request description contain?",
+    "should_trigger": false,
+    "routes_to": "none"
+  }
+]

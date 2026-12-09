@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import Report, merge_base_show, repo_root
 
 CONFIG_REL = "scripts/checks/harness-config.json"
-RATCHETED_KEYS = ["strict_skills", "evals_required"]
+RATCHETED_KEYS = ["strict_skills", "evals_required", "trigger_evals_required"]
 
 
 def main():

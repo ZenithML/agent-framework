@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 dist/
 .claude/settings.local.json
+plugins/*/evals-trigger/
