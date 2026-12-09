@@ -34,17 +34,44 @@ def line_count(path):
     return len(path.read_text(encoding="utf-8").splitlines())
 
 
+def validate_config(cfg, r, context=""):
+    """Reject malformed numeric limits rather than silently changing the ratchet."""
+    location = f"{CONFIG_REL}{context}"
+    if not isinstance(cfg, dict):
+        r.fail(location, "configuration must be a JSON object")
+        return None
+    ceiling = cfg.get("skill_max_lines", DEFAULT_MAX_LINES)
+    if type(ceiling) is not int or ceiling <= 0:
+        r.fail(location, "skill_max_lines must be a positive integer")
+        return None
+    allowances = cfg.get("skill_size_allowances", {})
+    if not isinstance(allowances, dict):
+        r.fail(location, "skill_size_allowances must be a JSON object")
+        return None
+    valid = True
+    for name, value in allowances.items():
+        if type(value) is not int or value <= 0:
+            r.fail(location, f"skill_size_allowances['{name}'] must be a positive integer")
+            valid = False
+    return (ceiling, allowances) if valid else None
+
+
 def main():
     root = repo_root()
     r = Report("skill_size")
-    files = skill_files(root)
+    try:
+        cfg = config(root)
+    except (OSError, ValueError) as e:
+        r.fail(CONFIG_REL, f"cannot read configuration: {e}")
+        return r.finish()
+    limits = validate_config(cfg, r)
+    if limits is None:
+        return r.finish()
+    ceiling, allowances = limits
+    files = skill_files(root, cfg)
     if not files:
         print("  no skills found")
         return 0
-
-    cfg = config(root)
-    ceiling = int(cfg.get("skill_max_lines", DEFAULT_MAX_LINES))
-    allowances = cfg.get("skill_size_allowances", {}) or {}
 
     seen = set()
     over = 0
@@ -74,11 +101,15 @@ def main():
     if base_text:
         try:
             base_cfg = json.loads(base_text)
-        except json.JSONDecodeError:
-            base_cfg = {}
+        except json.JSONDecodeError as e:
+            r.fail(CONFIG_REL, f"invalid JSON at merge base: {e}")
+            return r.finish()
+        base_limits = validate_config(base_cfg, r, " at merge base")
+        if base_limits is None:
+            return r.finish()
         # Before this gate existed there was no allowance list to ratchet against.
         if "skill_size_allowances" in base_cfg:
-            base = base_cfg.get("skill_size_allowances") or {}
+            _, base = base_limits
             for name, value in sorted(allowances.items()):
                 if name not in base:
                     r.fail(CONFIG_REL, f"skill_size_allowances['{name}'] is new - a skill over "

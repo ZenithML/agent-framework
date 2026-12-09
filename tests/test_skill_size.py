@@ -86,6 +86,38 @@ class SkillSizeRatchet(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("skill_size_allowances['other'] is new", r.stdout)
 
+    def test_invalid_current_allowances_report_findings(self):
+        for value in (None, [], "30", {"legacy": "30"}, {"legacy": True}, {"legacy": -1}):
+            with self.subTest(value=value):
+                self.config(value)
+                r = self.run_gate()
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("must be", r.stdout)
+                self.assertNotIn("Traceback", r.stderr)
+
+    def test_invalid_base_config_reports_findings(self):
+        cfg = self.root / "scripts/checks/harness-config.json"
+        cfg.write_text("null")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "invalid base")
+        git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.config({"legacy": 30})
+        r = self.run_gate()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("merge base", r.stdout)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_invalid_base_allowances_report_findings(self):
+        self.config({"legacy": "30"})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "invalid base allowance")
+        git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.config({"legacy": 30})
+        r = self.run_gate()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("merge base", r.stdout)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_first_introduction_of_allowances_is_accepted(self):
         # The merge base has no allowance list yet: the baseline is being recorded.
         cfg = self.root / "scripts" / "checks" / "harness-config.json"
