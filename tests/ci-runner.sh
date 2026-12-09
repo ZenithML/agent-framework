@@ -358,7 +358,7 @@ check "R9 curl | bash" has ".github/workflows/ci.yml:$(line_of 'curl -fsSL'): wa
 check "R9 wget | sh" has ".github/workflows/ci.yml:$(line_of 'wget -qO-'): warning:"
 check "R10 uncapped matrix on the runner" has ".github/workflows/ci.yml:$(line_of '      matrix:'): warning: job 'e2e' starts every matrix entry at once"
 check "R10 a matrix that stays GitHub-hosted is fine" sh -c "! printf '%s\n' \"\$0\" | grep -q \"job 'hosted-matrix'\"" "$out"
-check "R11 fixed --port" has ".github/workflows/ci.yml:$(line_of 'pnpm dev --port 3100'): warning: fixed port"
+check "R11 --port alone is not judged (it may be a remote service's)" sh -c "! printf '%s\n' \"\$0\" | grep -q 'ci.yml:$(line_of 'pnpm dev --port 3100'):'" "$out"
 check "R11 fixed localhost:PORT" has ".github/workflows/ci.yml:$(line_of 'http://localhost:3100'): warning: fixed port"
 check "R11 fixed *_PORT env value" has ".github/workflows/ci.yml:$(line_of 'PLAYWRIGHT_PORT: 3100'): warning: fixed port"
 check "a step name mentioning sudo is not reported" sh -c "! printf '%s\n' \"\$0\" | grep -q 'ci.yml:$(line_of 'name: Install jq'):'" "$out"

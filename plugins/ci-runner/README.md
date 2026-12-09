@@ -297,7 +297,7 @@ column entry.
 | Fixed `/tmp/...` paths | Survive a failed run, and collide when instances run jobs at the same time | `$RUNNER_TEMP`, or `mktemp` | warning |
 | `curl ... \| sh` installers | Run on every job, often need root, and change the machine for later jobs | Preinstall the tool on the machine (and on the runner account's `PATH`) | warning |
 | A `strategy.matrix` without `max-parallel` on a job that can land on your runner | Every entry starts at once and they all share one machine, so heavy ones (browser tests) time out | `max-parallel: ${{ needs.select-runner.outputs.self-hosted == 'true' && 2 \|\| 6 }}`, see [Sharing one machine](#sharing-one-machine) | warning |
-| A fixed port (`localhost:3000`, `--port 3000`, `PORT=3000`) | Two jobs at once on one machine collide on it (`... is already used`) | Pick a free port in each job, see [Sharing one machine](#sharing-one-machine) | warning |
+| A fixed local port (`localhost:3000`, `PORT=3000`) | Two jobs at once on one machine collide on it (`... is already used`) | Pick a free port in each job, see [Sharing one machine](#sharing-one-machine) | warning |
 
 Two more that `check` cannot see:
 
