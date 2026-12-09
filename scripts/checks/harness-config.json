@@ -44,6 +44,11 @@
     "codify",
     "verify-kit"
   ],
+  "_skill_max_lines": "Line ceiling for every SKILL.md (skill_size.py; 500 per the Agent Skills guidance). skill_size_allowances records skills that were already over it when the gate landed; an allowance may only shrink and is deleted once the skill fits.",
+  "skill_max_lines": 500,
+  "skill_size_allowances": {
+    "sdd-init": 590
+  },
   "_manifest_skills": "Skills required to close with a manifest. Plugin skills here do not carry one yet.",
   "manifest_skills": [
     "triage-pr",
