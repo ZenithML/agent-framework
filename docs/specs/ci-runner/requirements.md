@@ -75,7 +75,7 @@ Today:
 | R8 | A fixed `/tmp/...` path (persists between jobs and collides between instances; use `$RUNNER_TEMP`) | warning |
 | R9 | `curl ... \| bash`/`sh` or `wget ... \| bash`/`sh` installers | warning |
 | R10 | A job that can land on the self-hosted runner (`runs-on` names `select-runner.outputs.target`, `CI_RUNNER_LABEL` or `self-hosted`) has a `strategy.matrix` without `max-parallel` (every entry starts at once on one machine) | warning |
-| R11 | A fixed local port: `localhost:N`, `127.0.0.1:N`, `0.0.0.0:N`, or a `*PORT` variable set to a number (jobs running at once on one machine collide on it) | warning |
+| R11 | A fixed local port: `localhost:N`, `127.0.0.1:N`, `0.0.0.0:N`, or a `PORT`, `*_PORT` or `PORT_*` variable set to a number (jobs running at once on one machine collide on it) | warning |
 
 ## Out of Scope
 

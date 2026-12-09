@@ -82,6 +82,9 @@ jobs:
       - run: npx playwright test
         env:
           PLAYWRIGHT_PORT: 3100
+          PORT_APP: 3200
+          SUPPORT_LEVEL: 2
+          REPORT: 10
   hosted-matrix:
     runs-on: ${{ matrix.os }}
     strategy:

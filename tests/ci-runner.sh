@@ -361,6 +361,8 @@ check "R10 a matrix that stays GitHub-hosted is fine" sh -c "! printf '%s\n' \"\
 check "R11 --port alone is not judged (it may be a remote service's)" sh -c "! printf '%s\n' \"\$0\" | grep -q 'ci.yml:$(line_of 'pnpm dev --port 3100'):'" "$out"
 check "R11 fixed localhost:PORT" has ".github/workflows/ci.yml:$(line_of 'http://localhost:3100'): warning: fixed port"
 check "R11 fixed *_PORT env value" has ".github/workflows/ci.yml:$(line_of 'PLAYWRIGHT_PORT: 3100'): warning: fixed port"
+check "R11 fixed PORT_* env value" has ".github/workflows/ci.yml:$(line_of 'PORT_APP: 3200'): warning: fixed port"
+check "R11 a name merely ending in PORT is not a port" sh -c "! printf '%s\n' \"\$0\" | grep -q 'ci.yml:$(line_of 'REPORT: 10'):'" "$out"
 check "a step name mentioning sudo is not reported" sh -c "! printf '%s\n' \"\$0\" | grep -q 'ci.yml:$(line_of 'name: Install jq'):'" "$out"
 check "comment lines are not reported" sh -c "! printf '%s\n' \"\$0\" | grep -q 'ci.yml:$(line_of 'in-a-comment'):'" "$out"
 check "'# ci-runner: ignore' silences a line" sh -c "! printf '%s\n' \"\$0\" | grep -q 'ci.yml:$(line_of 'ci-runner: ignore'):'" "$out"
