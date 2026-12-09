@@ -41,6 +41,8 @@
 | Refactoring with evidence: PoC to production and migrations, sources and ideas for later | [`research/refactoring-evidence.md`](research/refactoring-evidence.md) |
 | Harness² analysis — prompt and evidence discipline to borrow | [`research/harness2-analysis.md`](research/harness2-analysis.md) |
 | Pre-PR verification: what `create-pr` checks before it pushes, sources and later work | [`research/pre-pr-verification.md`](research/pre-pr-verification.md) |
+| Ranked harness improvements and research evidence | [`research/improvement-backlog.md`](research/improvement-backlog.md) |
+| Rejecting blank and malformed baseline evaluations | [`research/evaluation-content-validation.md`](research/evaluation-content-validation.md) |
 
 ## Decisions
 
