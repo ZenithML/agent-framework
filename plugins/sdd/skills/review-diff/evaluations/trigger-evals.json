@@ -1,0 +1,47 @@
+[
+  {
+    "query": "Review my uncommitted changes before I push this branch",
+    "should_trigger": true
+  },
+  {
+    "query": "Can you do a code review of what I've changed locally against main? Write the findings to a file.",
+    "should_trigger": true
+  },
+  {
+    "query": "Before I open a PR, look over the diff on this branch for bugs",
+    "should_trigger": true
+  },
+  {
+    "query": "Self-review: check the commits on my feature branch and anchor each issue to a file and line",
+    "should_trigger": true
+  },
+  {
+    "query": "I haven't pushed yet - review the new files and edits I made today",
+    "should_trigger": true
+  },
+  {
+    "query": "Review PR #212 and leave inline comments",
+    "should_trigger": false,
+    "routes_to": "review-pr"
+  },
+  {
+    "query": "PR 88 touches 60 files, which parts can I skip when reviewing?",
+    "should_trigger": false,
+    "routes_to": "triage-pr"
+  },
+  {
+    "query": "Address the review comments on my pull request and push the fixes",
+    "should_trigger": false,
+    "routes_to": "fix-pr"
+  },
+  {
+    "query": "Give an adversarial second opinion on docs/specs/auth/design.md",
+    "should_trigger": false,
+    "routes_to": "critique"
+  },
+  {
+    "query": "Explain what git diff --staged does",
+    "should_trigger": false,
+    "routes_to": "none"
+  }
+]

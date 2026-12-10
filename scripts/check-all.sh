@@ -32,6 +32,7 @@ GATES=(
   markdown_links
   agent_tools_declared
   agent_tool_seal
+  trigger_evals
 )
 
 OVERALL=0

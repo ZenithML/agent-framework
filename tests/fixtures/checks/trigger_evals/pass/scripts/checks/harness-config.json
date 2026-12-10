@@ -1,0 +1,16 @@
+{
+  "layout": {
+    "skill_globs": [
+      ".claude/skills/**/SKILL.md"
+    ],
+    "agent_globs": [
+      ".claude/agents/*.md"
+    ]
+  },
+  "trigger_evals_required": [
+    "alpha-skill",
+    "beta-skill"
+  ],
+  "trigger_evals_min_each": 3,
+  "trigger_evals_min_near_miss": 2
+}
