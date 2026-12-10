@@ -1,0 +1,47 @@
+[
+  {
+    "query": "Address the open review comments on PR 212 and push",
+    "should_trigger": true
+  },
+  {
+    "query": "My pull request has merge conflicts with main; make it mergeable",
+    "should_trigger": true
+  },
+  {
+    "query": "CI is red on PR 57 and reviewers asked for changes - fix it up",
+    "should_trigger": true
+  },
+  {
+    "query": "Respond to the reviewer feedback on my PR and update the description to match",
+    "should_trigger": true
+  },
+  {
+    "query": "Get PR 88 ready to merge: resolve conflicts and handle the requested changes",
+    "should_trigger": true
+  },
+  {
+    "query": "Review PR 212 and leave comments",
+    "should_trigger": false,
+    "routes_to": "review-pr"
+  },
+  {
+    "query": "Open a PR from this branch",
+    "should_trigger": false,
+    "routes_to": "create-pr"
+  },
+  {
+    "query": "Merge PR 88 into main",
+    "should_trigger": false,
+    "routes_to": "none"
+  },
+  {
+    "query": "Which files in PR 57 can I skip reviewing?",
+    "should_trigger": false,
+    "routes_to": "triage-pr"
+  },
+  {
+    "query": "Review my local diff before I push",
+    "should_trigger": false,
+    "routes_to": "review-diff"
+  }
+]

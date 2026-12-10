@@ -23,3 +23,18 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER_LABEL }}
     steps:
       - run: echo hi
+  e2e:
+    needs: [select-runner, build]
+    if: ${{ !cancelled() && needs.select-runner.result == 'success' }}
+    runs-on: ${{ needs.select-runner.outputs.target }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ needs.select-runner.outputs.self-hosted == 'true' && 2 || 6 }}
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Pick a free port
+        run: |
+          port=$(node -e "const s=require('net').createServer().listen(0,()=>{console.log(s.address().port);s.close()})")
+          echo "PLAYWRIGHT_PORT=$port" >> "$GITHUB_ENV"
+      - run: npx playwright test --shard ${{ matrix.shard }}/4

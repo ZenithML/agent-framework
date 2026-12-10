@@ -45,6 +45,10 @@ on the runner:
 - remove anything that needs passwordless `sudo` (`apt-get install`, writing to `/usr/local/bin`);
   preinstall those tools on the machine and guard the step with `command -v`;
 - avoid fixed paths outside the workspace, since the machine persists between jobs.
+- since every instance takes a job at once, queue browser and end-to-end jobs behind lint, unit
+  tests and the build (`needs:` plus `if: ${{ !cancelled() && needs.select-runner.result == 'success' }}`),
+  cap any matrix with `max-parallel` on the runner, and give each job a free port (the README's
+  "Sharing one machine").
 
 Then run `ci-runner check` in the checkout and fix each warning it prints (file:line; the README's
 "Making jobs runner-safe" table has the fix for each). Info lines (hardcoded `macos-*` or

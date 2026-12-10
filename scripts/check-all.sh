@@ -34,6 +34,7 @@ GATES=(
   agent_tool_seal
   script_refs
   always_on_budget
+  trigger_evals
 )
 
 OVERALL=0

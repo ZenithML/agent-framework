@@ -296,14 +296,54 @@ column entry.
 | `git config --global`, writes to `~/` or `$HOME/` | The runner account's home persists between jobs and is shared by every instance | Repo-local `git config`, `GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig`, or write to `$RUNNER_TEMP` | warning |
 | Fixed `/tmp/...` paths | Survive a failed run, and collide when instances run jobs at the same time | `$RUNNER_TEMP`, or `mktemp` | warning |
 | `curl ... \| sh` installers | Run on every job, often need root, and change the machine for later jobs | Preinstall the tool on the machine (and on the runner account's `PATH`) | warning |
+| A `strategy.matrix` without `max-parallel` on a job that can land on your runner | Every entry starts at once and they all share one machine, so heavy ones (browser tests) time out | `max-parallel: ${{ needs.select-runner.outputs.self-hosted == 'true' && 2 \|\| 6 }}`, see [Sharing one machine](#sharing-one-machine) | warning |
+| A fixed local port (`localhost:3000`, `PORT=3000`) | Two jobs at once on one machine collide on it (`... is already used`) | Pick a free port in each job, see [Sharing one machine](#sharing-one-machine) | warning |
 
 Two more that `check` cannot see:
 
-- **Parallel jobs share the machine.** With `scale N`, N jobs run at once and share CPU, memory and
-  disk; use [resource caps](#keeping-the-machine-usable-resource-caps-linux) to keep the machine
-  usable. Checkout still removes ignored files in each instance's own workspace.
+- **Parallel jobs share the machine.** See [Sharing one machine](#sharing-one-machine) below.
 - **macOS.** A Mac with Homebrew's GNU tools on `PATH` hides BSD-only bugs. Keep the runner
   account's `PATH` close to stock if the job exists to catch those.
+
+### Sharing one machine
+
+With `scale N`, N jobs run at once on one machine and share its CPU, memory, disk and ports. On
+GitHub-hosted runners every job has a VM of its own, so a workflow that starts all its jobs side by
+side is fine there and overloads a laptop: page loads in browser tests pass 20 s and time out, and
+two dev servers fight over one port. Resource
+[caps](#keeping-the-machine-usable-resource-caps-linux) keep the machine usable; these three keep
+the jobs passing.
+
+1. **Queue the heavy jobs behind the light ones.** Browser and end-to-end tests wait for lint, unit
+   tests and the build, and still run when those fail, so one failure does not hide the other:
+
+   ```yaml
+   e2e:
+     needs: [select-runner, web]
+     if: ${{ !cancelled() && needs.select-runner.result == 'success' }}
+     runs-on: ${{ needs.select-runner.outputs.target }}
+   ```
+
+2. **Cap a matrix on your runner** and leave it wide on GitHub-hosted (`check` flags a missing cap):
+
+   ```yaml
+   strategy:
+     fail-fast: false
+     max-parallel: ${{ needs.select-runner.outputs.self-hosted == 'true' && 2 || 6 }}
+   ```
+
+3. **Give each job a free port** instead of a fixed one, and have the test config read it, such as
+   `const PORT = Number(process.env.PLAYWRIGHT_PORT ?? 3100)` in `playwright.config.ts` (`check`
+   flags fixed ports in workflows; it cannot see one in the test config):
+
+   ```yaml
+   - name: Pick a free port
+     run: |
+       port=$(node -e "const s=require('net').createServer().listen(0,()=>{console.log(s.address().port);s.close()})")
+       echo "PLAYWRIGHT_PORT=$port" >> "$GITHUB_ENV"
+   ```
+
+Checkout still removes ignored files in each instance's own workspace.
 
 ## Troubleshooting
 

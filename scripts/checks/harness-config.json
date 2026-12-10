@@ -44,6 +44,13 @@
     "codify",
     "verify-kit"
   ],
+  "_trigger_evals_required": "Skills required to ship evaluations/trigger-evals.json: queries labelled should_trigger, half of them near-misses routed to a sibling skill (trigger_evals.py). Same ratchet. Measure them with scripts/trigger_evals_run.py.",
+  "trigger_evals_required": [
+    "review-diff",
+    "review-pr",
+    "triage-pr",
+    "fix-pr"
+  ],
   "_manifest_skills": "Skills required to close with a manifest. Plugin skills here do not carry one yet.",
   "manifest_skills": [
     "triage-pr",

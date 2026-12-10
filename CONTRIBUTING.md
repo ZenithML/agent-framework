@@ -168,3 +168,33 @@ This project is licensed under the [Apache License 2.0](LICENSE). By submitting 
 ## Support
 
 Issues and pull requests are welcome and handled on a best-effort basis — there is no support SLA. Security reports go through [`SECURITY.md`](SECURITY.md), not public issues.
+
+## Skill trigger evaluations
+
+`./scripts/check-all.sh` validates the query sets listed in
+`trigger_evals_required` in `scripts/checks/harness-config.json`. Coverage is
+ratcheted: listed skills cannot be removed. Each set has at least five positive
+and five negative queries, including three near-misses routed to other skills.
+The static check validates labels and consistency; it does not measure a model.
+
+Generate the optional Claude Code suite without spending tokens:
+
+```bash
+python3 scripts/trigger_evals_run.py
+python3 scripts/trigger_evals_run.py --skill review-pr --run --model sonnet
+```
+
+The second command requires a Claude CLI with `plugin eval` support and spends
+model tokens. It runs each query three times with a 0.5 score threshold and no
+baseline arm. Results stay local under `plugins/sdd/evals-trigger/results/`,
+which is ignored by git and preserved when regenerating cases. The generated
+command can be run directly with additional CLI flags, such as `--trust-plugin`
+for an unattended run of this trusted plugin. Do not treat authentication,
+quota, or timeout failures as routing misses; inspect the per-run errors.
+A Skill call proves activation, not successful completion of the skill.
+This runner measures Claude's Skill tool; it does not certify Codex routing.
+
+The initial sets cover review-diff, review-pr, triage-pr and fix-pr. They are
+small starting sets, not a held-out benchmark. Before tuning descriptions,
+expand them and reserve validation queries as described in the
+[Agent Skills guidance](https://agentskills.io/skill-creation/optimizing-descriptions).
