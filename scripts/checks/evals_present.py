@@ -23,6 +23,10 @@ ID_SUFFIXES = ["-001-happy-path", "-002-gate", "-003-"]
 PLACEHOLDER = re.compile(r"^\s*(todo|tbd|xxx+|placeholder|\.\.\.)\s*$", re.I)
 
 
+def real_text(value):
+    return isinstance(value, str) and bool(value.strip()) and not PLACEHOLDER.match(value)
+
+
 def main():
     root = repo_root()
     r = Report("evals_present")
@@ -51,6 +55,10 @@ def main():
             r.fail(rel, f"not valid JSON: {e}")
             continue
 
+        if not isinstance(data, dict):
+            r.fail(rel, "must be a JSON object")
+            continue
+
         for field in REQUIRED_FIELDS:
             if field not in data:
                 r.fail(rel, f"missing field '{field}'")
@@ -58,32 +66,43 @@ def main():
         if data.get("skill") and data["skill"] != name:
             r.fail(rel, f"skill '{data['skill']}' does not match directory '{name}'")
 
-        if PLACEHOLDER.match(str(data.get("purpose", ""))):
-            r.fail(rel, "purpose is a placeholder")
+        for field in REQUIRED_FIELDS[:-1]:
+            if field in data and not real_text(data[field]):
+                r.fail(rel, f"'{field}' must be nonempty text, not a placeholder")
 
-        scenarios = data.get("scenarios") or []
+        scenarios = data.get("scenarios")
+        if not isinstance(scenarios, list):
+            r.fail(rel, "scenarios must be a JSON list")
+            continue
         if len(scenarios) < REQUIRED_SCENARIOS:
             r.fail(rel, f"has {len(scenarios)} scenario(s), needs at least {REQUIRED_SCENARIOS}")
 
         for idx, sc in enumerate(scenarios):
+            if not isinstance(sc, dict):
+                r.fail(rel, f"scenario[{idx}] must be a JSON object")
+                continue
             for field in ("id", "query", "expected_behavior"):
                 if field not in sc:
                     r.fail(rel, f"scenario[{idx}] missing '{field}'")
-            if PLACEHOLDER.match(str(sc.get("query", ""))):
-                r.fail(rel, f"scenario[{idx}] '{sc.get('id','?')}' has a placeholder query")
-            behaviours = sc.get("expected_behavior") or []
-            if isinstance(behaviours, list) and not [b for b in behaviours if not PLACEHOLDER.match(str(b))]:
-                r.fail(rel, f"scenario[{idx}] '{sc.get('id','?')}' has no real expected_behavior")
+            for field in ("id", "query"):
+                if field in sc and not real_text(sc[field]):
+                    r.fail(rel, f"scenario[{idx}] '{field}' must be nonempty text, not a placeholder")
+            if "expected_behavior" in sc:
+                behaviours = sc["expected_behavior"]
+                if (not isinstance(behaviours, list) or not behaviours
+                        or not all(real_text(b) for b in behaviours)):
+                    r.fail(rel, f"scenario[{idx}] expected_behavior must be a nonempty list of real text")
 
         for i, suffix in enumerate(ID_SUFFIXES):
-            if i < len(scenarios):
-                sid = str(scenarios[i].get("id", ""))
-                if not sid.startswith(name) or suffix not in sid:
+            if i < len(scenarios) and isinstance(scenarios[i], dict):
+                sid = scenarios[i].get("id")
+                if real_text(sid) and (not sid.startswith(name) or suffix not in sid):
                     r.fail(rel, f"scenario[{i}] id '{sid}' should be '{name}{suffix}...'")
 
-        if len(scenarios) >= 3:
-            third = str(scenarios[2].get("id", ""))
-            if third.endswith("-003-") or ("signature" not in third and third.count("-") < 3):
+        if len(scenarios) >= 3 and isinstance(scenarios[2], dict):
+            third = scenarios[2].get("id")
+            if real_text(third) and (third.endswith("-003-")
+                                     or ("signature" not in third and third.count("-") < 3)):
                 r.warn(rel, f"scenario[2] id '{third}' should name the actual failure mode, not a generic label")
 
     print(f"  checked {len(covered)} of {len(files)} skill(s) (evals_required)")
