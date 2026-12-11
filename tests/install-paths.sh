@@ -7,7 +7,8 @@
 #   flat         scripts/install-skills.sh into an empty project: skills, agents,
 #                hook, version stamp; a re-run is idempotent and keeps local
 #                edits; --with-render adds render; --dry-run writes nothing; a project's own skills survive;
-#                --local leaves nothing to commit, even from a worktree symlinked to it
+#                --local leaves nothing to commit, even from a worktree symlinked to it;
+#                --status reports drift (add/update/remove, edits, conflicts, pending merges, MCP) read-only
 #   vendor       scripts/vendor.sh: the vendored marketplace installs sdd@<key>
 #                at this repo's version; --dry-run writes nothing
 #   marketplace  install every plugin from this repo's marketplace into an empty
@@ -478,6 +479,63 @@ PY
   "$install" "$r2" >/dev/null 2>"$WORK/r2.err"
   check "render upgrade without --with-render retires unedited render files" \
     bash -c "test ! -e '$r2/.claude/skills/frames' && test ! -e '$r2/.claude/skills/render-frames' && test ! -e '$r2/.claude/skills/dcg' && test -f '$r2/.claude/skills/sdd-ship/SKILL.md'"
+
+  # --status: read-only drift report. 0 in sync, 3 update available, 2 no install.
+  local s0 rc; s0="$(new_project status-none)"
+  "$install" --status "$s0" >/dev/null 2>&1; rc=$?
+  check "--status: no install exits 2" test "$rc" -eq 2
+  check "--status: no install writes nothing" test ! -e "$s0/.claude"
+  local s1; s1="$(new_project status)"; "$install" "$s1" >/dev/null 2>&1
+  git -C "$s1" add -A && git -C "$s1" -c user.name=t -c user.email=t@t commit -qm installed
+  "$install" --status "$s1" >"$WORK/s1.out" 2>&1; rc=$?
+  check "--status: fresh install is in sync (exit 0)" test "$rc" -eq 0
+  check "--status: reports the installed version" grep -qF "installed: $SDD_VERSION" "$WORK/s1.out"
+  echo '# local note' >> "$s1/.claude/skills/sdd-ship/SKILL.md"
+  "$install" --status "$s1" >"$WORK/s1e.out" 2>&1; rc=$?
+  check "--status: a local edit alone stays in sync (exit 0) and is listed" \
+    bash -c "test $rc -eq 0 && grep -qF 'local edits kept: 1' '$WORK/s1e.out' && grep -qF 'skills/sdd-ship/SKILL.md' '$WORK/s1e.out'"
+  rm "$s1/.claude/skills/sdd-plan/SKILL.md"
+  echo 0.0.1 > "$s1/.claude/sdd/.harness-version"
+  python3 - "$s1/.claude/sdd/.harness-manifest" <<'PY2'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+d['files']['skills/sdd-ship/SKILL.md'] = '0' * 64      # upstream "changed" an edited file -> conflict
+d['files']['skills/sdd-retired/SKILL.md'] = '0' * 64   # shipped before, gone now
+for k in d['files']:
+    if k.startswith('skills/sdd-spec/'):
+        d['files'][k] = '1' * 64                           # recorded hash differs: counts as edited, not updated
+json.dump(d, open(p, 'w'), indent=2)
+PY2
+  mkdir -p "$s1/.claude/skills/sdd-retired" "$s1/.claude/sdd/upstream/skills/sdd-test"
+  printf '%s\n' '---' 'name: sdd-retired' '---' > "$s1/.claude/skills/sdd-retired/SKILL.md"
+  python3 -c "import hashlib,json,sys; p=sys.argv[1]; d=json.load(open(p)); d['files']['skills/sdd-retired/SKILL.md']=hashlib.sha256(open(sys.argv[2],'rb').read()).hexdigest(); json.dump(d,open(p,'w'),indent=2)" \
+    "$s1/.claude/sdd/.harness-manifest" "$s1/.claude/skills/sdd-retired/SKILL.md"
+  echo x > "$s1/.claude/sdd/upstream/skills/sdd-test/SKILL.md"
+  echo 'stale' > "$s1/.claude/skills/sdd-tasks/SKILL.md"
+  python3 -c "import hashlib,json,sys; p=sys.argv[1]; d=json.load(open(p)); d['files']['skills/sdd-tasks/SKILL.md']=hashlib.sha256(b'stale\n').hexdigest(); json.dump(d,open(p,'w'),indent=2)" "$s1/.claude/sdd/.harness-manifest"
+  local before; before="$(cd "$s1" && find . -path ./.git -prune -o -type f -print | sort | xargs shasum)"
+  "$install" --status "$s1" >"$WORK/s2.out" 2>&1; rc=$?
+  check "--status: drift exits 3" test "$rc" -eq 3
+  check "--status: behind is reported" grep -qF "installed: 0.0.1   this checkout: $SDD_VERSION   (behind)" "$WORK/s2.out"
+  check "--status: deleted harness file is 'would add'" bash -c "grep -A1 -F 'would add: 1' '$WORK/s2.out' | grep -qF skills/sdd-plan/SKILL.md"
+  check "--status: unedited stale file is 'would update'" bash -c "grep -A1 -F 'would update: 1' '$WORK/s2.out' | grep -qF skills/sdd-tasks/SKILL.md"
+  check "--status: retired unedited file is 'would remove'" bash -c "grep -A1 -F 'would remove: 1' '$WORK/s2.out' | grep -qF skills/sdd-retired/SKILL.md"
+  check "--status: edited + changed upstream is a conflict" bash -c "grep -A1 -F 'conflicts: 1' '$WORK/s2.out' | grep -qF skills/sdd-ship/SKILL.md"
+  check "--status: pending upstream merge is listed" bash -c "grep -A1 -F 'pending merges: 1' '$WORK/s2.out' | grep -qF skills/sdd-test/SKILL.md"
+  check "--status: prints the update command" grep -qF "Update: scripts/install-skills.sh $s1" "$WORK/s2.out"
+  check "--status: writes nothing" test "$before" = "$(cd "$s1" && find . -path ./.git -prune -o -type f -print | sort | xargs shasum)"
+  local s3; s3="$(new_project status-render)"; "$install" --with-render "$s3" >/dev/null 2>&1
+  "$install" --status "$s3" >"$WORK/s3.out" 2>&1; rc=$?
+  check "--status: a render install is detected and in sync" \
+    bash -c "test $rc -eq 0 && grep -qF 'includes the render plugin' '$WORK/s3.out'"
+  local s4; s4="$(new_project status-codex)"
+  printf '%s\n' '{"mcpServers":{"ok":{"url":"https://o.test/mcp"}}}' > "$s4/.mcp.json"
+  "$install" --harness codex "$s4" >/dev/null 2>&1
+  "$install" --status "$s4" >/dev/null 2>&1; rc=$?
+  check "--status: codex MCP in sync exits 0" test "$rc" -eq 0
+  printf '%s\n' '{"mcpServers":{"ok":{"url":"https://o.test/mcp"},"new":{"url":"https://n.test/mcp"}}}' > "$s4/.mcp.json"
+  "$install" --status "$s4" >"$WORK/s4.out" 2>&1; rc=$?
+  check "--status: codex MCP drift exits 3 and says so" bash -c "test $rc -eq 3 && grep -qF 'Codex MCP block drifted' '$WORK/s4.out'"
 }
 
 # ── vendor ───────────────────────────────────────────────────────────────────
