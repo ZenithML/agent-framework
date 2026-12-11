@@ -67,7 +67,7 @@ def main():
             r.fail(rel, f"skill '{data['skill']}' does not match directory '{name}'")
 
         for field in REQUIRED_FIELDS[:-1]:
-            if not real_text(data.get(field)):
+            if field in data and not real_text(data[field]):
                 r.fail(rel, f"'{field}' must be nonempty text, not a placeholder")
 
         scenarios = data.get("scenarios")
@@ -85,22 +85,24 @@ def main():
                 if field not in sc:
                     r.fail(rel, f"scenario[{idx}] missing '{field}'")
             for field in ("id", "query"):
-                if not real_text(sc.get(field)):
+                if field in sc and not real_text(sc[field]):
                     r.fail(rel, f"scenario[{idx}] '{field}' must be nonempty text, not a placeholder")
-            behaviours = sc.get("expected_behavior")
-            if (not isinstance(behaviours, list) or not behaviours
-                    or not all(real_text(b) for b in behaviours)):
-                r.fail(rel, f"scenario[{idx}] expected_behavior must be a nonempty list of real text")
+            if "expected_behavior" in sc:
+                behaviours = sc["expected_behavior"]
+                if (not isinstance(behaviours, list) or not behaviours
+                        or not all(real_text(b) for b in behaviours)):
+                    r.fail(rel, f"scenario[{idx}] expected_behavior must be a nonempty list of real text")
 
         for i, suffix in enumerate(ID_SUFFIXES):
             if i < len(scenarios) and isinstance(scenarios[i], dict):
-                sid = str(scenarios[i].get("id", ""))
-                if not sid.startswith(name) or suffix not in sid:
+                sid = scenarios[i].get("id")
+                if real_text(sid) and (not sid.startswith(name) or suffix not in sid):
                     r.fail(rel, f"scenario[{i}] id '{sid}' should be '{name}{suffix}...'")
 
         if len(scenarios) >= 3 and isinstance(scenarios[2], dict):
-            third = str(scenarios[2].get("id", ""))
-            if third.endswith("-003-") or ("signature" not in third and third.count("-") < 3):
+            third = scenarios[2].get("id")
+            if real_text(third) and (third.endswith("-003-")
+                                     or ("signature" not in third and third.count("-") < 3)):
                 r.warn(rel, f"scenario[2] id '{third}' should name the actual failure mode, not a generic label")
 
     print(f"  checked {len(covered)} of {len(files)} skill(s) (evals_required)")

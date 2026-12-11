@@ -71,6 +71,23 @@ class EvaluationContent(unittest.TestCase):
                 data["scenarios"][0] = value
                 self.check_rejected(data, "scenario[0]")
 
+    def test_missing_fields_are_reported_once(self):
+        data = self.fresh()
+        del data["purpose"]
+        del data["scenarios"][0]["query"]
+        del data["scenarios"][1]["id"]
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        result = subprocess.run([sys.executable, str(GATE), str(self.root)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("missing field 'purpose'", result.stdout)
+        self.assertNotIn("'purpose' must be nonempty", result.stdout)
+        self.assertIn("scenario[0] missing 'query'", result.stdout)
+        self.assertNotIn("scenario[0] 'query' must be nonempty", result.stdout)
+        self.assertIn("scenario[1] missing 'id'", result.stdout)
+        self.assertNotIn("scenario[1] id 'None'", result.stdout)
+        self.assertNotIn("scenario[1] id ''", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
