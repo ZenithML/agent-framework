@@ -1,0 +1,29 @@
+[
+  {
+    "query": "shared query both claim",
+    "should_trigger": true
+  },
+  {
+    "query": "beta one",
+    "should_trigger": true
+  },
+  {
+    "query": "beta two",
+    "should_trigger": true
+  },
+  {
+    "query": "beta-owned but nobody agrees",
+    "should_trigger": false,
+    "routes_to": "none"
+  },
+  {
+    "query": "x",
+    "should_trigger": false,
+    "routes_to": "none"
+  },
+  {
+    "query": "y",
+    "should_trigger": false,
+    "routes_to": "none"
+  }
+]

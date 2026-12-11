@@ -33,6 +33,7 @@ GATES=(
   agent_tools_declared
   agent_tool_seal
   skill_size
+  trigger_evals
 )
 
 OVERALL=0
