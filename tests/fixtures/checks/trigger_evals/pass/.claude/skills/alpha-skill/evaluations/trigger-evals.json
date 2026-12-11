@@ -1,0 +1,29 @@
+[
+  {
+    "query": "run alpha on the payroll module",
+    "should_trigger": true
+  },
+  {
+    "query": "alpha the billing service please",
+    "should_trigger": true
+  },
+  {
+    "query": "do an alpha pass over auth",
+    "should_trigger": true
+  },
+  {
+    "query": "beta the reports page",
+    "should_trigger": false,
+    "routes_to": "beta-skill"
+  },
+  {
+    "query": "beta pass over search",
+    "should_trigger": false,
+    "routes_to": "beta-skill"
+  },
+  {
+    "query": "what is the weather",
+    "should_trigger": false,
+    "routes_to": "none"
+  }
+]
