@@ -9,6 +9,8 @@ effort are rough (H/M/L). Evidence links point to the source behind each item, l
 
 | # | Candidate | Impact | Effort | Status | Evidence |
 |---|---|---|---|---|---|
+| 0a | Required evaluation names must resolve to discovered skills | H | L | Implemented on `fix/eval-coverage-validation` | [Coverage validation](evaluation-coverage-validation.md) |
+| 0 | Reject empty or malformed baseline evaluation content; the gate currently accepts blank prompts and expectations | H | L | In PR [#46](https://github.com/ZenithML/agent-framework/pull/46) | [Evaluation validation](https://github.com/ZenithML/agent-framework/pull/46) |
 | 1 | `install-skills.sh --status`: read-only drift report (version, add/update/remove, local edits, conflicts, pending upstream merges, Codex MCP drift) with exit codes a consumer CI job can use | H | L | In PR #42 | [S1], [S2], [S3] |
 | 2 | Trigger evals: extend `baseline-evals.json` with near-miss `should_trigger` / `should_not_trigger` query sets; gate their shape; an opt-in runner over `claude plugin eval` / `claude -p` (never in CI by default) | H | M | In PR [#45](https://github.com/ZenithML/agent-framework/pull/45); live baseline incomplete (usage limit) | [S4], [S5], [S6] |
 | 3 | Skill size and spec-limit gate: SKILL.md body ≤ 500 lines, description ≤ 1,024 chars, `name` matches directory; baseline the one current offender (`sdd-init`, 590 lines) | M | L | In PR #44 (body ceiling; name/description limits were already gated) | [S7], [S8] |
