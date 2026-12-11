@@ -1,0 +1,37 @@
+[
+  {
+    "query": "shared query both claim",
+    "should_trigger": true
+  },
+  {
+    "query": "TODO",
+    "should_trigger": true
+  },
+  {
+    "query": "alpha this",
+    "should_trigger": true
+  },
+  {
+    "query": "alpha this",
+    "should_trigger": true
+  },
+  {
+    "query": "no route given",
+    "should_trigger": false
+  },
+  {
+    "query": "routes to itself",
+    "should_trigger": false,
+    "routes_to": "alpha-skill"
+  },
+  {
+    "query": "routes to a ghost",
+    "should_trigger": false,
+    "routes_to": "ghost-skill"
+  },
+  {
+    "query": "beta-owned but nobody agrees",
+    "should_trigger": false,
+    "routes_to": "beta-skill"
+  }
+]
