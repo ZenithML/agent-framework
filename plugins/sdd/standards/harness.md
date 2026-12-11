@@ -236,6 +236,7 @@ repository and are not installed into consuming projects.
 | H12 | A plugin change bumps the version in both manifests | `version_bump` |
 | H13 | Adoption coverage grows, never shrinks | `coverage_ratchet` |
 | H14 | Every stated rule names a gate or `judgment` | `judgment` |
+| H15 | A SKILL.md stays within the line ceiling (500); legacy allowances only shrink | `skill_size` |
 
 H1–H3 are `judgment` deliberately: mechanising them would reject the stage-dispatch skills,
 which are the interactive entry points this harness wants. H11 needs a reading of whether a

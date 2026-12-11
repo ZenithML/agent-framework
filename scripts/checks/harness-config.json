@@ -44,6 +44,11 @@
     "codify",
     "verify-kit"
   ],
+  "_skill_max_lines": "Line ceiling for every SKILL.md (skill_size.py; 500 per the Agent Skills guidance). skill_size_allowances records skills that were already over it when the gate landed; an allowance may only shrink and is deleted once the skill fits.",
+  "skill_max_lines": 500,
+  "skill_size_allowances": {
+    "sdd-init": 590
+  },
   "_trigger_evals_required": "Skills required to ship evaluations/trigger-evals.json: queries labelled should_trigger, half of them near-misses routed to a sibling skill (trigger_evals.py). Same ratchet. Measure them with scripts/trigger_evals_run.py.",
   "trigger_evals_required": [
     "review-diff",

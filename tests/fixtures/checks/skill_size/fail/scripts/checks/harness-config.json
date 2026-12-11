@@ -1,0 +1,5 @@
+{
+  "layout": {"skill_globs": [".claude/skills/**/SKILL.md"], "agent_globs": [".claude/agents/*.md"]},
+  "skill_max_lines": 20,
+  "skill_size_allowances": {"legacy-skill": 24, "trimmed-skill": 30, "gone-skill": 40}
+}
