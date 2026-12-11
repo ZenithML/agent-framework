@@ -77,3 +77,4 @@ Optional repo rules live in `.claude/sdd/review-triage.json`. Every key is optio
 - `SKILL.md` (this file)
 - `scripts/triage.py` — deterministic diff tiering (standard library only)
 - `evaluations/baseline-evals.json` — baseline scenarios
+- `evaluations/trigger-evals.json` — positive and near-miss routing queries
