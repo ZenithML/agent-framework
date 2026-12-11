@@ -36,7 +36,10 @@ PLUGIN_VAR = "${CLAUDE_PLUGIN_ROOT}/"
 
 def plugin_root(path, root):
     """plugins/<name> owning this file, or None for a non-plugin layout."""
-    rel = path.resolve().relative_to(Path(root).resolve())
+    try:
+        rel = path.resolve().relative_to(Path(root).resolve())
+    except ValueError:  # a symlink that resolves outside the repository
+        return None
     if len(rel.parts) >= 2 and rel.parts[0] == "plugins":
         return Path(root).resolve() / "plugins" / rel.parts[1]
     return None

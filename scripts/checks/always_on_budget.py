@@ -35,9 +35,11 @@ def main():
     base_text = merge_base_show(root, str(CONFIG_REL))
     if base_text:
         try:
-            base = json.loads(base_text).get("always_on_budget", {})
+            parsed = json.loads(base_text)
         except json.JSONDecodeError:
-            pass
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("always_on_budget"), dict):
+            base = parsed["always_on_budget"]
 
     for rel, ceiling in sorted(budget.items()):
         path = Path(root) / rel
