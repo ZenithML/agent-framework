@@ -30,8 +30,15 @@
 # .claude/settings.local.json instead of settings.json, and no AGENTS.md is
 # seeded. It refuses to run if git already tracks any of those paths.
 #
+# Pass --status to check an existing install against this checkout without
+# writing anything: installed vs source version, files a re-run would add,
+# update or remove, local edits, conflicts and pending upstream merges, and
+# Codex MCP drift. Exit 0 when a re-run would change nothing, 3 when it would
+# (or a merge is pending), 2 when the target has no harness install.
+#
 # Usage:
 #   scripts/install-skills.sh [--dry-run] [--force] [--with-render] [--overwrite-local] [--local] [--harness LIST] <target-project-dir>
+#   scripts/install-skills.sh --status [--with-render] <target-project-dir>
 
 set -euo pipefail
 
@@ -43,11 +50,15 @@ FORCE=false
 WITH_RENDER=false
 OVERWRITE_LOCAL=false
 LOCAL=false
+STATUS=false
 HARNESSES="claude,agy"
 
 usage() {
   cat <<'USAGE' >&2
 Usage: scripts/install-skills.sh [--dry-run] [--force] [--with-render] [--overwrite-local] [--local] [--harness LIST] <target-project-dir>
+       scripts/install-skills.sh --status [--with-render] <target-project-dir>
+  --status          Report drift between the target's install and this checkout; writes nothing
+                    (exit 0 in sync, 3 update available or merge pending, 2 no install found)
   --dry-run, -d     Show actions without copying or writing files
   --force, -f       Install even if the target .claude/ has non-harness skills/agents
   --with-render     Also install the render plugin (perceptual verification)
@@ -65,6 +76,7 @@ while [[ $# -gt 0 ]]; do
     --with-render) WITH_RENDER=true; shift ;;
     --overwrite-local) OVERWRITE_LOCAL=true; shift ;;
     --local) LOCAL=true; shift ;;
+    --status) STATUS=true; shift ;;
     --harness) HARNESSES="${2:-}"; [ -n "$HARNESSES" ] || usage; shift 2 ;;
     --help|-h) usage ;;
     --) shift; break ;;
@@ -126,9 +138,21 @@ if [ "$LOCAL" = true ]; then
   [ -z "$(git -C "$TARGET" ls-files -- .claude)" ] && LOCAL_PATHS+=(.claude)
 fi
 
-echo "Installing sdd harness v${HARNESS_VERSION} into $TARGET/.claude/ (flat copy)..."
+# --status: read-only. Needs an earlier install; picks up the render plugin when
+# that install has it, so render files are not reported as retired.
+if [ "$STATUS" = true ]; then
+  if [ ! -f "$CLAUDE_DIR/sdd/.harness-version" ] && [ ! -f "$CLAUDE_DIR/sdd/.harness-manifest" ]; then
+    echo "No sdd harness install found in $TARGET/.claude/ (no .harness-version or .harness-manifest)." >&2
+    exit 2
+  fi
+  if [ -f "$CLAUDE_DIR/sdd/.harness-manifest" ] && grep -q '"skills/render-' "$CLAUDE_DIR/sdd/.harness-manifest"; then
+    WITH_RENDER=true
+  fi
+fi
 
-if [ "$DRY_RUN" = true ]; then
+[ "$STATUS" = true ] || echo "Installing sdd harness v${HARNESS_VERSION} into $TARGET/.claude/ (flat copy)..."
+
+if [ "$DRY_RUN" = true ] && [ "$STATUS" = false ]; then
   echo "DRY-RUN: no changes will be made."
   echo "Planned actions:"
   echo "  - copy plugins/sdd/{skills,agents,standards,scripts,templates/docs,config,hooks} into $CLAUDE_DIR/"
@@ -152,7 +176,7 @@ fi
 # harness install leaves a version stamp, so re-running over it is a normal
 # update and proceeds. Without that stamp, an existing skills/ or agents/ dir
 # means a foreign .claude/ — abort unless the caller passes --force.
-if [ "$FORCE" = false ] && [ ! -f "$CLAUDE_DIR/sdd/.harness-version" ] \
+if [ "$STATUS" = false ] && [ "$FORCE" = false ] && [ ! -f "$CLAUDE_DIR/sdd/.harness-version" ] \
    && { [ -d "$CLAUDE_DIR/skills" ] || [ -d "$CLAUDE_DIR/agents" ]; }; then
   echo "Error: $CLAUDE_DIR already has skills/ or agents/ but no harness version" >&2
   echo "stamp — this looks like a non-harness .claude/ directory. Re-run with" >&2
@@ -161,7 +185,7 @@ if [ "$FORCE" = false ] && [ ! -f "$CLAUDE_DIR/sdd/.harness-version" ] \
 fi
 
 # Validate shared MCP input before writing any consumer files.
-if [ "$WANT_CODEX" = true ]; then
+if [ "$STATUS" = false ] && [ "$WANT_CODEX" = true ]; then
   python3 - "$HARNESS_DIR/scripts" "$TARGET" <<'PYMCP'
 import sys
 from pathlib import Path
@@ -307,6 +331,105 @@ for path in targets:
         with open(path, 'w', encoding='utf-8') as fh:
             fh.write(new)
 PYEOF
+
+# 1d. --status: compare the staged release with the target and stop. Classifies
+#     every file the way step 2 would treat it, so "in sync" means a re-run
+#     changes nothing. Writes nothing to the target.
+if [ "$STATUS" = true ]; then
+  rc=0
+  python3 - "$S" "$CLAUDE_DIR" "$HARNESS_VERSION" "$WITH_RENDER" "$TARGET" <<'PYEOF' || rc=$?
+import hashlib, json, os, sys
+stage, dest, source_version, with_render, target = sys.argv[1:6]
+manifest_path = os.path.join(dest, 'sdd', '.harness-manifest')
+upstream_dir = os.path.join(dest, 'sdd', 'upstream')
+stamp = os.path.join(dest, 'sdd', '.harness-version')
+
+def sha(path):
+    with open(path, 'rb') as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+installed = open(stamp, encoding='utf-8').read().strip() if os.path.isfile(stamp) else 'unknown'
+old = None
+if os.path.isfile(manifest_path):
+    with open(manifest_path, encoding='utf-8') as fh:
+        old = json.load(fh).get('files', {})
+
+add, update, edited, conflict, remove = [], [], [], [], []
+staged = set()
+for dirpath, _dirs, files in os.walk(stage):
+    for name in files:
+        src = os.path.join(dirpath, name)
+        rel = os.path.relpath(src, stage).replace(os.sep, '/')
+        staged.add(rel)
+        dst = os.path.join(dest, rel)
+        if not os.path.exists(dst):
+            add.append(rel)
+            continue
+        current, incoming = sha(dst), sha(src)
+        if current == incoming:
+            continue
+        if old is not None and rel in old and current != old[rel]:
+            (conflict if incoming != old[rel] else edited).append(rel)
+        else:
+            update.append(rel)
+for rel, digest in (old or {}).items():
+    dst = os.path.join(dest, rel)
+    if rel in staged or not os.path.exists(dst):
+        continue
+    (edited if sha(dst) != digest else remove).append(rel)
+pending = []
+if os.path.isdir(upstream_dir):
+    for dirpath, _dirs, files in os.walk(upstream_dir):
+        pending += [os.path.relpath(os.path.join(dirpath, n), upstream_dir).replace(os.sep, '/') for n in files]
+
+if installed == source_version:
+    relation = 'same version'
+else:
+    def ver(v):
+        try:
+            return tuple(int(p) for p in v.split('.'))
+        except ValueError:
+            return None
+    a, b = ver(installed), ver(source_version)
+    relation = 'behind' if a and b and a < b else 'ahead of this checkout' if a and b else 'differs'
+print(f'sdd harness status: {target}')
+print(f'  installed: {installed}   this checkout: {source_version}   ({relation})')
+if with_render == 'true':
+    print('  includes the render plugin')
+if old is None:
+    print('  no .harness-manifest: a re-run cannot tell local edits from upstream changes and overwrites them')
+
+def show(label, items, note=''):
+    if not items:
+        return
+    print(f'  {label}: {len(items)}{note}')
+    for rel in sorted(items):
+        print(f'    {rel}')
+show('would add', add)
+show('would update', update, ' (unedited, changed upstream)')
+show('would remove', remove, ' (no longer shipped)')
+show('conflicts', conflict, ' (edited locally and changed upstream; a re-run keeps yours and saves upstream to .claude/sdd/upstream/)')
+show('pending merges', pending, ' in .claude/sdd/upstream/ (merge by hand, then delete)')
+show('local edits kept', edited, ' (a re-run leaves these alone)')
+
+stale = installed != source_version or add or update or remove or conflict or pending
+if stale:
+    flag = ' --with-render' if with_render == 'true' else ''
+    print(f'Update: scripts/install-skills.sh{flag} {target}   (then review git diff and commit)')
+    sys.exit(3)
+print('In sync: a re-run would change no harness file.')
+PYEOF
+  # Codex MCP drift, when the project carries a generated Codex block.
+  if [ -f "$TARGET/.codex/config.toml" ] && [ -f "$TARGET/.mcp.json" ]; then
+    if python3 "$HARNESS_DIR/scripts/sync_mcp.py" --check --target "$TARGET"; then
+      echo "  Codex MCP block matches .mcp.json"
+    else
+      echo "  Codex MCP block drifted from .mcp.json: run python3 .claude/sdd/sync_mcp.py"
+      [ "$rc" -eq 0 ] && rc=3
+    fi
+  fi
+  exit "$rc"
+fi
 
 # 2. Sync the staged tree into the target. .claude/sdd/.harness-manifest records
 #    the sha256 of every file as this script installed it, so a re-run can tell
