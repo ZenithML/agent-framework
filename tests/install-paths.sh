@@ -27,6 +27,14 @@ FAILS=0
 pass() { echo "  ok    $*"; }
 fail() { echo "  FAIL  $*"; FAILS=$((FAILS + 1)); }
 check() { local msg="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$msg"; else fail "$msg"; fi; }
+SKIPS=0
+skip() { echo "  skip  $*"; SKIPS=$((SKIPS + 1)); }
+have_toml() { python3 -c 'import sys
+try:
+    import tomllib
+except ImportError:
+    import tomli' >/dev/null 2>&1; }
+py_version() { python3 -c 'import platform; print(platform.python_version())'; }
 
 mp() { python3 -c "import json,sys; m=json.load(open('$MARKETPLACE')); $1"; }
 MP_NAME="$(mp 'print(m["name"])')"
@@ -85,6 +93,46 @@ PY
 }
 
 # ── flat ─────────────────────────────────────────────────────────────────────
+test_flat_codex() {
+  local install="$ROOT/scripts/install-skills.sh"
+  # Codex: shared Markdown roles, discovery link, and managed MCP configuration.
+  local c; c="$(new_project codex)"
+  printf '%s\n' '{"mcpServers":{"gh":{"type":"http","url":"https://x.test/mcp","headers":{"Authorization":"Bearer ${GH_TOKEN}"}},"pw":{"command":"npx","args":["pw"],"env":{"A":"b"}}}}' > "$c/.mcp.json"
+  printf '[features]\nfoo = true\n' > "$c/.codex-seed"; mkdir -p "$c/.codex"; mv "$c/.codex-seed" "$c/.codex/config.toml"
+  "$install" --harness claude,codex "$c" >/dev/null 2>&1
+  check "codex: no generated role files" test ! -e "$c/.codex/agents"
+  check "codex: .agents/skills lists sdd-ship" bash -c "ls '$c/.agents/skills/' | grep -qx sdd-ship"
+  check "codex: closing hint says \$sdd-init" bash -c "'$install' --harness claude,codex '$c' 2>&1 | grep -qF '\$sdd-init'"
+  check "codex: canonical critic role available" test -f "$c/.claude/agents/critic.md"
+  check "codex: .agents/skills reaches the skills" test -f "$c/.agents/skills/sdd-ship/SKILL.md"
+  check "codex: config.toml parses, keeps existing keys, mirrors .mcp.json" \
+    python3 -c "import sys; toml=__import__('tomllib' if sys.version_info >= (3, 11) else 'tomli'); d=toml.load(open('$c/.codex/config.toml','rb')); m=d['mcp_servers']; sys.exit(not(d['features']['foo'] and m['gh']['bearer_token_env_var']=='GH_TOKEN' and m['pw']['command']=='npx'))"
+  git -C "$c" add -A && git -C "$c" -c user.name=t -c user.email=t@t commit -qm installed
+  "$install" --harness claude,codex "$c" >/dev/null 2>&1
+  check "codex: re-run is idempotent" test -z "$(git -C "$c" status --porcelain)"
+  rm "$c/.mcp.json"; "$install" --harness codex "$c" >/dev/null 2>&1
+  check "codex: dropping .mcp.json removes the generated block" bash -c "! grep -q mcp_servers '$c/.codex/config.toml' && grep -q foo '$c/.codex/config.toml'"
+  # Malformed MCP input fails before writing any consumer snapshot.
+  local u; u="$(new_project codex-odd)"
+  printf '%s\n' '{"mcpServers":{"broken":{"args":["no command"]}}}' > "$u/.mcp.json"
+  check "codex: malformed MCP input fails without mutation" bash -c '
+    ! "$1" --harness codex "$2" >/dev/null 2>&1 && test ! -e "$2/.claude" && test ! -e "$2/.codex"
+  ' _ "$install" "$u"
+  # A server Codex cannot express is skipped with a warning; the install still succeeds.
+  local w; w="$(new_project codex-skip)"
+  printf '%s\n' '{"mcpServers":{"dyn":{"url":"https://d.test/mcp","headersHelper":"echo {}"},"ok":{"url":"https://o.test/mcp"}}}' > "$w/.mcp.json"
+  check "codex: unsupported MCP server is skipped with a warning" bash -c '
+    out="$("$1" --harness codex "$2" 2>&1)" && printf "%s" "$out" | grep -q "skipped server dyn" &&
+    python3 -c "import sys; toml=__import__(\"tomllib\" if sys.version_info >= (3, 11) else \"tomli\"); m=toml.load(open(sys.argv[1],\"rb\"))[\"mcp_servers\"]; sys.exit(set(m)!={\"ok\"})" "$2/.codex/config.toml"
+  ' _ "$install" "$w"
+  printf '%s\n' '{"mcpServers":{"hosted":{"serverUrl":"https://s.test/mcp"}}}' > "$u/.mcp.json"
+  "$install" --harness codex "$u" >/dev/null 2>&1
+  check "codex: installed standalone sync helper detects no drift" python3 "$u/.claude/sdd/sync_mcp.py" --target "$u" --check
+  printf '%s\n' '{"mcpServers":{}}' > "$u/.mcp.json"
+  python3 "$u/.claude/sdd/sync_mcp.py" --target "$u" >/dev/null 2>&1
+  check "codex: standalone sync removes retired entries" test ! -e "$u/.codex/config.toml"
+}
+
 test_flat() {
   echo "== flat"
   local install="$ROOT/scripts/install-skills.sh" p
@@ -261,42 +309,14 @@ PY
   "$install" --dry-run --harness codex "$d" >/dev/null 2>&1
   check "--dry-run writes nothing" bash -c "test ! -e '$d/.claude' && test ! -e '$d/.codex'"
 
-  # Codex: shared Markdown roles, discovery link, and managed MCP configuration.
-  local c; c="$(new_project codex)"
-  printf '%s\n' '{"mcpServers":{"gh":{"type":"http","url":"https://x.test/mcp","headers":{"Authorization":"Bearer ${GH_TOKEN}"}},"pw":{"command":"npx","args":["pw"],"env":{"A":"b"}}}}' > "$c/.mcp.json"
-  printf '[features]\nfoo = true\n' > "$c/.codex-seed"; mkdir -p "$c/.codex"; mv "$c/.codex-seed" "$c/.codex/config.toml"
-  "$install" --harness claude,codex "$c" >/dev/null 2>&1
-  check "codex: no generated role files" test ! -e "$c/.codex/agents"
-  check "codex: .agents/skills lists sdd-ship" bash -c "ls '$c/.agents/skills/' | grep -qx sdd-ship"
-  check "codex: closing hint says \$sdd-init" bash -c "'$install' --harness claude,codex '$c' 2>&1 | grep -qF '\$sdd-init'"
-  check "codex: canonical critic role available" test -f "$c/.claude/agents/critic.md"
-  check "codex: .agents/skills reaches the skills" test -f "$c/.agents/skills/sdd-ship/SKILL.md"
-  check "codex: config.toml parses, keeps existing keys, mirrors .mcp.json" \
-    python3 -c "import tomllib,sys; d=tomllib.load(open('$c/.codex/config.toml','rb')); m=d['mcp_servers']; sys.exit(not(d['features']['foo'] and m['gh']['bearer_token_env_var']=='GH_TOKEN' and m['pw']['command']=='npx'))"
-  git -C "$c" add -A && git -C "$c" -c user.name=t -c user.email=t@t commit -qm installed
-  "$install" --harness claude,codex "$c" >/dev/null 2>&1
-  check "codex: re-run is idempotent" test -z "$(git -C "$c" status --porcelain)"
-  rm "$c/.mcp.json"; "$install" --harness codex "$c" >/dev/null 2>&1
-  check "codex: dropping .mcp.json removes the generated block" bash -c "! grep -q mcp_servers '$c/.codex/config.toml' && grep -q foo '$c/.codex/config.toml'"
-  # Malformed MCP input fails before writing any consumer snapshot.
-  local u; u="$(new_project codex-odd)"
-  printf '%s\n' '{"mcpServers":{"broken":{"args":["no command"]}}}' > "$u/.mcp.json"
-  check "codex: malformed MCP input fails without mutation" bash -c '
-    ! "$1" --harness codex "$2" >/dev/null 2>&1 && test ! -e "$2/.claude" && test ! -e "$2/.codex"
-  ' _ "$install" "$u"
-  # A server Codex cannot express is skipped with a warning; the install still succeeds.
-  local w; w="$(new_project codex-skip)"
-  printf '%s\n' '{"mcpServers":{"dyn":{"url":"https://d.test/mcp","headersHelper":"echo {}"},"ok":{"url":"https://o.test/mcp"}}}' > "$w/.mcp.json"
-  check "codex: unsupported MCP server is skipped with a warning" bash -c '
-    out="$("$1" --harness codex "$2" 2>&1)" && printf "%s" "$out" | grep -q "skipped server dyn" &&
-    python3 -c "import tomllib,sys; m=tomllib.load(open(sys.argv[1],\"rb\"))[\"mcp_servers\"]; sys.exit(set(m)!={\"ok\"})" "$2/.codex/config.toml"
-  ' _ "$install" "$w"
-  printf '%s\n' '{"mcpServers":{"hosted":{"serverUrl":"https://s.test/mcp"}}}' > "$u/.mcp.json"
-  "$install" --harness codex "$u" >/dev/null 2>&1
-  check "codex: installed standalone sync helper detects no drift" python3 "$u/.claude/sdd/sync_mcp.py" --target "$u" --check
-  printf '%s\n' '{"mcpServers":{}}' > "$u/.mcp.json"
-  python3 "$u/.claude/sdd/sync_mcp.py" --target "$u" >/dev/null 2>&1
-  check "codex: standalone sync removes retired entries" test ! -e "$u/.codex/config.toml"
+  # Codex MCP sync validates TOML, which needs Python 3.11+ (tomllib) or tomli.
+  if have_toml; then
+    test_flat_codex
+  elif [ -n "${CI:-}" ]; then
+    fail "codex: python3 $(py_version) has no tomllib or tomli (CI must run Python 3.11+)"
+  else
+    skip "codex checks: python3 $(py_version) has no tomllib or tomli; install Python 3.11+ or 'pip install tomli' to run them (CI runs them)"
+  fi
   local n; n="$(new_project no-codex)"; "$install" "$n" >/dev/null 2>&1
   check "default install writes no .codex/" test ! -e "$n/.codex"
   check "unknown harness is rejected" bash -c "! '$install' --harness bogus '$n'"
@@ -529,5 +549,6 @@ SUITES=("$@"); [ ${#SUITES[@]} -eq 0 ] && SUITES=(flat vendor marketplace)
 for s in "${SUITES[@]}"; do "test_$s"; done
 
 echo
+[ "$SKIPS" -gt 0 ] && echo "$SKIPS check group(s) skipped (see 'skip' lines above)."
 if [ "$FAILS" -eq 0 ]; then echo "All install paths verified."; else echo "$FAILS check(s) failed."; fi
 exit $((FAILS > 0))

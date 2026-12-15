@@ -150,6 +150,10 @@ It checks for step-delegation cross-references, prohibited screenshot mechanisms
 
 CI runs `claude plugin validate --strict` (advisory until the CLI version is pinned), `./scripts/check-all.sh`, `./tests/run-fixtures.sh` and `./tests/install-paths.sh`. `/lint-harness` is a judgment check and stays manual: run it before marking a PR ready.
 
+The gates need only Python 3 (standard library). The Codex checks in `./tests/install-paths.sh`
+validate TOML, so they need Python 3.11+ or the `tomli` package. On an older `python3` (macOS
+ships 3.9) they are skipped with a `skip` line locally and fail in CI, where `CI` is set.
+
 ## Versioning
 
 Versions follow semver. For any change intended as a release:
