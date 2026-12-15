@@ -30,6 +30,10 @@ Open `docs/specs/<domain>/tasks.md` and verify task completion:
 
 In `docs/INDEX.md`, find the row for `<domain>` and set Status to `Implemented`.
 
+### 2b. Apply the repository's standards
+
+List `<docs.root>/standards/` (default `docs/standards/`) and, in the `## Stage rules` section of each standard, follow the **Publish** rules: confirm the tasks they ask for are `[x]` and run the checks they name. A failing check is blocking, like a failed audit. A spec written before a standard existed gets what its **Spec** rules ask for now. No standards folder, or no Stage rules in it: skip this step.
+
 ### 3. Run `/audit <domain>` and fix issues
 
 - Template sections missing → add them

@@ -135,6 +135,7 @@ If a template is found, its headings are the description's headings, in its orde
 | Verification | the readiness `--md` table from Stage 0, then the `ledger.py render` output; the rule is below |
 | Proof | the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md`, pasted unchanged; it prints the skip reason when proof was skipped |
 | Deploy notes | migrations, config or env changes, and breaking changes in the diff |
+| Lines the repository's standards ask for | the **Publish** rules in the `## Stage rules` section of each standard in `<docs.root>/standards/` (default `docs/standards/`); under the `fast` profile, judged from the diff |
 | Related | `Closes #N` for each issue in `tasks.md`, the spec path, and overlapping open PRs |
 
 Rules for filling it, whichever source the sections came from:

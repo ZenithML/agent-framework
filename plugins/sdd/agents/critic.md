@@ -32,6 +32,7 @@ Artifacts: requirements.md
 - [ ] Out of Scope section exists and is explicit
 - [ ] No unqualified ambiguity: "should", "may", "ideally" must be qualified or removed
 - [ ] UI changes include accessibility constraints (WCAG 2.1 AA)
+- [ ] Meets the **Spec** rules in the `## Stage rules` section of each standard in `<docs.root>/standards/` (default `docs/standards/`), when there are any
 
 ---
 

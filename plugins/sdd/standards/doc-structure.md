@@ -34,6 +34,14 @@ The ADR directory is configurable: `docs.adrDir` in `.claude/sdd/config.json` (w
 - Lists every file in `docs/decisions/` (or `docs.adrDir`)
 - **Must be updated** whenever a standard, domain, ADR, or reference guide is added or its status changes
 
+### `docs/standards/`
+- One standard per topic: `docs/standards/<domain>/design.md`, or a single `docs/standards/<name>.md` in a repo that already keeps them flat
+- A standard that every change must follow (a user-guide update, a migration note, a security review) ends with a `## Stage rules` section, one paragraph per stage it touches:
+  - **Spec**: what `requirements.md` must contain, such as a section
+  - **Plan**: a task `tasks.md` must have, and where in the list
+  - **Publish**: what must be done, which checks must pass, and which lines the pull request description needs before a pull request is opened
+- The pipeline reads these rules from the repository at each stage. They stay in `docs/standards/`; a repository does not edit the plugin to add one
+
 ### `docs/specs/<domain>/`
 Create a domain directory when a change introduces any of:
 - A new screen, route, or user-facing surface
