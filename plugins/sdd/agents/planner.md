@@ -48,13 +48,13 @@ You are called with: `<domain> <feature-description> [--autonomous] [--spec-only
 
 ## Repository standards
 
-Before writing any artifact, list `<docs.root>/standards/` (`docs.root` in `.claude/sdd/config.json`,
-default `docs`) and read the `## Stage rules` section of each standard there (see
+Before writing any artifact, list `<STANDARDS_DIR>` (`docs.standardsDir` in `.claude/sdd/config.json`,
+default `<docs.root>/standards/`) and read the `## Stage rules` section of each standard there (see
 `${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`); a standard without one is read in full only when
 the change touches what it covers. Apply the **Spec** rules to requirements.md (a section a standard
 asks for is added there) and the **Plan** rules to tasks.md (a task a standard asks for is added, in
 the place it says). Name each standard you applied in requirements.md's References. A repository
-with no `standards/` folder, or no Stage rules in it, changes nothing.
+with no `<STANDARDS_DIR>` folder, or no Stage rules in it, changes nothing.
 
 ---
 
