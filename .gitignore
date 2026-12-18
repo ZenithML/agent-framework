@@ -4,3 +4,8 @@ __pycache__/
 dist/
 .claude/settings.local.json
 plugins/*/evals-trigger/
+# >>> sdd harness: short-lived files (managed by install-skills.sh) >>>
+docs/specs/*/tasks.md
+.review/
+.claude/sdd/upstream/
+# <<< sdd harness: short-lived files <<<
