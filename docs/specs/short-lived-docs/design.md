@@ -213,15 +213,23 @@ Shell tests in `tests/install-paths.sh` (fresh temp targets, real `git init`) an
 | Audit without a checklist | archivist.md, audit SKILL.md, doc-structure.md, planner.md | Story 12, G7 |
 | Installation guide documents it | docs/installation.md | G8 |
 
-### QA Scenarios
+## QA Scenarios
 
-- In a scratch `git init` repo with a committed `docs/specs/demo/tasks.md`, run
-  `scripts/install-skills.sh <repo>`: `.gitignore` shows the managed block with the three paths;
-  output shows `1 short-lived file(s) are still tracked; untrack them with:` and
-  `git rm -r --cached -- 'docs/specs/demo/tasks.md'`; running that line leaves the file on disk and
-  `git status` shows it deleted from the index; `git check-ignore docs/specs/demo/tasks.md` prints it.
-- Run the installer a second time: `git diff --no-index` of a saved copy of `.gitignore` shows nothing.
-- In a second scratch repo, run with `--local`: no `.gitignore`; `cat .git/info/exclude` shows the block.
+### Fresh install ignores and reports a committed checklist
+
+In a scratch `git init` repo with a committed `docs/specs/demo/tasks.md`, run
+`scripts/install-skills.sh <repo>`: `.gitignore` shows the managed block with the three paths;
+output shows `1 short-lived file(s) are still tracked; untrack them with:` and
+`git rm -r --cached -- 'docs/specs/demo/tasks.md'`; running that line leaves the file on disk and
+`git status` shows it deleted from the index; `git check-ignore docs/specs/demo/tasks.md` prints it.
+
+### Second install changes nothing
+
+Run the installer a second time: `git diff --no-index` of a saved copy of `.gitignore` shows nothing.
+
+### Local install writes the block to info/exclude
+
+In a second scratch repo, run with `--local`: no `.gitignore`; `cat .git/info/exclude` shows the block.
 
 ## Edge Cases & Error Handling
 
