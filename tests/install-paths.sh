@@ -479,6 +479,7 @@ PY
   check "render upgrade without --with-render retires unedited render files" \
     bash -c "test ! -e '$r2/.claude/skills/frames' && test ! -e '$r2/.claude/skills/render-frames' && test ! -e '$r2/.claude/skills/dcg' && test -f '$r2/.claude/skills/sdd-ship/SKILL.md'"
   flat_gitignore
+  exclude_block
 }
 
 # ── flat: managed .gitignore block ───────────────────────────────────────────
@@ -606,6 +607,94 @@ flat_gitignore() {
   gi_block "$LF" "${docs[@]}" > "$WORK/gi-plain.exp"
   check "gitignore: plain directory gets the block" cmp -s "$p/.gitignore" "$WORK/gi-plain.exp"
   check "gitignore: plain directory install exits 0" test "$rc" -eq 0
+}
+
+# ── flat and --local: managed info/exclude block ─────────────────────────────
+# --local writes the block to the repository's info/exclude; a flat install moves
+# it to .gitignore and removes it from info/exclude.
+exclude_block() {
+  local install="$ROOT/scripts/install-skills.sh" p ex before exp rc LF=$'\n'
+  local -a docs=('docs/specs/*/tasks.md' '.review/' '.claude/sdd/upstream/')
+
+  echo "  -- managed info/exclude block"
+  # --local twice: no .gitignore, one block in info/exclude, tasks.md ignored, no temp file.
+  p="$(new_project ex-local-twice)"; ex="$p/.git/info/exclude"
+  "$install" --local "$p" >/dev/null 2>&1
+  "$install" --local "$p" >/dev/null 2>&1; rc=$?
+  gi_block "$LF" "${docs[@]}" > "$WORK/ex-local.exp"
+  awk -v b="$GI_BEGIN" -v x="$GI_END" '$0 == b { f = 1 } f { print } $0 == x { f = 0 }' "$ex" > "$WORK/ex-local.got"
+  check "exclude: --local twice leaves no .gitignore" test ! -e "$p/.gitignore"
+  check "exclude: --local twice keeps exactly one block in info/exclude" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$ex")" -eq 1
+  check "exclude: --local block lists the three patterns" cmp -s "$WORK/ex-local.got" "$WORK/ex-local.exp"
+  mkdir -p "$p/docs/specs/x"; touch "$p/docs/specs/x/tasks.md"
+  check "exclude: --local ignores docs/specs/x/tasks.md" git -C "$p" check-ignore -q docs/specs/x/tasks.md
+  check "exclude: --local exits 0" test "$rc" -eq 0
+  check "exclude: --local leaves no temp file beside info/exclude" \
+    bash -c 'test -z "$(ls -A "$1" | grep -e "^\.exclude\.")"' _ "$(dirname "$ex")"
+
+  # --local creates the info/ directory when it is missing.
+  p="$(new_project ex-local-noinfo)"; rm -rf "$p/.git/info"
+  "$install" --local "$p" >/dev/null 2>&1
+  check "exclude: --local creates a missing info/ directory with one block" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$p/.git/info/exclude" 2>/dev/null)" -eq 1
+
+  # --local then flat: block moves to .gitignore; info/exclude keeps its other lines.
+  p="$(new_project ex-local-flat)"; ex="$p/.git/info/exclude"
+  printf '%s\n' '# my own note' 'scratch/' >> "$ex"
+  "$install" --local "$p" >/dev/null 2>&1
+  check "exclude: precondition, --local wrote the block" test "$(grep -cxF -- "$GI_BEGIN" "$ex")" -eq 1
+  cp "$ex" "$WORK/ex-lf.before"
+  "$install" "$p" >/dev/null 2>&1
+  grep -vxF -e "$GI_BEGIN" -e "$GI_END" -e 'docs/specs/*/tasks.md' -e '.review/' -e '.claude/sdd/upstream/' \
+    "$WORK/ex-lf.before" > "$WORK/ex-lf.exp"
+  gi_block "$LF" "${docs[@]}" > "$WORK/ex-lf-gi.exp"
+  check "exclude: flat install removes the --local block from info/exclude" cmp -s "$ex" "$WORK/ex-lf.exp"
+  check "exclude: other info/exclude lines unchanged after flat install" \
+    bash -c 'grep -qxF "# my own note" "$1" && grep -qxF "scratch/" "$1"' _ "$ex"
+  check "exclude: flat install writes the block to .gitignore" cmp -s "$p/.gitignore" "$WORK/ex-lf-gi.exp"
+
+  # flat then --local: .gitignore is byte-identical; info/exclude gets one block.
+  p="$(new_project ex-flat-local)"
+  "$install" "$p" >/dev/null 2>&1
+  cp "$p/.gitignore" "$WORK/ex-fl.before"
+  "$install" --local "$p" >/dev/null 2>&1
+  check "exclude: --local after flat leaves .gitignore byte-identical" cmp -s "$p/.gitignore" "$WORK/ex-fl.before"
+  check "exclude: --local after flat puts one block in info/exclude" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$p/.git/info/exclude")" -eq 1
+
+  # Flat install leaves a plain info/exclude alone: missing, or only user lines.
+  p="$(new_project ex-flat-none)"; rm -f "$p/.git/info/exclude"
+  "$install" "$p" >/dev/null 2>&1
+  check "exclude: flat install does not create a missing info/exclude" test ! -e "$p/.git/info/exclude"
+
+  p="$(new_project ex-flat-plain)"; printf '%s\n' '# mine' 'scratch/' > "$p/.git/info/exclude"
+  cp "$p/.git/info/exclude" "$WORK/ex-plain.before"
+  "$install" "$p" >/dev/null 2>&1
+  check "exclude: flat install leaves a plain info/exclude unchanged" \
+    cmp -s "$p/.git/info/exclude" "$WORK/ex-plain.before"
+
+  # Flat install in a subdirectory of a repository removes the block from the repository's exclude.
+  p="$(new_project ex-flat-subdir)"
+  "$install" --local "$p" >/dev/null 2>&1
+  check "exclude: precondition, --local wrote the block (subdirectory case)" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$p/.git/info/exclude")" -eq 1
+  mkdir -p "$p/pkg"
+  "$install" "$p/pkg" >/dev/null 2>&1
+  check "exclude: flat install in a subdirectory removes the block from the repository exclude" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$p/.git/info/exclude")" -eq 0
+  check "exclude: flat install in a subdirectory writes pkg/.gitignore" cmp -s "$p/pkg/.gitignore" "$WORK/ex-lf-gi.exp"
+
+  # Malformed block in info/exclude: flat install leaves it, warns naming it, exits 0.
+  p="$(new_project ex-bad)"; ex="$p/.git/info/exclude"
+  printf '%s\n' '# mine' "$GI_BEGIN" 'docs/specs/*/tasks.md' > "$ex"
+  cp "$ex" "$WORK/ex-bad.before"
+  "$install" "$p" >/dev/null 2>"$WORK/ex-bad.err"; rc=$?
+  check "exclude: malformed block in info/exclude left unchanged" cmp -s "$ex" "$WORK/ex-bad.before"
+  check "exclude: malformed info/exclude warning names the file" grep -q 'warning:.*info/exclude' "$WORK/ex-bad.err"
+  check "exclude: malformed info/exclude install exits 0" test "$rc" -eq 0
+  check "exclude: no temp file beside info/exclude after a flat install" \
+    bash -c 'test -z "$(ls -A "$1" | grep -e "^\.exclude\.")"' _ "$(dirname "$ex")"
 }
 
 # ── vendor───────────────────────────────────────────────────────────────────
