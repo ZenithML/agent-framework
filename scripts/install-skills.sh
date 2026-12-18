@@ -135,6 +135,29 @@ emit_block() {
   printf '%s%s' "$GI_END" "$t"
 }
 
+# block_state <file>: "none" (no marker line), "ok <start> <end>" (one start before one
+# end, well-formed) or "bad". Marker lines may end in a \r.
+block_state() {
+  awk -v b="$GI_BEGIN" -v x="$GI_END" '
+    { t = $0; if (substr(t, length(t)) == "\r") t = substr(t, 1, length(t) - 1) }
+    t == b { if (!ns) s = NR; ns++ }
+    t == x { if (!ne) e = NR; ne++ }
+    END {
+      if (ns == 0 && ne == 0) print "none"
+      else if (ns == 1 && ne == 1 && s < e) print "ok", s, e
+      else print "bad"
+    }' "$1"
+}
+
+# exclude_file <target>: the repository's info/exclude for <target>, made absolute
+# against <target> (git prints it relative to <target> from a subdirectory).
+exclude_file() {
+  local p
+  p="$(git -C "$1" rev-parse --git-path info/exclude)" || return 1
+  case "$p" in /*) ;; *) p="$1/$p" ;; esac
+  printf '%s\n' "$p"
+}
+
 # write_managed_block <file> <pattern>...: leave <file> with exactly one managed block.
 # A well-formed block is replaced in place; with no block one is appended (after a
 # line ending if the file lacks one). A broken block: warn, leave the file, return 0.
@@ -148,15 +171,7 @@ write_managed_block() {
   fi
   state=none
   if [ -f "$file" ]; then
-    cls="$(awk -v b="$GI_BEGIN" -v x="$GI_END" '
-      { t = $0; if (substr(t, length(t)) == "\r") t = substr(t, 1, length(t) - 1) }
-      t == b { if (!ns) s = NR; ns++ }
-      t == x { if (!ne) e = NR; ne++ }
-      END {
-        if (ns == 0 && ne == 0) print "none"
-        else if (ns == 1 && ne == 1 && s < e) print "ok", s, e
-        else print "bad"
-      }' "$file")" || return 1
+    cls="$(block_state "$file")" || return 1
     read -r state s e <<< "$cls"
   fi
   case "$state" in
@@ -189,6 +204,27 @@ write_managed_block() {
   fi
 }
 
+# remove_managed_block <file>: delete the well-formed managed block, keeping every other
+# byte. A missing file or no block: no-op. A broken block: warn, leave the file, return 0.
+remove_managed_block() {
+  local file="$1" dir base tmp cls state s e
+  [ -f "$file" ] || return 0
+  cls="$(block_state "$file")" || return 1
+  read -r state s e <<< "$cls"
+  case "$state" in
+    none) return 0 ;;
+    bad)
+      echo "warning: $file has a broken sdd harness block; left unchanged" >&2
+      return 0 ;;
+    ok) ;;
+    *) return 1 ;;
+  esac
+  dir="$(dirname "$file")"; base="$(basename "$file")"
+  tmp="$dir/.$base.tmp.$$"
+  { head -n $((s - 1)) "$file"; tail -n +$((e + 1)) "$file"; } > "$tmp" || { rm -f "$tmp"; return 1; }
+  mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
+}
+
 # --local: every path this install writes, relative to the project root. They
 # go into .git/info/exclude, so they must not already be tracked.
 LOCAL_PATHS=()
@@ -199,7 +235,7 @@ if [ "$LOCAL" = true ]; then
     exit 1
   fi
   SETTINGS="$CLAUDE_DIR/settings.local.json"
-  EXCLUDE_FILE="$(git -C "$TARGET" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+  EXCLUDE_FILE="$(exclude_file "$TARGET")"
   LOCAL_PATHS=(.claude/skills .claude/agents .claude/standards .claude/scripts .claude/templates
                .claude/sdd .claude/hooks .claude/settings.local.json)
   [ "$WANT_AGY" = true ] && LOCAL_PATHS+=(.agents/skills)
@@ -652,11 +688,19 @@ print(f'  Excluded the installed paths from git in {path}')
 PYEOF
 fi
 
-# 4d. Flat install: keep short-lived files out of git with the managed .gitignore block.
-if [ "$LOCAL" = false ]; then
-  SHORT_LIVED=()
-  while IFS= read -r sl_pattern; do SHORT_LIVED+=("$sl_pattern"); done < <(short_lived_paths "$TARGET")
+# 4d. Keep short-lived files out of git. Flat: the managed block goes to .gitignore, and
+#     any block left in the repository's info/exclude by a --local install is removed.
+#     --local: the block goes to info/exclude only; .gitignore is never touched.
+SHORT_LIVED=()
+while IFS= read -r sl_pattern; do SHORT_LIVED+=("$sl_pattern"); done < <(short_lived_paths "$TARGET")
+if [ "$LOCAL" = true ]; then
+  mkdir -p "$(dirname "$EXCLUDE_FILE")"
+  write_managed_block "$EXCLUDE_FILE" "${SHORT_LIVED[@]}"
+else
   write_managed_block "$TARGET/.gitignore" "${SHORT_LIVED[@]}"
+  if git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    remove_managed_block "$(exclude_file "$TARGET")"
+  fi
 fi
 
 # 5. Write a version stamp so consumers can detect when an update is available.
