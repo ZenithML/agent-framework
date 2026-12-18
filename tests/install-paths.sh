@@ -478,9 +478,137 @@ PY
   "$install" "$r2" >/dev/null 2>"$WORK/r2.err"
   check "render upgrade without --with-render retires unedited render files" \
     bash -c "test ! -e '$r2/.claude/skills/frames' && test ! -e '$r2/.claude/skills/render-frames' && test ! -e '$r2/.claude/skills/dcg' && test -f '$r2/.claude/skills/sdd-ship/SKILL.md'"
+  flat_gitignore
 }
 
-# ── vendor ───────────────────────────────────────────────────────────────────
+# ── flat: managed .gitignore block ───────────────────────────────────────────
+# The block text is the contract: the same markers and patterns as this repo's
+# own .gitignore. gi_block <terminator> <pattern>...: the block exactly as written.
+GI_BEGIN='# >>> sdd harness: short-lived files (managed by install-skills.sh) >>>'
+GI_END='# <<< sdd harness: short-lived files <<<'
+gi_block() {
+  local t="$1" p; shift
+  printf '%s%s' "$GI_BEGIN" "$t"
+  for p in "$@"; do printf '%s%s' "$p" "$t"; done
+  printf '%s%s' "$GI_END" "$t"
+}
+
+flat_gitignore() {
+  local install="$ROOT/scripts/install-skills.sh" p rc LF=$'\n' CRLF=$'\r\n' kind
+  local -a docs=('docs/specs/*/tasks.md' '.review/' '.claude/sdd/upstream/')
+
+  echo "  -- managed .gitignore block"
+  # New repo: one block; tasks.md ignored, the spec documents still tracked.
+  p="$(new_project gi-new)"
+  "$install" "$p" >"$WORK/gi-new.log" 2>&1
+  gi_block "$LF" "${docs[@]}" > "$WORK/gi-new.exp"
+  check "gitignore: fresh repo gets exactly the block" cmp -s "$p/.gitignore" "$WORK/gi-new.exp"
+  mkdir -p "$p/docs/specs/x"; touch "$p/docs/specs/x/tasks.md" "$p/docs/specs/x/requirements.md" "$p/docs/specs/x/design.md"
+  check "gitignore: tasks.md under a spec is ignored" git -C "$p" check-ignore -q docs/specs/x/tasks.md
+  check "gitignore: requirements.md is not ignored" bash -c '! git -C "$1" check-ignore -q docs/specs/x/requirements.md' _ "$p"
+  check "gitignore: design.md is not ignored" bash -c '! git -C "$1" check-ignore -q docs/specs/x/design.md' _ "$p"
+
+  # Existing user lines (one a hand-written upstream line) stay in order; block appended once.
+  p="$(new_project gi-user)"
+  printf '%s\n' 'node_modules/' '.claude/sdd/upstream/' '*.log' > "$p/.gitignore"
+  { printf '%s\n' 'node_modules/' '.claude/sdd/upstream/' '*.log'; gi_block "$LF" "${docs[@]}"; } > "$WORK/gi-user.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: user lines kept in order, block appended once" cmp -s "$p/.gitignore" "$WORK/gi-user.exp"
+
+  # Second run is a byte-for-byte no-op and leaves no temp file behind.
+  p="$(new_project gi-rerun)"
+  "$install" "$p" >/dev/null 2>&1
+  cp "$p/.gitignore" "$WORK/gi-rerun.before"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: second run is byte-identical" cmp -s "$p/.gitignore" "$WORK/gi-rerun.before"
+  check "gitignore: no temp file left beside it" bash -c 'test -z "$(ls -A "$1" | grep -e "^\.gitignore.")"' _ "$p"
+
+  # docs.root from config.json feeds the first pattern; a trailing slash is stripped.
+  p="$(new_project gi-docs-root)"; mkdir -p "$p/.claude/sdd"
+  printf '%s\n' '{"docs":{"root":"documentation"}}' > "$p/.claude/sdd/config.json"
+  "$install" "$p" >/dev/null 2>&1
+  gi_block "$LF" 'documentation/specs/*/tasks.md' '.review/' '.claude/sdd/upstream/' > "$WORK/gi-docs.exp"
+  check "gitignore: docs.root=documentation gives documentation/specs/*/tasks.md once" cmp -s "$p/.gitignore" "$WORK/gi-docs.exp"
+  p="$(new_project gi-docs-slash)"; mkdir -p "$p/.claude/sdd"
+  printf '%s\n' '{"docs":{"root":"documentation/"}}' > "$p/.claude/sdd/config.json"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: docs.root with trailing slash is stripped" cmp -s "$p/.gitignore" "$WORK/gi-docs.exp"
+
+  # Invalid config JSON falls back to docs.
+  p="$(new_project gi-bad-config)"; mkdir -p "$p/.claude/sdd"
+  printf '%s\n' '{"docs": ' > "$p/.claude/sdd/config.json"
+  "$install" "$p" >/dev/null 2>&1; rc=$?
+  gi_block "$LF" "${docs[@]}" > "$WORK/gi-bad.exp"
+  check "gitignore: invalid config.json falls back to docs" cmp -s "$p/.gitignore" "$WORK/gi-bad.exp"
+  check "gitignore: invalid config.json still exits 0" test "$rc" -eq 0
+
+  # Missing final newline: one LF is added before the block.
+  p="$(new_project gi-no-eol)"; printf '%s' 'node_modules/' > "$p/.gitignore"
+  { printf 'node_modules/\n'; gi_block "$LF" "${docs[@]}"; } > "$WORK/gi-no-eol.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: no trailing newline gets one before the block" cmp -s "$p/.gitignore" "$WORK/gi-no-eol.exp"
+
+  # CRLF file: original bytes kept, block lines end CRLF.
+  p="$(new_project gi-crlf)"; printf 'node_modules/\r\n*.log\r\n' > "$p/.gitignore"
+  { printf 'node_modules/\r\n*.log\r\n'; gi_block "$CRLF" "${docs[@]}"; } > "$WORK/gi-crlf.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: CRLF file keeps its bytes and gets a CRLF block" cmp -s "$p/.gitignore" "$WORK/gi-crlf.exp"
+
+  # CRLF file without a final terminator: one CRLF is added first.
+  p="$(new_project gi-crlf-no-eol)"; printf 'node_modules/\r\n*.log' > "$p/.gitignore"
+  { printf 'node_modules/\r\n*.log\r\n'; gi_block "$CRLF" "${docs[@]}"; } > "$WORK/gi-crlf-no-eol.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: CRLF without final terminator gets one CRLF" cmp -s "$p/.gitignore" "$WORK/gi-crlf-no-eol.exp"
+
+  # Broken blocks are left alone: warning names the file, install exits 0.
+  for kind in start-only end-only two-starts; do
+    p="$(new_project "gi-bad-$kind")"
+    case "$kind" in
+      start-only) printf '%s\n' 'node_modules/' "$GI_BEGIN" 'docs/specs/*/tasks.md' > "$p/.gitignore" ;;
+      end-only)   printf '%s\n' 'node_modules/' 'docs/specs/*/tasks.md' "$GI_END" > "$p/.gitignore" ;;
+      two-starts) printf '%s\n' "$GI_BEGIN" 'docs/specs/*/tasks.md' "$GI_BEGIN" "$GI_END" > "$p/.gitignore" ;;
+    esac
+    cp "$p/.gitignore" "$WORK/gi-$kind.before"
+    "$install" "$p" >/dev/null 2>"$WORK/gi-$kind.err"; rc=$?
+    check "gitignore: $kind block left unchanged" cmp -s "$p/.gitignore" "$WORK/gi-$kind.before"
+    check "gitignore: $kind warning names .gitignore" grep -q 'warning:.*\.gitignore' "$WORK/gi-$kind.err"
+    check "gitignore: $kind install exits 0" test "$rc" -eq 0
+  done
+
+  # Old block for another docs.root between user lines: only the block changes.
+  p="$(new_project gi-replace-lf)"
+  { printf 'node_modules/\n'; gi_block "$LF" 'other/specs/*/tasks.md' '.review/' '.claude/sdd/upstream/'; printf '*.log\n'; } > "$p/.gitignore"
+  { printf 'node_modules/\n'; gi_block "$LF" "${docs[@]}"; printf '*.log\n'; } > "$WORK/gi-replace-lf.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: LF block replaced, surrounding lines identical" cmp -s "$p/.gitignore" "$WORK/gi-replace-lf.exp"
+  p="$(new_project gi-replace-crlf)"
+  { printf 'node_modules/\r\n'; gi_block "$CRLF" 'other/specs/*/tasks.md' '.review/' '.claude/sdd/upstream/'; printf '*.log\r\n'; } > "$p/.gitignore"
+  { printf 'node_modules/\r\n'; gi_block "$CRLF" "${docs[@]}"; printf '*.log\r\n'; } > "$WORK/gi-replace-crlf.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: CRLF block replaced, surrounding bytes identical" cmp -s "$p/.gitignore" "$WORK/gi-replace-crlf.exp"
+
+  # Read-only target: the temp file cannot be created, so the old bytes stay and the install fails.
+  if [ "$(id -u)" -eq 0 ]; then
+    echo "  skip  gitignore: read-only target (running as root, chmod does not stop writes)"
+  else
+    p="$(new_project gi-ro)"; "$install" "$p" >/dev/null 2>&1
+    printf 'node_modules/\n' > "$p/.gitignore"; cp "$p/.gitignore" "$WORK/gi-ro.before"
+    chmod a-w "$p"
+    "$install" "$p" >/dev/null 2>&1; rc=$?
+    chmod u+w "$p"
+    check "gitignore: read-only target keeps .gitignore bytes" cmp -s "$p/.gitignore" "$WORK/gi-ro.before"
+    check "gitignore: read-only target makes the install exit non-zero" test "$rc" -ne 0
+  fi
+
+  # Not a git repository: the block is still written, exit 0.
+  p="$WORK/gi-plain"; mkdir -p "$p"
+  "$install" "$p" >/dev/null 2>&1; rc=$?
+  gi_block "$LF" "${docs[@]}" > "$WORK/gi-plain.exp"
+  check "gitignore: plain directory gets the block" cmp -s "$p/.gitignore" "$WORK/gi-plain.exp"
+  check "gitignore: plain directory install exits 0" test "$rc" -eq 0
+}
+
+# ── vendor───────────────────────────────────────────────────────────────────
 test_vendor() {
   echo "== vendor"
   local p; p="$(new_project demo)"
