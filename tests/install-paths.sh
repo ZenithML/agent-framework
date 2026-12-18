@@ -501,6 +501,7 @@ PY
     bash -c "test ! -e '$r2/.claude/skills/frames' && test ! -e '$r2/.claude/skills/render-frames' && test ! -e '$r2/.claude/skills/dcg' && test -f '$r2/.claude/skills/sdd-ship/SKILL.md'"
   flat_gitignore
   exclude_block
+  line_one_block
   tracked_report
 }
 
@@ -717,6 +718,58 @@ exclude_block() {
   check "exclude: malformed info/exclude install exits 0" test "$rc" -eq 0
   check "exclude: no temp file beside info/exclude after a flat install" \
     bash -c 'test -z "$(ls -A "$1" | grep -e "^\.exclude\.")"' _ "$(dirname "$ex")"
+}
+
+# ── flat: managed block on line 1, under a head that rejects -n 0 ────────────
+# BSD/macOS head exits 1 for a zero line count. A block on line 1 makes the installer
+# ask for head -n 0; a shim first on PATH reproduces that on any platform.
+line_one_block() {
+  local install="$ROOT/scripts/install-skills.sh" p ex rc shim real
+  shim="$WORK/head-shim"; real="$(command -v head)"; mkdir -p "$shim"
+  cat > "$shim/head" <<EOF
+#!/usr/bin/env bash
+# Like BSD head: a zero line count is an error.
+prev=
+for a in "\$@"; do
+  if [ "\$prev" = -n ] && [ "\$a" = 0 ]; then echo "head: illegal line count -- 0" >&2; exit 1; fi
+  prev="\$a"
+done
+exec "$real" "\$@"
+EOF
+  chmod +x "$shim/head"
+
+  echo "  -- managed block on line 1 with a head that rejects -n 0"
+  check "line 1 shim: head -n 0 fails as on BSD" bash -c '! "$1" -n 0 /dev/null 2>/dev/null' _ "$shim/head"
+
+  # (1) Fresh repo, no .gitignore: the first install writes the block on line 1; a second
+  # flat install must exit 0 and leave .gitignore byte-identical.
+  p="$(new_project gi-line1)"
+  PATH="$shim:$PATH" "$install" "$p" >/dev/null 2>&1
+  check "line 1 gitignore: precondition, block starts on line 1" \
+    test "$(sed -n 1p "$p/.gitignore")" = "$GI_BEGIN"
+  cp "$p/.gitignore" "$WORK/gi-line1.before"
+  PATH="$shim:$PATH" "$install" "$p" >"$WORK/gi-line1.out" 2>"$WORK/gi-line1.err"; rc=$?
+  check "line 1 gitignore: second flat install exits 0" test "$rc" -eq 0
+  check "line 1 gitignore: .gitignore byte-identical after second install" \
+    cmp -s "$p/.gitignore" "$WORK/gi-line1.before"
+  # The shim's error must never reach the installer: a clean re-run is silent on stderr.
+  check "line 1 gitignore: second flat install prints no head error" \
+    bash -c '! grep -q "illegal line count" "$1"' _ "$WORK/gi-line1.err"
+
+  # (2) --local block alone in info/exclude (line 1); a flat install must exit 0 and
+  # remove the block from info/exclude.
+  p="$(new_project ex-line1)"; ex="$p/.git/info/exclude"
+  "$install" --local "$p" >/dev/null 2>&1
+  awk -v b="$GI_BEGIN" -v x="$GI_END" '$0 == b { f = 1 } f { print } $0 == x { f = 0 }' "$ex" > "$WORK/ex-line1.block"
+  cp "$WORK/ex-line1.block" "$ex"
+  check "line 1 exclude: precondition, info/exclude is only the block on line 1" \
+    test "$(sed -n 1p "$ex")" = "$GI_BEGIN"
+  PATH="$shim:$PATH" "$install" "$p" >"$WORK/ex-line1.out" 2>"$WORK/ex-line1.err"; rc=$?
+  check "line 1 exclude: flat install exits 0" test "$rc" -eq 0
+  check "line 1 exclude: flat install removes the block from info/exclude" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$ex")" -eq 0
+  check "line 1 exclude: flat install prints no head error" \
+    bash -c '! grep -q "illegal line count" "$1"' _ "$WORK/ex-line1.err"
 }
 
 # ── flat and --local: tracked short-lived files report ───────────────────────
