@@ -123,7 +123,7 @@ On PASS: continue.
 
 ### 7. Write tasks.md
 
-Read `${CLAUDE_PLUGIN_ROOT}/templates/docs/tasks.md` for the canonical structure, then create or update `docs/specs/<domain>/tasks.md`.
+Read `${CLAUDE_PLUGIN_ROOT}/templates/docs/tasks.md` for the canonical structure, then create or update `docs/specs/<domain>/tasks.md`. `tasks.md` is an untracked working file: it stays local, the installer's managed `.gitignore` block ignores it, and it is never committed.
 
 **Task granularity rules:**
 - Each task is completable in a single commit
@@ -141,7 +141,7 @@ For each unchecked task:
 ### 9. Update INDEX.md and set statuses
 
 1. Set document statuses to `Review` (interactive) or `Approved` (autonomous)
-2. Update `docs/INDEX.md` with the new domain entry
+2. Update `docs/INDEX.md` with the new domain entry, linking `requirements.md` and `design.md` only (`tasks.md` is untracked, so INDEX does not link it)
 
 ---
 

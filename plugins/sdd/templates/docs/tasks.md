@@ -5,6 +5,7 @@
 
 ## Tasks
 
+<!-- Local and untracked: this working checklist is never committed; the installer's .gitignore block ignores it. -->
 <!-- Order by dependency: data model → utilities → hooks → components → integration.   -->
 <!-- Each task must be completable in a single commit and independently testable.       -->
 <!-- Link issues when created: - [ ] Task description (#N)                             -->

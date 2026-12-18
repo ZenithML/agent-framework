@@ -16,7 +16,7 @@ docs/
   specs/<domain>/             — one directory per feature domain
     requirements.md           — what and why (source of truth for intended behavior)
     design.md                 — how (architecture, decisions, test scenarios)
-    tasks.md                  — implementation checklist
+    tasks.md                  — implementation checklist: local and untracked, never committed
 
   decisions/                  — architectural decision records
     ADR-NNN-short-name.md     — numbered sequentially, kebab-case
@@ -34,6 +34,7 @@ The standards directory is configurable the same way: `docs.standardsDir` (writt
 - Lists every standard in `docs/standards/`
 - Lists every domain in `docs/specs/` with its current status
 - Lists every file in `docs/decisions/` (or `docs.adrDir`)
+- Links each domain's `requirements.md` and `design.md` only; `tasks.md` is local and untracked, so INDEX does not link it
 - **Must be updated** whenever a standard, domain, ADR, or reference guide is added or its status changes
 
 ### `docs/standards/` (or `docs.standardsDir`)
@@ -75,6 +76,7 @@ Each domain has up to three files: `requirements.md`, `design.md`, `tasks.md`. N
 - QA scenarios must be executable without reading source code
 
 #### `tasks.md`
+- **Local and untracked:** a working checklist that is never committed. The installer's managed `.gitignore` block ignores `<docs.root>/specs/*/tasks.md`, and INDEX does not link it
 - **Required sections:** `## Tasks` with a Source header linking to requirements.md and design.md
 - Tasks ordered by dependency: data model → utilities → services/modules → UI → integration
 - Each task completable in a single commit
@@ -98,7 +100,7 @@ Each domain has up to three files: `requirements.md`, `design.md`, `tasks.md`. N
 |---|---|
 | Feature behavior and acceptance criteria | `docs/specs/<domain>/requirements.md` |
 | Implementation design and decisions | `docs/specs/<domain>/design.md` |
-| Implementation checklist | `docs/specs/<domain>/tasks.md` |
+| Implementation checklist (untracked) | `docs/specs/<domain>/tasks.md` |
 | Cross-cutting architectural decisions | `docs/decisions/ADR-NNN-short-name.md` |
 | Domain-specific decisions | `docs/specs/<domain>/design.md` Decisions table |
 | Project-specific process rules (release flow, incident response, etc.) | `docs/standards/<domain>/design.md` |

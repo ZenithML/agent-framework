@@ -22,7 +22,7 @@ Brings documentation to a verified, committed state on the feature branch so the
 
 ### 1. Check tasks.md
 
-Open `docs/specs/<domain>/tasks.md` and verify task completion:
+If `docs/specs/<domain>/tasks.md` exists locally, open it and verify task completion (`tasks.md` is a local, untracked working file; when it is absent, skip the task checks in this step and in step 5):
 - All implementation tasks should be checked `[x]`
 - If any are still `[ ]`, stop and surface them to the user — do not auto-check tasks that were not actually completed
 
@@ -48,7 +48,7 @@ Commit all changed docs files to the current feature branch:
 chore(docs): prepare <domain> docs
 ```
 
-Only commit docs files (`tasks.md`, `INDEX.md`, and any spec fixes from the audit). Do not touch source code.
+Only commit docs files: `INDEX.md`, `requirements.md`, `design.md`, ADRs, and any spec fixes from the audit. `tasks.md` is not committed. Do not touch source code.
 
 ### 5. Verify issue links (if applicable)
 

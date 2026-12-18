@@ -67,6 +67,10 @@ Skills use placeholders that map to config keys:
 | `<feature-branch>` | `branching.featurePrefix` + `<domain>` |
 | dev URL | `devServer.url` (default `http://localhost:3000`) |
 
+`docs.root` also feeds the installer's short-lived ignore pattern: the managed block ignores
+`<docs.root>/specs/*/tasks.md`. Change `docs.root`, then re-run the installer so the block matches.
+See [Short-lived files stay out of git](installation.md#short-lived-files-stay-out-of-git).
+
 ### Exploratory QA in `/sdd:ship`
 
 On by default. Every `/sdd:ship` run ends with an exploratory QA pass by the
