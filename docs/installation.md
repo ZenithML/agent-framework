@@ -162,7 +162,7 @@ it prints how many are still tracked and the command that would untrack them:
 
 ```
 2 short-lived file(s) are still tracked; untrack them with:
-git rm -r --cached -- 'docs/specs/a/tasks.md' '.review/findings.json'
+git rm -r --cached -- '.review/findings.json' 'docs/specs/a/tasks.md'
 ```
 
 Running the command removes the files from git but keeps them on disk. Run it yourself, and only
