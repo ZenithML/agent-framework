@@ -225,6 +225,36 @@ remove_managed_block() {
   mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
 }
 
+# report_tracked <target> <pattern>...: when <target> is in a work tree, list the files git
+# still tracks under it that match the short-lived patterns, then print the count and the
+# git rm command that untracks them. Patterns match as .gitignore matches them: a slash
+# before the last one anchors a pattern at <target>, otherwise it matches at any depth; a
+# trailing slash means a directory. Only reads the index: nothing is removed or changed.
+report_tracked() {
+  local target="$1" p q n line
+  local -a specs=() found=()
+  shift
+  git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  for p in "$@"; do
+    q="${p%/}"
+    case "$q" in */*) ;; *) q="**/$q" ;; esac
+    case "$p" in */) q="$q/**" ;; esac
+    specs+=(":(glob)$q")
+  done
+  [ "${#specs[@]}" -gt 0 ] || return 0
+  while IFS= read -r -d '' p; do found+=("$p"); done \
+    < <(git -C "$target" ls-files -z -- "${specs[@]}" 2>/dev/null)
+  n="${#found[@]}"
+  [ "$n" -gt 0 ] || return 0
+  echo "$n short-lived file(s) are still tracked; untrack them with:"
+  line="git rm -r --cached --"
+  for p in "${found[@]}"; do
+    q="$(printf '%s' "$p" | sed "s/'/'\\\\''/g")"
+    line="$line '$q'"
+  done
+  echo "$line"
+}
+
 # --local: every path this install writes, relative to the project root. They
 # go into .git/info/exclude, so they must not already be tracked.
 LOCAL_PATHS=()
@@ -702,6 +732,7 @@ else
     remove_managed_block "$(exclude_file "$TARGET")"
   fi
 fi
+report_tracked "$TARGET" "${SHORT_LIVED[@]}"
 
 # 5. Write a version stamp so consumers can detect when an update is available.
 printf '%s\n' "$HARNESS_VERSION" > "$CLAUDE_DIR/sdd/.harness-version"
