@@ -299,6 +299,12 @@ if [ "$DRY_RUN" = true ]; then
   else
     echo "  - seed AGENTS.md routing only if absent; preserve existing project guidance"
   fi
+  if [ "$LOCAL" = true ]; then
+    echo "  - write the short-lived files block to $EXCLUDE_FILE"
+  else
+    echo "  - write the short-lived files block to $TARGET/.gitignore (and remove it from info/exclude)"
+  fi
+  echo "  - report tracked short-lived files with the command that untracks them"
   echo "  - write $CLAUDE_DIR/sdd/.harness-version ($HARNESS_VERSION)"
   echo "Re-run without --dry-run to apply."
   exit 0
@@ -751,7 +757,7 @@ if [ "$LOCAL" = true ]; then
   echo "    ln -s \"$(realpath "$TARGET")/.claude\" <worktree>/.claude"
 else
   echo "  cd \"$(realpath "$TARGET")\""
-  echo "  git add AGENTS.md .claude/ $([ "$WANT_AGY" = true ] && echo .agents/) $([ "$WANT_CODEX" = true ] && echo .codex/)"
+  echo "  git add AGENTS.md .gitignore .claude/ $([ "$WANT_AGY" = true ] && echo .agents/) $([ "$WANT_CODEX" = true ] && echo .codex/)"
   echo "  git commit -m 'chore: install sdd harness (flat) v${HARNESS_VERSION}'"
 fi
 echo ""
