@@ -224,7 +224,8 @@ class RunbookTestGateTests(unittest.TestCase):
 
     def test_design_gate_records_after_its_commit(self):
         design = flat(section(self.raw, "### Design Gate", "## Stage 3: Implement"))
-        self.assertIn("Commit design.md and tasks.md once the gate passes. Then record the design gate at that commit with "
+        self.assertIn("Commit design.md once the gate passes; tasks.md is not committed (it stays a local, ignored working file). "
+                      "Then record the design gate at that commit with "
                       "`ledger.py record --stage design --status ran --exit 0`", design)
 
     def test_stage_4c_second_opinion_and_review_records(self):

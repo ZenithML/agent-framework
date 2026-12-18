@@ -61,6 +61,8 @@ jobs:
           python3 -m unittest discover -s tests -p test_second_opinion.py
           python3 -m unittest discover -s tests -p test_escapes.py
           python3 -m unittest discover -s tests -p test_verification_integrity.py
+          python3 -m unittest discover -s tests -p test_stage_rules.py
+          python3 -m unittest discover -s tests -p test_short_lived_docs.py
 
   learn:
     runs-on: ubuntu-latest

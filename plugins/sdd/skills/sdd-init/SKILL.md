@@ -22,7 +22,7 @@ test -f .claude/sdd/config.json && echo EXISTS || echo ABSENT
 - **ABSENT** → continue to Step 2.
 - **EXISTS** → show the current content of `.claude/sdd/config.json` to the user and ask: *".claude/sdd/config.json already exists. Overwrite it, or only add the keys it is missing?"* Wait for the answer.
   - **Overwrite** → continue to Step 2.
-  - **Add missing keys** → run only the steps that derive a key the file lacks (for example Step 5b when `docs.adrDir` is absent), confirm those values in Step 6, merge them into the existing file in Step 7 without changing the keys it already has, then continue from Step 8 (which never overwrites existing files).
+  - **Add missing keys** → run only the steps that derive a key the file lacks (for example Step 5b when `docs.adrDir` is absent, or Step 5c when `docs.standardsDir` is absent), confirm those values in Step 6, merge them into the existing file in Step 7 without changing the keys it already has, then continue from Step 8 (which never overwrites existing files).
   - **Neither** → exit and report what was found.
 
 ## Step 2: Detect manifest files
@@ -148,13 +148,33 @@ done
 
 Record the result as `<ADR_DIR>`. Put it in the proposed config as `docs.adrDir` unless it is `<DOCS_ROOT>/decisions` (the default). When existing ADRs were found, note their naming (for example `ADR-001-name.md` or `001-name.md`) for the Step 6 message: new ADRs follow it.
 
+## Step 5c: Find the standards directory
+
+Repos often keep their conventions already, in a folder other than `<DOCS_ROOT>/standards/`. Look before proposing a new one:
+
+```bash
+for d in <DOCS_ROOT>/standards <DOCS_ROOT>/guidelines <DOCS_ROOT>/conventions <DOCS_ROOT>/engineering \
+         standards guidelines conventions engineering/standards engineering/guidelines; do
+  [ -d "$d" ] || continue
+  count=$(find "$d" -name '*.md' | wc -l | tr -d ' ')
+  [ "$count" -gt 0 ] || continue
+  printf '%s %s\n' "$d" "$count"
+done
+```
+
+- **Exactly one directory with `.md` files** → use it.
+- **Several** → ask in Step 6 which one holds the standards, listing each with its file count.
+- **None** → use `<DOCS_ROOT>/standards`.
+
+Record the result as `<STANDARDS_DIR>`. Put it in the proposed config as `docs.standardsDir` unless it is `<DOCS_ROOT>/standards` (the default). The pipeline reads the `## Stage rules` of the standards there at each stage (see `${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`), and the standards this skill writes go there.
+
 ## Step 6: Confirm with the user
 
-Compose the full config JSON from the values derived in Steps 3–5a. Omit any key whose value matches the schema default and was not explicitly overridden by the user — keep the file minimal. Always include `"$schema": "https://raw.githubusercontent.com/zenithml/agent-framework/main/plugins/sdd/config/config.schema.json"`.
+Compose the full config JSON from the values derived in Steps 3–5c. Omit any key whose value matches the schema default and was not explicitly overridden by the user — keep the file minimal. Always include `"$schema": "https://raw.githubusercontent.com/zenithml/agent-framework/main/plugins/sdd/config/config.schema.json"`.
 
 Present the config and any open questions in a **single message** — do not make separate round trips.
 
-**If topology is Gitflow (detected):** show the config JSON and say: *"Here's what I detected. Confirm to write this, or tell me what to change. I'll also create the docs scaffold (`<DOCS_ROOT>/INDEX.md`, `<DOCS_ROOT>/standards/`, `<ADR_DIR>/`, `AGENTS.md`) and the pull request template at `pullRequest.template` unless those files already exist."*
+**If topology is Gitflow (detected):** show the config JSON and say: *"Here's what I detected. Confirm to write this, or tell me what to change. I'll also create the docs scaffold (`<DOCS_ROOT>/INDEX.md`, `<STANDARDS_DIR>/`, `<ADR_DIR>/`, `AGENTS.md`) and the pull request template at `pullRequest.template` unless those files already exist."*
 
 **If topology is GitHub Flow (the default — single main branch or fresh repo):** show the config JSON and the default together in one message:
 
@@ -164,9 +184,9 @@ Present the config and any open questions in a **single message** — do not mak
 >
 > *No separate development branch exists, so I'll use **GitHub Flow** (the default): feature branches cut from `main`, merged via PR; `main` is always deployable and deploying on merge. If the team instead works **trunk-based** — very short-lived branches (hours to a couple of days), incomplete work behind feature flags — say so and I'll record that instead.*
 >
-> *I'll also create the docs scaffold (`<DOCS_ROOT>/INDEX.md`, `<DOCS_ROOT>/standards/`, `<ADR_DIR>/`, `AGENTS.md`) and the pull request template at `pullRequest.template` unless those files already exist."*
+> *I'll also create the docs scaffold (`<DOCS_ROOT>/INDEX.md`, `<STANDARDS_DIR>/`, `<ADR_DIR>/`, `AGENTS.md`) and the pull request template at `pullRequest.template` unless those files already exist."*
 
-(Use `docs.root` from the proposed config for `<DOCS_ROOT>`; default to `docs`. Use the Step 5b result for `<ADR_DIR>`.)
+(Use `docs.root` from the proposed config for `<DOCS_ROOT>`; default to `docs`. Use the Step 5b result for `<ADR_DIR>` and the Step 5c result for `<STANDARDS_DIR>`.)
 
 In the same message, say where ADRs will go:
 - **Existing ADRs found** → *"Your ADRs are in `<ADR_DIR>` (N files, named like `<example>`). New ADRs will go there with the same naming. Is that right?"*
@@ -174,6 +194,8 @@ In the same message, say where ADRs will go:
 - **None found** → *"New ADRs will go in `<DOCS_ROOT>/decisions/`. If you keep them somewhere else, tell me the folder."*
 
 Whatever the user names becomes `docs.adrDir` (omit the key when it is `<DOCS_ROOT>/decisions`).
+
+When Step 5c found an existing standards folder other than `<DOCS_ROOT>/standards`, say so: *"Your standards are in `<STANDARDS_DIR>` (N files); the pipeline will read them there, and new standards go there too. Is that right?"* Whatever the user names becomes `docs.standardsDir` (omit the key when it is `<DOCS_ROOT>/standards`).
 
 Record the topology (GitHub Flow unless the user picks trunk-based) for use in Step 8a. (Both GitHub Flow and trunk-based use the same config shape — `devBranch == mainBranch` — so the topology choice does not affect the config JSON.)
 
@@ -277,10 +299,10 @@ If any file write fails (permission error, disk full, etc.), report the error, l
 ### 8a. Branching standard
 
 ```bash
-mkdir -p <DOCS_ROOT>/standards/branching
+mkdir -p <STANDARDS_DIR>/branching
 ```
 
-Write `<DOCS_ROOT>/standards/branching/design.md` using the topology resolved in Steps 5–6 and the branch names from the confirmed config. Fill in the concrete branch names — do not use placeholders.
+Write `<STANDARDS_DIR>/branching/design.md` using the topology resolved in Steps 5–6 and the branch names from the confirmed config. Fill in the concrete branch names — do not use placeholders.
 
 **Gitflow template** (devBranch ≠ mainBranch):
 
@@ -364,10 +386,10 @@ feature flags rather than kept in long-lived branches.
 ### 8b. Code style standard
 
 ```bash
-mkdir -p <DOCS_ROOT>/standards/code-style
+mkdir -p <STANDARDS_DIR>/code-style
 ```
 
-Write `<DOCS_ROOT>/standards/code-style/design.md` using the linting tools detected in Steps 2–3. Include only the sections relevant to the detected stacks. Do not include commands — those live in skills.
+Write `<STANDARDS_DIR>/code-style/design.md` using the linting tools detected in Steps 2–3. Include only the sections relevant to the detected stacks. Do not include commands — those live in skills.
 
 **Python section** (include if Python stack detected):
 
@@ -463,8 +485,8 @@ with skill discovery through `.agents/skills`; onboarding creates no Codex agent
 
 | Topic | Document |
 |---|---|
-| Branching model | `<DOCS_ROOT>/standards/branching/design.md` |
-| Code style | `<DOCS_ROOT>/standards/code-style/design.md` |
+| Branching model | `<STANDARDS_DIR>/branching/design.md` |
+| Code style | `<STANDARDS_DIR>/code-style/design.md` |
 
 ## Skill routing
 
@@ -555,7 +577,7 @@ Check whether the repo has any commits:
 git log --oneline -1 2>/dev/null || echo NO_COMMITS
 ```
 
-Determine which sdd-related files exist and are untracked or modified. Substitute `<DOCS_ROOT>` with the actual resolved path (from `docs.root` in the confirmed config, defaulting to `docs`), `<ADR_DIR>` with `docs.adrDir` (defaulting to `<DOCS_ROOT>/decisions`), and `<PR_TEMPLATE_PATH>` with `pullRequest.template` from the confirmed config before running:
+Determine which sdd-related files exist and are untracked or modified. Substitute `<DOCS_ROOT>` with the actual resolved path (from `docs.root` in the confirmed config, defaulting to `docs`), `<ADR_DIR>` with `docs.adrDir` (defaulting to `<DOCS_ROOT>/decisions`), `<STANDARDS_DIR>` with `docs.standardsDir` (defaulting to `<DOCS_ROOT>/standards`), and `<PR_TEMPLATE_PATH>` with `pullRequest.template` from the confirmed config before running:
 
 ```bash
 git status --short \
@@ -565,8 +587,8 @@ git status --short \
   <PR_TEMPLATE_PATH> \
   <DOCS_ROOT>/INDEX.md \
   <ADR_DIR>/.gitkeep \
-  <DOCS_ROOT>/standards/branching/design.md \
-  <DOCS_ROOT>/standards/code-style/design.md \
+  <STANDARDS_DIR>/branching/design.md \
+  <STANDARDS_DIR>/code-style/design.md \
   2>/dev/null
 ```
 

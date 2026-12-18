@@ -36,11 +36,11 @@ Spawn the `archivist` agent to check documentation health against `${CLAUDE_PLUG
 | Check | Description |
 |---|---|
 | INDEX.md ↔ disk | Every domain in INDEX.md has a directory, and vice versa |
-| Spec completeness | Each domain has requirements.md, design.md, and tasks.md |
+| Spec completeness | Each domain has requirements.md and design.md. A domain without tasks.md is not a gap |
 | Template conformance | All required sections are present in each spec file |
 | No unresolved decisions | design.md Decisions table has no TBD rows |
-| Task / issue linkage | Completed tasks `[x]` reference a GitHub issue `(#N)` when the project uses per-task issues |
-| Status consistency | INDEX.md status matches actual task completion in tasks.md |
+| Task / issue linkage | Completed tasks `[x]` reference a GitHub issue `(#N)` when the project uses per-task issues. Skipped for a domain without tasks.md (it runs when tasks.md exists locally) |
+| Status consistency | INDEX.md status matches actual task completion in tasks.md. Skipped for a domain without tasks.md (it runs when tasks.md exists locally) |
 | ADR index sync | Every file in the ADR directory (`docs.adrDir`, default `<docs.root>/decisions/`) appears in the INDEX.md ADR table |
 | README structure | README.md exists and has required sections |
 
