@@ -19,6 +19,7 @@ NOT_COMMITTED_FILES = [
 ]
 GAP_RULE_FILES = ["agents/archivist.md", "skills/audit/SKILL.md"]
 GAP_RULE = "A domain without tasks.md is not a gap"
+GAP_CHECKS = ["Task / issue linkage", "Status consistency"]
 UNTRACKED_FILES = ["standards/doc-structure.md", "agents/planner.md"]
 WHOLE_WORD_NEGATION = re.compile(r"\b(not|never|no)\b", re.IGNORECASE)
 MARKDOWN_TASKS_LINK = re.compile(r"\]\([^)]*tasks\.md[^)]*\)")
@@ -31,6 +32,23 @@ def lines(rel):
 def any_line(rel, *needles):
     """True when one physical line of the file holds every needle."""
     return any(all(n in line for n in needles) for line in lines(rel))
+
+
+def check_blocks(rel, check):
+    """Text blocks naming `check`: the line itself, or for a heading the lines up to the next heading."""
+    src = lines(rel)
+    blocks = []
+    for i, line in enumerate(src):
+        if check not in line:
+            continue
+        block = [line]
+        if line.lstrip().startswith("#"):
+            for nxt in src[i + 1:]:
+                if nxt.lstrip().startswith("#"):
+                    break
+                block.append(nxt)
+        blocks.append("\n".join(block))
+    return blocks
 
 
 class ShortLivedDocsTests(unittest.TestCase):
@@ -58,8 +76,13 @@ class ShortLivedDocsTests(unittest.TestCase):
             body = (PLUGIN / rel).read_text(encoding="utf-8")
             with self.subTest(file=rel):
                 self.assertIn(GAP_RULE, body)
-                self.assertIn("Task / issue linkage", body)
-                self.assertIn("Status consistency", body)
+            for check in GAP_CHECKS:
+                with self.subTest(file=rel, check=check):
+                    blocks = check_blocks(rel, check)
+                    self.assertTrue(blocks, f"{rel} has no line naming {check!r}")
+                    self.assertTrue(
+                        any("tasks.md" in b and re.search(r"skip", b, re.IGNORECASE) for b in blocks),
+                        f"{rel}: the {check!r} check needs a line or section with `tasks.md` and `skip`")
 
     def test_checklist_is_described_as_untracked(self):
         for rel in UNTRACKED_FILES:
