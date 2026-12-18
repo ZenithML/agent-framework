@@ -3,7 +3,7 @@
 Spec: docs/specs/short-lived-docs/design.md (Pipeline text, Test Scenarios). tasks.md is ignored by
 the installer's managed block, so no pipeline step may commit it and INDEX may not link it. Skills
 are executed by a model, so these tests pin the contract text by line, the way
-tests/test_stage_rules.py does. Part (d), installation.md, is covered once the install docs land.
+tests/test_stage_rules.py does. Part (d) pins the installation guide's short-lived section.
 """
 import re
 import unittest
@@ -89,6 +89,20 @@ class ShortLivedDocsTests(unittest.TestCase):
             with self.subTest(file=rel):
                 self.assertTrue(any_line(rel, "tasks.md", "untracked"),
                                 f"{rel} needs a line about tasks.md that says `untracked`")
+
+    def test_installation_guide_documents_the_short_lived_block(self):
+        body = (ROOT / "docs/installation.md").read_text(encoding="utf-8")
+        for needle in [
+            "# >>> sdd harness: short-lived files (managed by install-skills.sh) >>>",
+            "# <<< sdd harness: short-lived files <<<",
+            "docs/specs/*/tasks.md",
+            ".review/",
+            ".claude/sdd/upstream/",
+            "info/exclude",
+            "git rm -r --cached",
+        ]:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, body, f"docs/installation.md must mention {needle!r}")
 
     def test_index_never_links_tasks_md(self):
         body = (PLUGIN / "standards/doc-structure.md").read_text(encoding="utf-8")
