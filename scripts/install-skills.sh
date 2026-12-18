@@ -99,6 +99,96 @@ CLAUDE_DIR="$TARGET/.claude"
 SETTINGS="$CLAUDE_DIR/settings.json"
 HARNESS_VERSION="$(python3 -c "import json;print(json.load(open('$PLUGIN_DIR/.claude-plugin/plugin.json'))['version'])" 2>/dev/null || echo unknown)"
 
+# Managed block for short-lived files (checklists, review output, upstream copies).
+# Same markers and patterns as this repository's own .gitignore.
+GI_BEGIN='# >>> sdd harness: short-lived files (managed by install-skills.sh) >>>'
+GI_END='# <<< sdd harness: short-lived files <<<'
+
+# short_lived_paths <target>: the short-lived patterns, one per line. docs.root comes
+# from <target>/.claude/sdd/config.json; any failure or a bad value falls back to docs.
+short_lived_paths() {
+  local root=docs cfg="$1/.claude/sdd/config.json" got
+  if [ -f "$cfg" ]; then
+    got="$(python3 -I -c '
+import json, sys
+try:
+    root = json.load(open(sys.argv[1], encoding="utf-8"))["docs"]["root"]
+except Exception:
+    sys.exit(1)
+if not isinstance(root, str) or any(c in root for c in "\r\n"):
+    sys.exit(1)
+root = root.rstrip("/")
+if not root:
+    sys.exit(1)
+print(root)
+' "$cfg" 2>/dev/null)" || got=""
+    [ -n "$got" ] && root="$got"
+  fi
+  printf '%s/specs/*/tasks.md\n.review/\n.claude/sdd/upstream/\n' "$root"
+}
+
+# emit_block <terminator> <pattern>...: the managed block, every line ending in <terminator>.
+emit_block() {
+  local t="$1" p; shift
+  printf '%s%s' "$GI_BEGIN" "$t"
+  for p in "$@"; do printf '%s%s' "$p" "$t"; done
+  printf '%s%s' "$GI_END" "$t"
+}
+
+# write_managed_block <file> <pattern>...: leave <file> with exactly one managed block.
+# A well-formed block is replaced in place; with no block one is appended (after a
+# line ending if the file lacks one). A broken block: warn, leave the file, return 0.
+# The new content goes to a temp file beside <file>, moved over it only when it differs.
+write_managed_block() {
+  local file="$1" dir base tmp eol=$'\n' cls state s e
+  shift
+  dir="$(dirname "$file")"; base="$(basename "$file")"
+  if [ -f "$file" ] && [ "$(awk 'NR == 1 { print (substr($0, length($0)) == "\r") }' "$file")" = 1 ]; then
+    eol=$'\r\n'
+  fi
+  state=none
+  if [ -f "$file" ]; then
+    cls="$(awk -v b="$GI_BEGIN" -v x="$GI_END" '
+      { t = $0; if (substr(t, length(t)) == "\r") t = substr(t, 1, length(t) - 1) }
+      t == b { if (!ns) s = NR; ns++ }
+      t == x { if (!ne) e = NR; ne++ }
+      END {
+        if (ns == 0 && ne == 0) print "none"
+        else if (ns == 1 && ne == 1 && s < e) print "ok", s, e
+        else print "bad"
+      }' "$file")" || return 1
+    read -r state s e <<< "$cls"
+  fi
+  case "$state" in
+    none|ok) ;;
+    bad)
+      echo "warning: $file has a broken sdd harness block; left unchanged" >&2
+      return 0 ;;
+    *) return 1 ;;
+  esac
+  tmp="$dir/.$base.tmp.$$"
+  {
+    if [ "$state" = ok ]; then
+      head -n $((s - 1)) "$file"
+      emit_block "$eol" "$@"
+      tail -n +$((e + 1)) "$file"
+    else
+      if [ -f "$file" ]; then
+        cat "$file"
+        if [ -s "$file" ] && [ "$(tail -c 1 "$file" | od -An -tx1 | tr -d ' ')" != 0a ]; then
+          printf '%s' "$eol"
+        fi
+      fi
+      emit_block "$eol" "$@"
+    fi
+  } > "$tmp" || { rm -f "$tmp"; return 1; }
+  if cmp -s "$file" "$tmp"; then
+    rm -f "$tmp"
+  else
+    mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
+  fi
+}
+
 # --local: every path this install writes, relative to the project root. They
 # go into .git/info/exclude, so they must not already be tracked.
 LOCAL_PATHS=()
@@ -560,6 +650,13 @@ if missing:
         fh.write('\n'.join(missing) + '\n')
 print(f'  Excluded the installed paths from git in {path}')
 PYEOF
+fi
+
+# 4d. Flat install: keep short-lived files out of git with the managed .gitignore block.
+if [ "$LOCAL" = false ]; then
+  SHORT_LIVED=()
+  while IFS= read -r sl_pattern; do SHORT_LIVED+=("$sl_pattern"); done < <(short_lived_paths "$TARGET")
+  write_managed_block "$TARGET/.gitignore" "${SHORT_LIVED[@]}"
 fi
 
 # 5. Write a version stamp so consumers can detect when an update is available.
