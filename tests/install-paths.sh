@@ -93,6 +93,9 @@ test_flat() {
     fail "install-skills.sh exits 0"; sed 's/^/        /' "$WORK/flat.log"; return
   fi
   pass "install-skills.sh exits 0"
+  # The printed git add must stage the managed .gitignore block with the harness.
+  check "flat next steps: git add stages .gitignore with AGENTS.md and .claude/" \
+    grep -q '^  git add AGENTS.md .gitignore .claude/' "$WORK/flat.log"
   check "$SDD_SKILLS sdd skills"    test "$(find "$p/.claude/skills" -name SKILL.md | wc -l)" -eq "$SDD_SKILLS"
   check "$SDD_AGENTS agents"        test "$(ls "$p/.claude/agents" | wc -l)" -eq "$SDD_AGENTS"
   check "hook script copied"        test -f "$p/.claude/hooks/remote-session-start.sh"
@@ -261,6 +264,17 @@ PY
   "$install" --dry-run --harness codex "$d" >/dev/null 2>&1
   check "--dry-run writes nothing" bash -c "test ! -e '$d/.claude' && test ! -e '$d/.codex'"
 
+  # --dry-run plans the short-lived block: .gitignore for a flat install, and the
+  # untrack report in both modes. It writes nothing, not even the block.
+  local df; df="$(new_project dry-flat)"
+  "$install" --dry-run "$df" >"$WORK/dry-flat.log" 2>&1
+  check "flat --dry-run writes nothing, not even .gitignore" \
+    bash -c "test ! -e '$df/.claude' && test ! -e '$df/.gitignore'"
+  check "flat --dry-run plans the short-lived block in .gitignore" \
+    grep -qE 'write the short-lived files block to .*/\.gitignore \(and remove it from info/exclude\)$' "$WORK/dry-flat.log"
+  check "flat --dry-run plans the tracked short-lived report" \
+    grep -qxF '  - report tracked short-lived files with the command that untracks them' "$WORK/dry-flat.log"
+
   # Codex: shared Markdown roles, discovery link, and managed MCP configuration.
   local c; c="$(new_project codex)"
   printf '%s\n' '{"mcpServers":{"gh":{"type":"http","url":"https://x.test/mcp","headers":{"Authorization":"Bearer ${GH_TOKEN}"}},"pw":{"command":"npx","args":["pw"],"env":{"A":"b"}}}}' > "$c/.mcp.json"
@@ -310,6 +324,13 @@ PY
   "$install" --dry-run --local "$l" >/dev/null 2>&1
   check "--local --dry-run writes nothing" \
     bash -c "test ! -e '$l/.claude' && cmp -s '$exclude' '$WORK/exclude.before'"
+  "$install" --dry-run --local "$l" >"$WORK/dry-local.log" 2>&1
+  check "--local --dry-run plans the short-lived block in info/exclude" \
+    grep -qE 'write the short-lived files block to .*info/exclude$' "$WORK/dry-local.log"
+  check "--local --dry-run plans no .gitignore block" \
+    bash -c "! grep -q 'short-lived files block to .*\.gitignore' '$WORK/dry-local.log'"
+  check "--local --dry-run plans the tracked short-lived report" \
+    grep -qxF '  - report tracked short-lived files with the command that untracks them' "$WORK/dry-local.log"
   if "$install" --local "$l" >"$WORK/local.log" 2>&1; then pass "--local exits 0"
   else fail "--local exits 0"; sed 's/^/        /' "$WORK/local.log"; fi
   check "--local installs the skills" test -f "$l/.claude/skills/sdd-ship/SKILL.md"
