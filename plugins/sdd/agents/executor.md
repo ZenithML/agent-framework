@@ -195,12 +195,12 @@ Do not silently resolve design gaps. Route back to spec.
 
 ### 7. Mark task complete and commit
 
-1. Update `tasks.md`:
+1. Tick the box in the local `tasks.md` working copy (`tasks.md` is not committed):
    ```markdown
    - [x] Implement cartTotal helper (#42)
    ```
 
-2. Commit:
+2. Commit the code and test files only (`<files>`); `tasks.md` is not committed:
    ```bash
    git add <files>
    git commit -m "feat: implement cartTotal helper"
