@@ -184,7 +184,8 @@ write_managed_block() {
   tmp="$dir/.$base.tmp.$$"
   {
     if [ "$state" = ok ]; then
-      head -n $((s - 1)) "$file"
+      # head -n 0 is an error on BSD/macOS; a block on line 1 has no lines before it.
+      if [ "$s" -gt 1 ]; then head -n $((s - 1)) "$file"; fi
       emit_block "$eol" "$@"
       tail -n +$((e + 1)) "$file"
     else
@@ -221,7 +222,10 @@ remove_managed_block() {
   esac
   dir="$(dirname "$file")"; base="$(basename "$file")"
   tmp="$dir/.$base.tmp.$$"
-  { head -n $((s - 1)) "$file"; tail -n +$((e + 1)) "$file"; } > "$tmp" || { rm -f "$tmp"; return 1; }
+  {
+    if [ "$s" -gt 1 ]; then head -n $((s - 1)) "$file"; fi
+    tail -n +$((e + 1)) "$file"
+  } > "$tmp" || { rm -f "$tmp"; return 1; }
   mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
 }
 
