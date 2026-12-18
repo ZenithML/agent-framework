@@ -480,6 +480,7 @@ PY
     bash -c "test ! -e '$r2/.claude/skills/frames' && test ! -e '$r2/.claude/skills/render-frames' && test ! -e '$r2/.claude/skills/dcg' && test -f '$r2/.claude/skills/sdd-ship/SKILL.md'"
   flat_gitignore
   exclude_block
+  tracked_report
 }
 
 # ── flat: managed .gitignore block ───────────────────────────────────────────
@@ -695,6 +696,100 @@ exclude_block() {
   check "exclude: malformed info/exclude install exits 0" test "$rc" -eq 0
   check "exclude: no temp file beside info/exclude after a flat install" \
     bash -c 'test -z "$(ls -A "$1" | grep -e "^\.exclude\.")"' _ "$(dirname "$ex")"
+}
+
+# ── flat and --local: tracked short-lived files report ───────────────────────
+# After the block is written, each install lists the short-lived files git still
+# tracks and prints one command that untracks them. It never runs git rm itself.
+commit_fixture() {
+  git -C "$1" add -A && git -C "$1" -c user.name=test -c user.email=test@example.invalid commit -q -m fixture
+}
+
+# report_lines <log>: the count line and the command line that follow it.
+report_lines() {
+  awk '/ short-lived file\(s\) are still tracked; untrack them with:$/ { print; if ((getline l) > 0) print l }' "$1"
+}
+
+tracked_report() {
+  local install="$ROOT/scripts/install-skills.sh" p mode rc n
+
+  echo "  -- tracked short-lived files report"
+  # Three tracked short-lived files; a flat install and a --local install both report them.
+  for mode in flat local; do
+    p="$(new_project "rep-$mode")"
+    mkdir -p "$p/docs/specs/a" "$p/docs/specs/b c" "$p/.review"
+    printf 'x\n' > "$p/docs/specs/a/tasks.md"
+    printf 'x\n' > "$p/docs/specs/b c/tasks.md"
+    printf '{}\n' > "$p/.review/findings.json"
+    commit_fixture "$p"
+    if [ "$mode" = local ]; then "$install" --local "$p" > "$WORK/rep-$mode.log" 2>&1
+    else "$install" "$p" > "$WORK/rep-$mode.log" 2>&1; fi
+    cat > "$WORK/rep-$mode.exp" <<'EOF2'
+3 short-lived file(s) are still tracked; untrack them with:
+git rm -r --cached -- '.review/findings.json' 'docs/specs/a/tasks.md' 'docs/specs/b c/tasks.md'
+EOF2
+    report_lines "$WORK/rep-$mode.log" > "$WORK/rep-$mode.got"
+    check "tracked report ($mode): exactly the count line and the command" cmp -s "$WORK/rep-$mode.got" "$WORK/rep-$mode.exp"
+    check "tracked report ($mode): git rm line printed once" test "$(grep -c '^git rm ' "$WORK/rep-$mode.log")" -eq 1
+    check "tracked report ($mode): the three files stay tracked and on disk" \
+      bash -c 'test "$(git -C "$1" ls-files | wc -l | tr -d " ")" -eq 3 && test -f "$1/docs/specs/a/tasks.md" && test -f "$1/docs/specs/b c/tasks.md" && test -f "$1/.review/findings.json"' _ "$p"
+    (cd "$p" && eval "$(sed -n 2p "$WORK/rep-$mode.got")") >/dev/null 2>&1; rc=$?
+    check "tracked report ($mode): running the printed command exits 0" bash -c 'test "$1" -eq 0 && test -s "$2"' _ "$rc" "$WORK/rep-$mode.got"
+    check "tracked report ($mode): running it untracks exactly those three, files stay on disk" \
+      bash -c 'test -z "$(git -C "$1" ls-files)" && test -f "$1/docs/specs/a/tasks.md" && test -f "$1/docs/specs/b c/tasks.md" && test -f "$1/.review/findings.json"' _ "$p"
+  done
+
+  # Quotes: a ' in a path is written as '\'' ; a nested .review/ is matched at any depth.
+  p="$(new_project rep-quote)"; mkdir -p "$p/docs/specs/it's" "$p/sub/.review"
+  printf 'x\n' > "$p/docs/specs/it's/tasks.md"; printf '{}\n' > "$p/sub/.review/x.json"
+  commit_fixture "$p"
+  "$install" "$p" > "$WORK/rep-quote.log" 2>&1
+  cat > "$WORK/rep-quote.exp" <<'EOF2'
+2 short-lived file(s) are still tracked; untrack them with:
+git rm -r --cached -- 'docs/specs/it'\''s/tasks.md' 'sub/.review/x.json'
+EOF2
+  report_lines "$WORK/rep-quote.log" > "$WORK/rep-quote.got"
+  check "tracked report: quoted path and nested .review/ named, ' escaped" cmp -s "$WORK/rep-quote.got" "$WORK/rep-quote.exp"
+  (cd "$p" && eval "$(sed -n 2p "$WORK/rep-quote.got")") >/dev/null 2>&1; rc=$?
+  check "tracked report: quoted command exits 0" bash -c 'test "$1" -eq 0 && test -s "$2"' _ "$rc" "$WORK/rep-quote.got"
+  check "tracked report: quoted command untracks both, files stay on disk" \
+    bash -c 'test -z "$(git -C "$1" ls-files)" && test -f "$1/docs/specs/it'\''s/tasks.md" && test -f "$1/sub/.review/x.json"' _ "$p"
+
+  # Nothing tracked: no count line, no command.
+  p="$(new_project rep-none)"; mkdir -p "$p/docs/specs/a"; printf 'x\n' > "$p/docs/specs/a/tasks.md"
+  "$install" "$p" > "$WORK/rep-none.log" 2>&1
+  check "tracked report: nothing tracked prints no still-tracked line" \
+    bash -c '! grep -q "still tracked" "$1" && ! grep -q "^git rm" "$1"' _ "$WORK/rep-none.log"
+
+  # Directory pattern .claude/sdd/upstream/ is anchored at the target: root match only.
+  p="$(new_project rep-upstream)"; mkdir -p "$p/.claude/sdd/upstream" "$p/sub/.claude/sdd/upstream"
+  printf 'x\n' > "$p/.claude/sdd/upstream/x.md"; printf 'x\n' > "$p/sub/.claude/sdd/upstream/y.md"
+  commit_fixture "$p"
+  "$install" "$p" > "$WORK/rep-upstream.log" 2>&1
+  report_lines "$WORK/rep-upstream.log" > "$WORK/rep-upstream.got"
+  printf '%s\n' "1 short-lived file(s) are still tracked; untrack them with:" \
+    "git rm -r --cached -- '.claude/sdd/upstream/x.md'" > "$WORK/rep-upstream.exp"
+  check "tracked report: .claude/sdd/upstream/ is anchored at the target" cmp -s "$WORK/rep-upstream.got" "$WORK/rep-upstream.exp"
+
+  # Subdirectory target: paths are relative to pkg/, files outside pkg/ are not named.
+  p="$(new_project rep-sub)"; mkdir -p "$p/pkg/docs/specs/a" "$p/docs/specs/root"
+  printf 'x\n' > "$p/pkg/docs/specs/a/tasks.md"; printf 'x\n' > "$p/docs/specs/root/tasks.md"
+  commit_fixture "$p"
+  "$install" "$p/pkg" > "$WORK/rep-sub.log" 2>&1
+  report_lines "$WORK/rep-sub.log" > "$WORK/rep-sub.got"
+  printf '%s\n' "1 short-lived file(s) are still tracked; untrack them with:" \
+    "git rm -r --cached -- 'docs/specs/a/tasks.md'" > "$WORK/rep-sub.exp"
+  check "tracked report: subdirectory target names paths relative to pkg/" cmp -s "$WORK/rep-sub.got" "$WORK/rep-sub.exp"
+  (cd "$p/pkg" && eval "$(sed -n 2p "$WORK/rep-sub.got")") >/dev/null 2>&1
+  check "tracked report: subdirectory command untracks only pkg's file" \
+    bash -c 'test -z "$(git -C "$1/pkg" ls-files)" && test "$(git -C "$1" ls-files)" = docs/specs/root/tasks.md' _ "$p"
+
+  # Not a git repository: no tracked output, exit 0.
+  p="$WORK/rep-plain"; mkdir -p "$p/docs/specs/a"; printf 'x\n' > "$p/docs/specs/a/tasks.md"
+  "$install" "$p" > "$WORK/rep-plain.log" 2>&1; rc=$?
+  check "tracked report: non-git target prints no tracked output" \
+    bash -c '! grep -q "still tracked" "$1"' _ "$WORK/rep-plain.log"
+  check "tracked report: non-git target exits 0" test "$rc" -eq 0
 }
 
 # ── vendor───────────────────────────────────────────────────────────────────
