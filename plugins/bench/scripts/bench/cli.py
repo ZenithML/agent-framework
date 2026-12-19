@@ -161,7 +161,8 @@ def cmd_validate(args):
         interrupted = True
     finally:
         if owned_root and not args.keep:
-            shutil.rmtree(root, ignore_errors=True)
+            if validate.finish_teardown(lambda: shutil.rmtree(root, ignore_errors=True)):
+                interrupted = True
 
     print(_summary(verdicts))
     if args.report:

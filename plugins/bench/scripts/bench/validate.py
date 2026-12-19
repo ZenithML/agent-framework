@@ -293,10 +293,25 @@ def run_conditions(task, ws, verdict):
     return verdict
 
 
+def finish_teardown(action):
+    """Run action (a teardown or a removal) to completion. A KeyboardInterrupt that arrives while
+    it runs is remembered and the action is retried, so the removal finishes; returns True when
+    one arrived."""
+    seen = False
+    while True:
+        try:
+            action()
+            return seen
+        except KeyboardInterrupt:
+            seen = True
+
+
 def run_task(task, root, timeout, keep):
     """Validate one task with a fresh workspace and return its Verdict.
 
-    A SIGINT during the task sets verdict.interrupted; the workspace is torn down either way.
+    A SIGINT during the task sets verdict.interrupted and error "interrupted"; a SIGINT during
+    the workspace teardown keeps the verdict already decided, sets verdict.interrupted, and the
+    removal still finishes. The workspace is torn down either way.
     """
     verdict = Verdict(task["id"])
     started = time.monotonic()
@@ -314,7 +329,9 @@ def run_task(task, root, timeout, keep):
         verdict.interrupted = True
     finally:
         if ws is not None:
-            ws.teardown()
+            if finish_teardown(ws.teardown):
+                verdict.interrupted = True
             verdict.kept = ws.kept
-        verdict.seconds = round(time.monotonic() - started, 1)
+        # a task that ran always reports a positive time, even when it failed at once
+        verdict.seconds = max(round(time.monotonic() - started, 3), 0.001)
     return verdict
