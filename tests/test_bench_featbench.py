@@ -282,6 +282,143 @@ class FeatbenchConvertTests(FeatbenchTests):
         self.assertEqual([task["id"] for task in tasks], ["fb-ok"])
 
 
+class FeatbenchPinningTests(FeatbenchTests):
+    """Edge-case pins: test list fields, per-file entries, image, processed, version, patch-less."""
+
+    def test_json_encoded_test_list_strings_are_parsed(self):
+        row = instance(FAIL_TO_PASS=json.dumps(["tests/test_x.py::test_new"]),
+                       PASS_TO_PASS=json.dumps(["tests/test_x.py::test_old"]))
+        code, lines, task = self.convert_one(row)
+        self.assertEqual((code, lines), (0, ["Converted 1 tasks"]))
+        self.assertEqual(task["fail_to_pass"], ["tests/test_x.py::test_new"])
+        self.assertEqual(task["pass_to_pass"], ["tests/test_x.py::test_old"])
+
+    def test_unparseable_test_list_string_skips_the_instance(self):
+        for field in ("FAIL_TO_PASS", "PASS_TO_PASS"):
+            with self.subTest(field=field):
+                rows = [instance(instance_id="fb-ok"),
+                        instance(instance_id="fb-bad", **{field: "[not json"})]
+                code, lines, tasks, _ = self.convert(rows)
+                self.assertEqual(code, 1)
+                self.assertEqual(lines[-2:], [f"SKIPPED: line 2: {field} is not a JSON list",
+                                              "Converted 1 tasks (1 skipped)"])
+                self.assertEqual([task["id"] for task in tasks], ["fb-ok"])
+
+    def test_non_list_test_list_values_skip_the_instance(self):
+        bad_values = [5, True, None, {"name": "tests/test_x.py::test_new"},
+                      '"tests/test_x.py::test_new"', '{"a": 1}']
+        for field in ("FAIL_TO_PASS", "PASS_TO_PASS"):
+            for value in bad_values:
+                with self.subTest(field=field, value=value):
+                    rows = [instance(instance_id="fb-ok"),
+                            instance(instance_id="fb-bad", **{field: value})]
+                    code, lines, tasks, _ = self.convert(rows)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(lines[-2:], [f"SKIPPED: line 2: {field} is not a JSON list",
+                                                  "Converted 1 tasks (1 skipped)"])
+                    self.assertEqual([task["id"] for task in tasks], ["fb-ok"])
+
+    def test_file_entry_without_a_usable_filename_skips_the_instance(self):
+        bad_entries = [
+            {"status": "modified", "patch": MOD_HUNK},
+            {"filename": "", "status": "modified", "patch": MOD_HUNK},
+            {"filename": 7, "status": "modified", "patch": MOD_HUNK},
+        ]
+        for field in ("patch", "test_patch"):
+            for entry in bad_entries:
+                with self.subTest(field=field, entry=entry):
+                    rows = [instance(instance_id="fb-ok"),
+                            instance(instance_id="fb-bad", **{field: [entry]})]
+                    code, lines, tasks, _ = self.convert(rows)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(lines[-2:], [
+                        "SKIPPED: line 2: patch is not a list of file diffs",
+                        "Converted 1 tasks (1 skipped)"])
+                    self.assertEqual([task["id"] for task in tasks], ["fb-ok"])
+
+    def test_renamed_entry_without_previous_filename_uses_the_new_path_as_old(self):
+        renamed = {"filename": "pkg/renamed.py", "status": "renamed", "patch": RENAME_HUNK}
+        _, _, task = self.convert_one(instance(patch=[renamed]))
+        self.assertEqual(
+            task["reference_patch"],
+            "diff --git a/pkg/renamed.py b/pkg/renamed.py\n--- a/pkg/renamed.py\n"
+            + "+++ b/pkg/renamed.py\n" + RENAME_HUNK)
+
+    def test_modified_entry_with_a_stray_previous_filename_ignores_it(self):
+        stray = {"filename": "pkg/mod.py", "previous_filename": "pkg/other.py",
+                 "status": "modified", "patch": MOD_HUNK}
+        _, _, task = self.convert_one(instance(patch=[stray]))
+        self.assertEqual(task["reference_patch"], MODIFIED_HEADERED)
+
+    def test_blank_or_non_string_docker_image_falls_through_to_the_env_map(self):
+        env_map = {"acme/widgets@2.0": {"env": {"setup": "pip install -e ."}}}
+        for image in ("", "   ", None, 42, ["featbench/widgets:2.0"]):
+            with self.subTest(image=image):
+                code, lines, task = self.convert_one(instance(docker_image=image),
+                                                     env_map=env_map)
+                self.assertEqual((code, lines), (0, ["Converted 1 tasks"]))
+                self.assertEqual(task["env"], {"setup": "pip install -e ."})
+
+    def test_blank_docker_image_without_a_map_entry_is_incomplete_on_env(self):
+        code, lines, task = self.convert_one(instance(docker_image="  "))
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, ["INCOMPLETE: fb-1: env: missing", "Converted 1 tasks"])
+        self.assertNotIn("env", task)
+
+    def test_only_boolean_false_processed_skips(self):
+        for value in (0, "false", None):
+            with self.subTest(processed=value):
+                code, lines, _ = self.convert_one(instance(processed=value))
+                self.assertEqual((code, lines), (0, ["Converted 1 tasks"]))
+
+    def test_unprocessed_instance_without_an_id_is_named_by_its_line(self):
+        unnamed = instance(processed=False)
+        del unnamed["instance_id"]
+        for ident in ("", "  ", None):
+            with self.subTest(instance_id=ident):
+                rows = [instance(instance_id="fb-ok"),
+                        instance(processed=False, instance_id=ident)]
+                code, lines, tasks, _ = self.convert(rows)
+                self.assertEqual(code, 0)
+                self.assertEqual(lines, ["SKIPPED: line 2: not processed",
+                                         "Converted 1 tasks (1 skipped)"])
+                self.assertEqual([task["id"] for task in tasks], ["fb-ok"])
+        code, lines, tasks, _ = self.convert([instance(instance_id="fb-ok"), unnamed])
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, ["SKIPPED: line 2: not processed", "Converted 1 tasks (1 skipped)"])
+
+    def test_unprocessed_array_entry_without_an_id_is_named_by_its_position(self):
+        source = self.dir / "in.json"
+        unnamed = instance(processed=False, instance_id="")
+        source.write_text(json.dumps([instance(instance_id="ok"), unnamed]), encoding="utf-8")
+        output = self.dir / "out.jsonl"
+        code, lines = run_cli(["convert", "--adapter", "featbench", "--input", str(source),
+                               "--output", str(output)])
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, ["SKIPPED: task 2: not processed", "Converted 1 tasks (1 skipped)"])
+
+    def test_version_forms_name_the_dataset(self):
+        cases = [(2, "featbench@2"), (2.0, "featbench@2.0"), (2.5, "featbench@2.5"),
+                 ("   ", "featbench"), ("", "featbench")]
+        for version, dataset in cases:
+            with self.subTest(version=version):
+                _, _, task = self.convert_one(instance(version=version))
+                self.assertEqual(task["source"], {"adapter": "featbench", "dataset": dataset})
+
+    def test_all_patch_less_entries_write_an_incomplete_task_not_a_skip(self):
+        binary = {"filename": "pkg/logo.png", "status": "added"}
+        for patch in ([binary], []):
+            with self.subTest(patch=patch):
+                code, lines, tasks, _ = self.convert([instance(patch=patch)])
+                self.assertEqual(code, 1)
+                self.assertEqual(lines, [
+                    "INCOMPLETE: fb-1: reference_patch: must be a unified diff "
+                    "(needs ---, +++ and @@ lines)",
+                    "Converted 1 tasks"])
+                self.assertEqual(len(tasks), 1)
+                self.assertEqual(tasks[0]["reference_patch"], "")
+
+
 # The MODIFIED entry alone, as it appears in a joined patch.
 MODIFIED_HEADERED = ("diff --git a/pkg/mod.py b/pkg/mod.py\n--- a/pkg/mod.py\n+++ b/pkg/mod.py\n"
                      + MOD_HUNK)
