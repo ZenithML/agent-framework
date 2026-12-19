@@ -96,6 +96,8 @@ def load(path):
         obj = json.loads(text)
     except json.JSONDecodeError as exc:
         raise PrsError(f"{path}: is not valid JSON: {exc.msg}") from None
+    except ValueError as exc:  # e.g. an integer literal over sys.get_int_max_str_digits()
+        raise PrsError(f"{path}: is not valid JSON: {exc}") from None
     except RecursionError:
         raise PrsError(f"{path}: is not valid JSON: nesting is too deep") from None
     if not isinstance(obj, dict):

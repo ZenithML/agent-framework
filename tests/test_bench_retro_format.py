@@ -168,6 +168,13 @@ class LoadTests(unittest.TestCase):
             prsfmt.load(str(path))
         self.assertTrue(str(ctx.exception).startswith(f"{path}: is not valid JSON: "))
 
+    def test_oversized_integer_literal_is_refused_as_invalid_json(self):
+        path = self.write('{"prs":[{"number":1' + "0" * 4400 + "}]}")
+        with self.assertRaises(prsfmt.PrsError) as ctx:
+            prsfmt.load(str(path))
+        self.assertTrue(str(ctx.exception).startswith(f"{path}: is not valid JSON: "),
+                        str(ctx.exception))
+
     def test_json_list_top_level_is_refused(self):
         self.assert_problem([valid_file()], "top level must be a JSON object")
 
@@ -415,6 +422,15 @@ class RetroReportCliTests(unittest.TestCase):
         result = self.run_cli(str(path))
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertTrue(result.stdout.startswith(f"error: {path}: is not valid JSON: "))
+
+    def test_oversized_integer_exits_2_without_traceback(self):
+        path = self.dir / "prs.json"
+        path.write_text('{"prs":[{"number":1' + "0" * 4400 + "}]}", encoding="utf-8")
+        result = self.run_cli(str(path))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertTrue(result.stdout.startswith(f"error: {path}: is not valid JSON: "),
+                        result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":
