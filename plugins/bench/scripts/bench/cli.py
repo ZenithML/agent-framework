@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from adapters import _common
-from bench import registry, taskfmt, validate
+from bench import prsfmt, registry, taskfmt, validate
 
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
@@ -180,6 +180,16 @@ def cmd_validate(args):
     return EXIT_OK if all_valid else EXIT_PROBLEMS
 
 
+def cmd_retro_report(path):
+    # T1: only loads the file; the Markdown and JSON reports arrive in T5.
+    try:
+        prsfmt.load(path)
+    except prsfmt.PrsError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    return EXIT_OK
+
+
 def _timeout(text):
     try:
         value = float(text)
@@ -211,6 +221,10 @@ def build_parser():
     validate_cmd.add_argument("--keep", action="store_true")
     validate_cmd.add_argument("--timeout", type=_timeout, default=1800)
     validate_cmd.add_argument("--report")
+    retro = commands.add_parser("retro", help="merged-pull-request retro (slice 2)")
+    retro_commands = retro.add_subparsers(dest="retro_command", required=True)
+    retro_report = retro_commands.add_parser("report", help="report on a sdd-bench/prs@1 file")
+    retro_report.add_argument("file")
     return parser
 
 
@@ -230,4 +244,6 @@ def main(argv=None, adapters_dir=None):
         return cmd_convert(args, adapters_dir)
     if args.command == "validate":
         return cmd_validate(args)
+    if args.command == "retro":
+        return cmd_retro_report(args.file)
     parser.error(f"unknown command: {args.command}")
