@@ -20,6 +20,7 @@ Or from a checkout: `/plugin marketplace add /path/to/agent-framework`, then
 `/plugin install bench@sdd-harness`.
 
 The plugin needs only python3 and git. `validate` needs docker too, for tasks that name an image.
+`retro collect` needs `gh`, installed and signed in.
 
 The flat installer (`scripts/install-skills.sh`) does not copy this plugin. It is opt-in.
 
@@ -225,7 +226,7 @@ sdd-bench retro collect --repo <owner/name> --out <file> [--since <days>] [--no-
 | `--since` | the window, in whole days. Default 90. It is a positive number. The window starts at now minus that many days |
 | `--no-ci` | make no commit or check-run requests. Every `ci_failed_commits` is written as `null` |
 
-Collect needs `gh` installed and logged in to GitHub. It lists the closed pull requests updated in
+Collect needs `gh` installed and signed in to GitHub. It lists the closed pull requests updated in
 the window, keeps the ones merged in the window, and reads each one's title, body, dates and sizes.
 Unless `--no-ci` is given, it also reads the commits of each pull request and their check runs. A
 commit counts as red when any of its check runs has the conclusion `failure` or `timed_out`.
@@ -236,14 +237,20 @@ are written sorted by number.
 Errors:
 
 - `error: gh not found` when `gh` is not installed.
-- `error: gh api <path>: <first line of its error output>` when a `gh api` call fails.
+- `error: gh api <path>: <first line of its error output>` when a `gh api` call fails. When it
+  printed nothing, the text is `error: gh api <path>: exit <code>` instead.
+- `error: gh api <path>: output is not JSON` when a `gh api` call succeeds but its output is not JSON.
+- `error: gh api <path>: unexpected response` when the JSON lacks a field the report needs, or a field
+  has the wrong type, for example a `merged_at` that is not a date-time.
+- `error: SDD_BENCH_NOW: must be an ISO 8601 date-time with seconds and an offset: <value>` when
+  `SDD_BENCH_NOW` is set to a value that is not one (see [The clock](#the-clock-sdd_bench_now)).
 - A `--since` that is not a positive whole number, or a `--repo` not of the form above, is a usage
   error. It is reported before any request is made.
 
 On any error, an existing `--out` file is left unchanged.
 
-Exit codes: 0 when the file is written. 2 for a usage error, a missing `gh`, or a failing `gh api`
-call.
+Exit codes: 0 when the file is written. 2 for a usage error, a missing `gh`, a failing or unreadable
+`gh api` call, or an invalid `SDD_BENCH_NOW`.
 
 ### sdd-bench retro report
 
@@ -264,7 +271,8 @@ It prints `Wrote <path>` when the report is written. It makes no network request
 
 Follow-up fixes and reverts need `--clone`. The clone's `escapes.py` runs in the clone and traces each
 later `fix(...)` commit back to the pull request whose lines it changed. Then the first-parent subjects
-of the clone's main branch are read. A subject that starts `Revert "` counts against the pull request
+of the branch `branching.mainBranch` from the clone's `.claude/sdd/config.json` are read, or `main` when
+that file or key is missing. That is the same branch `escapes.py` uses. A subject that starts `Revert "` counts against the pull request
 whose `(#N)` ends its quoted part, for example `Revert "feat: x (#12)" (#15)` counts against 12. Reverts
 are not limited to the fix window. `escapes.py` must be found beside the
 bench plugin, that is at `sdd/scripts/escapes.py` in the same plugins folder, or be given with
@@ -313,11 +321,13 @@ Errors: a file that cannot be read, is not valid JSON, or whose top level is not
 path>: <reason>`, for the first problem found. A `--clone` that is not a git work tree is
 `error: --clone <path>: not a git work tree`. A missing `escapes.py` is `error: escapes.py not found at
 <path>`. An `escapes.py` that fails is `error: escapes.py failed (exit <code>): <first line of its error
-output>`. The checks run in that order, and an error writes no report. A `--fix-window` that is not a
-positive whole number is a usage error.
+output>`. A `git log` on the clone that fails is `error: git log failed (exit <code>): <first line of its
+error output>`; it runs after `escapes.py`. The checks run in that order, and an error writes no report.
+A `--fix-window` that is not a positive whole number is a usage error.
+`error: SDD_BENCH_NOW: ...` is also possible, before anything else is read (see the clock below).
 
-Exit codes: 0 when the report is written. 2 for a usage error, an unreadable or invalid file, or a
-clone or `escapes.py` that fails.
+Exit codes: 0 when the report is written. 2 for a usage error, an unreadable or invalid file, an invalid
+`SDD_BENCH_NOW`, or a clone, `escapes.py` or `git log` that fails.
 
 ### The sdd-bench/prs@1 file
 
@@ -373,8 +383,10 @@ for example the follow-up counts without `--clone`.
 
 "Now" is the current UTC time. Set `SDD_BENCH_NOW` to an ISO 8601 date-time with seconds and an offset,
 such as `2026-12-19T12:00:00Z`, to use that time instead. `collect` uses it for the start of the
-window, and `report` uses it to work out the days it passes to `escapes.py`. A value that is not such
-a date-time is refused. Set it in tests to make the output the same every run.
+window and for `collected_at`. `report` uses it to work out the days it passes to `escapes.py`. A value
+that is not such a date-time is refused in both commands, before any other work: it prints
+`error: SDD_BENCH_NOW: must be an ISO 8601 date-time with seconds and an offset: <value>` and exits 2.
+Set it in tests to make the output the same every run.
 
 ## Environment and the env map
 

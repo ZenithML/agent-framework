@@ -222,6 +222,8 @@ plugins/bench/
   .claude-plugin/plugin.json   — plugin manifest
   README.md                     — the task format, every command, adapters, trust notes
   scripts/sdd-bench             — the command (python3 standard library)
-  scripts/bench/                — task format, CLI, adapter registry, validate
+  scripts/bench/                — task format, CLI, adapter registry, validate; retro: clock (SDD_BENCH_NOW),
+                                  prsfmt (prs@1 file), ledger_group, ghcollect (gh api), followups (escapes.py
+                                  and reverts), retro (report rows and Markdown/JSON)
   scripts/adapters/             — jsonl, swebench, featbench (one module per format)
 ```
