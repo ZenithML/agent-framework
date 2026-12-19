@@ -1,8 +1,11 @@
 """Tests for sdd-bench validate with the LocalWorkspace: conditions, chunking, quoting, timeouts,
 interrupts, cleanup, the report and the exit codes. Every repository used here is a temporary
 git repository built by setUpModule; no network is needed."""
+import contextlib
+import io
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -12,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 BENCH_SCRIPTS = ROOT / "plugins/bench/scripts"
@@ -209,6 +213,32 @@ class ChunkingAndQuotingTests(unittest.TestCase):
 
     def test_an_empty_list_has_no_chunks(self):
         self.assertEqual(validate.chunk_ids([]), [])
+
+    def test_a_single_id_longer_than_the_limit_gets_its_own_chunk(self):
+        long_id = "x" * (validate.CHUNK_LIMIT + 10)
+        chunks = validate.chunk_ids([long_id])
+        self.assertEqual(chunks, [long_id])
+
+    def test_a_long_id_between_short_ones_is_alone_and_no_chunk_is_empty(self):
+        long_id = "x" * (validate.CHUNK_LIMIT + 10)
+        chunks = validate.chunk_ids(["a", long_id, "b"])
+        self.assertEqual(chunks, ["a", long_id, "b"])
+        self.assertNotIn("", chunks)
+
+    def test_joined_length_one_under_the_limit_stays_one_chunk(self):
+        # "a"*(LIMIT-3) and "b" join to LIMIT-1 characters, which is under the limit
+        ids = ["a" * (validate.CHUNK_LIMIT - 3), "b"]
+        chunks = validate.chunk_ids(ids)
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(len(chunks[0]), validate.CHUNK_LIMIT - 1)
+
+    def test_joined_length_exactly_at_the_limit_splits(self):
+        # "a"*(LIMIT-2) and "b" join to exactly LIMIT characters, which is not under the limit
+        ids = ["a" * (validate.CHUNK_LIMIT - 2), "b"]
+        chunks = validate.chunk_ids(ids)
+        self.assertEqual(len(chunks), 2)
+        for chunk in chunks:
+            self.assertLess(len(chunk), validate.CHUNK_LIMIT)
 
     def test_ids_are_shell_quoted_as_one_word(self):
         ident = "test it's here"
@@ -618,6 +648,147 @@ class ValidateRunTests(FixtureCase):
         r = run_validate(os.path.join(self.tmp, "nope.jsonl"))
         self.assertEqual(r.returncode, 2)
         self.assertTrue(r.stdout.startswith("error:"), r.stdout)
+
+
+def kept_paths(out, task_id):
+    return [line.split(": ", 2)[2] for line in out.splitlines()
+            if line.startswith(f"KEPT: {task_id}: ")]
+
+
+class ReasonsAndKeepTests(FixtureCase):
+    def test_clone_failure_reason_carries_the_exit_code_and_git_first_line(self):
+        missing = os.path.join(self.tmp, "no-such-repo")
+        probe = subprocess.run(["git", "clone", "--quiet", missing,
+                                os.path.join(self.tmp, "probe")],
+                               capture_output=True, text=True)
+        self.assertNotEqual(probe.returncode, 0)
+        expected_first = next(line for line in (probe.stdout + probe.stderr).splitlines()
+                              if line.strip())
+        r = self.validate([make_task("bad-1", repo=missing)])
+        self.assertIn(f"ERROR: bad-1: clone failed (exit {probe.returncode}): {expected_first}",
+                      r.stdout.splitlines())
+
+    def test_keep_after_a_failed_clone_prints_a_path_that_exists(self):
+        missing = os.path.join(self.tmp, "no-such-repo")
+        r = self.validate([make_task("bad-1", repo=missing)], "--keep")
+        kept = kept_paths(r.stdout, "bad-1")
+        self.assertEqual(len(kept), 1, r.stdout)
+        self.assertTrue(os.path.isdir(kept[0]), kept[0])
+
+    def test_keep_after_a_missing_base_commit_prints_a_path_that_exists(self):
+        r = self.validate([make_task("bad-1", base="f" * 40)], "--keep")
+        self.assertIn("ERROR: bad-1: base_commit not found", r.stdout.splitlines())
+        kept = kept_paths(r.stdout, "bad-1")
+        self.assertEqual(len(kept), 1, r.stdout)
+        self.assertTrue(os.path.isdir(kept[0]), kept[0])
+
+    def test_seconds_is_positive_for_tasks_that_ran(self):
+        report = os.path.join(self.tmp, "report.json")
+        missing = os.path.join(self.tmp, "no-such-repo")
+        self.validate([make_task("bad-1", repo=missing),
+                       make_task("slow-1", test_cmd="sleep 0.2; python3 -m unittest {tests}")],
+                      "--report", report)
+        with open(report, encoding="utf-8") as handle:
+            by_id = {entry["id"]: entry for entry in json.load(handle)["tasks"]}
+        self.assertGreater(by_id["bad-1"]["seconds"], 0)
+        self.assertGreaterEqual(by_id["slow-1"]["seconds"], 0.2)
+
+
+class InterruptReportTests(FixtureCase):
+    def interrupted_validate(self, *extra):
+        """Run ok-1 (valid) then hang-1, whose pass-to-pass test hangs after fail-to-pass
+        passed. SIGINT is sent once the hang starts. Returns (exit code, stdout)."""
+        marker = os.path.join(self.tmp, "hang-marker")
+        hang_cmd = ("sh -c 'case \"$1\" in hang) touch " + marker + "; sleep 30;; esac; "
+                    "[ \"$1\" = f1 ] && exit 1; exit 0' sh {tests}")
+        path = self.write([make_task("ok-1"),
+                           make_task("hang-1", fail_to_pass=["f1"], pass_to_pass=["hang"],
+                                     test_cmd=hang_cmd)])
+        proc = subprocess.Popen([sys.executable, str(ENTRY), "validate", path,
+                                 "--workdir", self.workdir, "--timeout", "20", *extra],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertTrue(wait_for(lambda: os.path.exists(marker), seconds=30),
+                        "the hanging test never started")
+        proc.send_signal(signal.SIGINT)
+        out, _ = proc.communicate(timeout=60)
+        return proc.returncode, out
+
+    def test_report_written_on_interrupt_has_finished_and_interrupted_tasks(self):
+        report = os.path.join(self.tmp, "report.json")
+        code, out = self.interrupted_validate("--report", report)
+        self.assertEqual(code, 130)
+        lines = out.splitlines()
+        self.assertIn("VALID: ok-1", lines)
+        self.assertIn("ERROR: hang-1: interrupted", lines)
+        self.assertIn("1 valid, 0 invalid, 1 errors", lines)
+        with open(report, encoding="utf-8") as handle:
+            data = json.load(handle)
+        self.assertEqual(data["schema"], REPORT_SCHEMA)
+        finished, hung = data["tasks"]
+        self.assertEqual((finished["id"], finished["verdict"]), ("ok-1", "valid"))
+        self.assertEqual((hung["id"], hung["verdict"], hung["error"]),
+                         ("hang-1", "error", "interrupted"))
+        self.assertEqual(hung["conditions"],
+                         {"C1": "pass", "C2": "not-run", "C3": "not-run", "C4": "not-run"})
+        self.assertGreater(hung["seconds"], 0)
+        self.assertEqual(os.listdir(self.workdir), [])
+
+    def test_unwritable_report_on_interrupt_exits_2(self):
+        report = os.path.join(self.tmp, "no-such-dir", "report.json")
+        code, out = self.interrupted_validate("--report", report)
+        self.assertEqual(code, 2)
+        lines = out.splitlines()
+        self.assertIn("VALID: ok-1", lines)
+        self.assertIn("ERROR: hang-1: interrupted", lines)
+        self.assertTrue(any(line.startswith("error:") for line in lines), lines)
+
+
+class TeardownInterruptTests(FixtureCase):
+    def run_in_process(self, tasks, *extra):
+        """Run the CLI in this process with shutil.rmtree interrupted once, on its first call.
+        Returns (exit code, stdout, rmtree calls)."""
+        real_rmtree = shutil.rmtree
+        calls = []
+
+        def interrupted_once(path, *args, **kwargs):
+            calls.append(path)
+            if len(calls) == 1:
+                raise KeyboardInterrupt()
+            return real_rmtree(path, *args, **kwargs)
+
+        path = self.write(tasks)
+        out = io.StringIO()
+        with mock.patch.object(validate.shutil, "rmtree", new=interrupted_once), \
+                contextlib.redirect_stdout(out):
+            code = cli.main(["validate", path, "--workdir", self.workdir, "--timeout", "10",
+                             *extra])
+        return code, out.getvalue(), calls
+
+    def test_interrupt_during_teardown_keeps_a_decided_verdict_and_finishes_removal(self):
+        report = os.path.join(self.tmp, "report.json")
+        code, out, calls = self.run_in_process(
+            [make_task("demo-1"), make_task("next-1")], "--report", report)
+        lines = out.splitlines()
+        self.assertEqual(code, 130)
+        self.assertIn("VALID: demo-1", lines)
+        self.assertIn("1 valid, 0 invalid, 0 errors", lines)
+        self.assertFalse(any("next-1" in line for line in lines), lines)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(os.listdir(self.workdir), [])
+        with open(report, encoding="utf-8") as handle:
+            (entry,) = json.load(handle)["tasks"]
+        self.assertEqual(entry["verdict"], "valid")
+        self.assertGreater(entry["seconds"], 0)
+
+    def test_interrupt_during_teardown_keeps_an_error_verdict(self):
+        missing = os.path.join(self.tmp, "no-such-repo")
+        code, out, calls = self.run_in_process([make_task("bad-1", repo=missing)])
+        lines = out.splitlines()
+        self.assertEqual(code, 130)
+        self.assertTrue(any(line.startswith("ERROR: bad-1: clone failed (exit ")
+                            for line in lines), lines)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(os.listdir(self.workdir), [])
 
 
 if __name__ == "__main__":
