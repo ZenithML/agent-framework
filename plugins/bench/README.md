@@ -80,6 +80,8 @@ Checks a task file against the table above. It does not run any test.
 - With no problems: `OK: <n> tasks`.
 - With no task at all: `FAIL: no tasks`.
 
+An empty file prints `FAIL: no tasks`, then `1 problems in 0 lines`.
+
 Exit codes: 0 when the file is clean, 1 when there are problems, 2 when the file cannot be read.
 
 ### sdd-bench adapters
@@ -135,7 +137,7 @@ sdd-bench validate <file> [--task <id>]... [--workdir <dir>] [--keep] [--timeout
 | Option | Does |
 |---|---|
 | `--task <id>` | validate only this task. Repeat it for more tasks. A repeated id runs once |
-| `--workdir <dir>` | the directory where each task's checkout is made. It must exist and be writable. Each task's folder is removed after its verdict. Without it, a temporary directory is made and removed at the end |
+| `--workdir <dir>` | the directory where each task's checkout is made. It must exist and be writable. Each task's folder is removed after its verdict. Without it, a temporary directory is made and removed at the end unless `--keep` is given. |
 | `--keep` | keep each task's checkout (or container) and print `KEPT: <id>: <path>` |
 | `--timeout <seconds>` | the limit for each command, setup, pull and test run. Default 1800 |
 | `--report <file>` | write a JSON report (below) at the end of the run |
@@ -179,7 +181,8 @@ Exit codes: 0 when every selected task is valid. 1 when a task is invalid or an 
 file has problems, or when the selection is empty. 2 for a usage problem: an unknown `--task`,
 a missing `--workdir`, or an unreadable file. 130 when the run was interrupted with Ctrl-C.
 Ctrl-C stops the running command, removes that task's checkout or container, and prints
-`ERROR: <id>: interrupted`.
+`ERROR: <id>: interrupted`. An unwritable `--report` file exits 2 after the verdicts and the
+summary are printed.
 
 The report (`--report`) has this shape:
 
@@ -287,7 +290,7 @@ A JSONL file, or a JSON array, with one instance per line. The test lists may be
 or JSON-encoded strings, as Hugging Face exports write them.
 
 ```json
-{"instance_id": "acme__widgets-7", "repo": "acme/widgets", "version": "1.2", "base_commit": "9f1c2d3", "problem_statement": "The counter drops the last widget.", "patch": "diff --git a/w.py b/w.py\n...", "test_patch": "diff --git a/tests/test_w.py b/tests/test_w.py\n...", "FAIL_TO_PASS": "[\"tests/test_w.py::test_last\"]", "PASS_TO_PASS": "[\"tests/test_w.py::test_first\"]", "created_at": "2026-01-05T10:00:00Z"}
+{"instance_id": "acme__widgets-7", "repo": "acme/widgets", "version": "1.2", "base_commit": "9f1c2d3", "problem_statement": "The counter drops the last widget.", "patch": "diff --git a/w.py b/w.py\n--- a/w.py\n+++ b/w.py\n@@ -1,2 +1,2 @@\n def count(items):\n-    return len(items) - 1\n+    return len(items)\n", "test_patch": "diff --git a/tests/test_w.py b/tests/test_w.py\n--- a/tests/test_w.py\n+++ b/tests/test_w.py\n@@ -1,3 +1,6 @@\n from w import count\n+\n+def test_last():\n+    assert count([1, 2]) == 2\n", "FAIL_TO_PASS": "[\"tests/test_w.py::test_last\"]", "PASS_TO_PASS": "[\"tests/test_w.py::test_first\"]", "created_at": "2026-01-05T10:00:00Z"}
 ```
 
 An env map for the repository (the key `acme/widgets` also covers every version):
@@ -298,10 +301,17 @@ An env map for the repository (the key `acme/widgets` also covers every version)
 
 Convert it:
 
-```
+```sh
 sdd-bench convert --adapter swebench --input swe.jsonl --output widgets.jsonl --env-map env-map.json --dataset swe-widgets
 sdd-bench check widgets.jsonl
 sdd-bench validate widgets.jsonl --report report.json
+```
+
+The first two commands print this (the `validate` run needs git and network access to clone the repository):
+
+```text
+Converted 1 tasks
+OK: 1 tasks
 ```
 
 The task has `id` `acme__widgets-7`, `prompt_kind` `issue`, `repo`
