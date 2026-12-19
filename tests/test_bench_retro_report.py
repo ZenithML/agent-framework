@@ -306,6 +306,36 @@ class ReportCloneTests(ReportCase):
         self.assertEqual(result.stdout, f"error: --clone {empty}: not a git work tree\n")
         self.assertFalse(out.exists())
 
+    def test_clone_check_comes_before_the_escapes_check(self):
+        empty = self.dir / "empty"
+        empty.mkdir()
+        prs = prs_file(self.dir, [pr(1)])
+        out = self.dir / "r.md"
+        result = self.run_report(str(prs), "--clone", str(empty),
+                                 "--escapes", str(self.dir / "missing.py"), "--out", str(out))
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, f"error: --clone {empty}: not a git work tree\n")
+        self.assertFalse(out.exists())
+
+    def test_share_cells_use_all_pull_requests_as_the_denominator(self):
+        clone = make_repo(self.dir / "clone")
+        commit(clone, "feat: a (#1)")
+        commit(clone, "fix: b (#2)")
+        commit(clone, 'Revert "feat: c (#3)" (#9)')
+        prs = prs_file(self.dir, [pr(1, ci_failed_commits=None), pr(2, ci_failed_commits=1),
+                                  pr(3, ci_failed_commits=0)])
+        stub = stub_escapes(self.dir, stdout=json.dumps({"escapes": [{"origins": [{"pr": 2}]}]}))
+        out = self.dir / "r.md"
+        result = self.run_report(str(prs), "--clone", str(clone), "--escapes", str(stub),
+                                 "--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        group = table(self.read(out), "## By workflow")[2]
+        self.assertEqual(group[0], "none")
+        self.assertEqual(group[1], "3")
+        self.assertEqual(group[3], "1 (50%)")
+        self.assertEqual(group[5], "1 (33%)")
+        self.assertEqual(group[6], "1")
+
 
 class ReportArgumentAndDefaultTests(ReportCase):
     def test_bad_fix_window_exits_2_and_writes_nothing(self):
@@ -409,7 +439,55 @@ class ReportArgumentAndDefaultTests(ReportCase):
         self.assertEqual(report["groups"][0]["prs_with_followup_fix"], 1)
 
 
+    def test_empty_window_json_has_no_groups_or_prs(self):
+        prs = prs_file(self.dir, [])
+        out_json = self.dir / "plain.json"
+        result = self.run_report(str(prs), "--out", str(self.dir / "plain.md"), "--json", str(out_json))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(self.read(out_json))
+        self.assertEqual(report["groups"], [])
+        self.assertEqual(report["prs"], [])
+        self.assertIs(report["clone"], False)
+
+        clone = make_repo(self.dir / "clone")
+        out_clone = self.dir / "clone.json"
+        result = self.run_report(str(prs), "--clone", str(clone), "--out", str(self.dir / "clone.md"),
+                                 "--json", str(out_clone))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(self.read(out_clone))
+        self.assertEqual(report["groups"], [])
+        self.assertEqual(report["prs"], [])
+        self.assertIs(report["clone"], True)
+
+
 class GroupNumberTests(ReportCase):
+    def test_one_decimal_values_round_half_up(self):
+        prs = prs_file(self.dir, [pr(1, merged_at="2026-03-01T12:15:00Z")])
+        out = self.dir / "r.md"
+        out_json = self.dir / "r.json"
+        result = self.run_report(str(prs), "--out", str(out), "--json", str(out_json))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        md = self.read(out)
+        self.assertEqual(table(md, "## By workflow")[2][2], "2.3")
+        self.assertEqual(table(md, "## Pull requests")[2][2], "2.3")
+        report = json.loads(self.read(out_json))
+        self.assertEqual(report["groups"][0]["median_hours_to_merge"], 2.3)
+        self.assertEqual(report["prs"][0]["hours_to_merge"], 2.3)
+
+    def test_group_without_known_red_ci_counts_is_unknown(self):
+        prs = prs_file(self.dir, [pr(1, ci_failed_commits=None), pr(2, ci_failed_commits=None)])
+        out = self.dir / "r.md"
+        out_json = self.dir / "r.json"
+        result = self.run_report(str(prs), "--out", str(out), "--json", str(out_json))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        row = table(self.read(out), "## By workflow")[2]
+        self.assertEqual(row[3], "n/a")
+        self.assertEqual(row[4], "n/a")
+        group = json.loads(self.read(out_json))["groups"][0]
+        self.assertIsNone(group["prs_with_red_ci"])
+        self.assertEqual(group["prs_with_red_ci_known"], 0)
+        self.assertIsNone(group["median_red_commits"])
+
     def test_group_row_follows_the_rounding_and_median_rules(self):
         hours = [1, 2, 3, 10]
         red = [0, 1, None, 3]

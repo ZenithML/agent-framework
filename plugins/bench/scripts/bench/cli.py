@@ -236,7 +236,11 @@ def cmd_retro_report(args):
 
 
 def cmd_retro_collect(args):
-    now = clock.now()
+    try:
+        now = clock.now()
+    except ValueError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
     since_dt = now - dt.timedelta(days=args.since)
     try:
         prs = ghcollect.collect(args.repo, since_dt, ci=not args.no_ci)

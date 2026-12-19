@@ -325,6 +325,18 @@ class CollectTests(unittest.TestCase):
                 self.assertEqual(self.calls(), [])
                 self.assertFalse(self.out.exists())
 
+    def test_invalid_sdd_bench_now_is_an_error_before_any_request(self):
+        self.responses[list_path(1)] = [list_entry(7, merged_at=RECENT)]
+        env = dict(self.env, SDD_BENCH_NOW="2026-03-10")
+
+        proc = self.collect(*self.args_for(), env=env)
+
+        self.assertRun(proc, 2)
+        self.assertTrue(proc.stdout.startswith("error: SDD_BENCH_NOW: "), proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.out.exists())
+
     def test_out_is_required(self):
         proc = self.collect("--repo", "o/r")
 
