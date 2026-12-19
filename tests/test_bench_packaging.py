@@ -210,9 +210,10 @@ def _digests(folder):
     return digests
 
 
-@unittest.skipUnless(shutil.which("git") and shutil.which("bash"), "needs git and bash for the installer")
 class InstallerOptInTest(unittest.TestCase):
     def test_flat_install_copies_nothing_from_bench(self):
+        if not (shutil.which("git") and shutil.which("bash")):
+            self.fail("git and bash are required for the installer opt-in check")
         installer = ROOT / "scripts/install-skills.sh"
         with tempfile.TemporaryDirectory(prefix="bench-install-") as tmp:
             target = Path(tmp) / "project"
