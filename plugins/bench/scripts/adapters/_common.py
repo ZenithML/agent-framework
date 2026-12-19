@@ -73,4 +73,41 @@ def load_env_map(path):
         raise InputError(f"{path}: env map is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise InputError(f"{path}: env map must be a JSON object")
+    for key, entry in data.items():
+        if not isinstance(entry, dict):
+            raise InputError(f"{path}: env map entry {key!r} must be a JSON object")
     return data
+
+
+def map_entry(env_map, repo, version=None):
+    """The env-map entry for an instance: "<repo>@<version>" when present, else "<repo>", else None."""
+    if not isinstance(repo, str):
+        return None
+    if version is not None and f"{repo}@{version}" in env_map:
+        return env_map[f"{repo}@{version}"]
+    return env_map.get(repo)
+
+
+def resolve_env(image, entry, workdir, test_cmd, default_test_cmd):
+    """Resolve (env, test_cmd) for one task. Precedence is in design.md, Data Model.
+
+    image: the instance's own image, or None. entry: the env-map entry or None.
+    workdir: --workdir or None. test_cmd: --test-cmd or None. env is None when neither an image
+    nor a setup is known; test_cmd is None when no source has one.
+    """
+    entry = entry or {}
+    env_entry = entry.get("env") if isinstance(entry.get("env"), dict) else {}
+    chosen_image = image or env_entry.get("image")
+    if chosen_image:
+        env = {"image": chosen_image, "workdir": env_entry.get("workdir") or workdir or "/testbed"}
+    elif env_entry.get("setup"):
+        env = {"setup": env_entry["setup"]}
+    else:
+        env = None
+    if entry.get("test_cmd") is not None:
+        chosen_cmd = entry["test_cmd"]
+    elif test_cmd is not None:
+        chosen_cmd = test_cmd
+    else:
+        chosen_cmd = default_test_cmd
+    return env, chosen_cmd
