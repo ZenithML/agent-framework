@@ -340,6 +340,10 @@ A throwaway local git repo with a tiny Python module and a unittest test, packag
 ## Edge Cases & Error Handling
 
 - A FeatBench file entry without a `patch` string (binary) is left out of the joined diff.
+- A `docker run` that exits non-zero is ERROR `container start failed: <first output line>`, and no
+  `docker rm` is sent for a name the tool did not create.
+- A `docker rm -f` that hangs past `--timeout` is abandoned so the verdict still prints; the
+  container name is in the output for manual cleanup.
 - `created_at` is copied as given; `check` accepts it when it matches
   `^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$`, a regular
   expression rather than `datetime.fromisoformat`, so the result is the same on every Python 3.
