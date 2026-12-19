@@ -1,8 +1,9 @@
 """Tests for sdd-bench validate with the DockerWorkspace (image tasks). There is no Docker daemon
 here, so a fake `docker` executable is put first on PATH. It logs every call (argv and stdin) and
-emulates image inspect, pull, run, exec, and rm: a container is a directory holding a copy of the
-image's repository, and exec runs the command locally with the container's workdir path replaced
-by that copy."""
+emulates image inspect, pull, run, exec, and rm: a container is a directory whose fs/ holds a copy
+of the image's repository at the image's workdir. exec runs the command with cwd fs/ (the
+container's default directory) unless -w gives one; only the value after -w and after git -C is
+mapped into the container, every other argument is passed unchanged."""
 import json
 import os
 import re
@@ -47,6 +48,8 @@ import sys
 import time
 
 CONF = json.load(open(os.environ["FAKE_DOCKER_CONF"], encoding="utf-8"))
+CONFLICT = ["docker: Error response from daemon: Conflict. The container name is already in use",
+            'See "docker run --help".']
 
 
 def record(args, stdin):
@@ -56,6 +59,10 @@ def record(args, stdin):
 
 def container_dir(name):
     return os.path.join(CONF["containers"], name)
+
+
+def inside(container_fs, path):
+    return os.path.join(container_fs, path.lstrip("/"))
 
 
 def main(args):
@@ -72,17 +79,21 @@ def main(args):
         record(args, None)
         name = args[args.index("--name") + 1]
         image = args[-2]
-        if os.path.exists(container_dir(name)):
-            print('Conflict: the container name "%s" is already in use' % name, file=sys.stderr)
+        if CONF["run"] == "conflict" or os.path.exists(container_dir(name)):
+            for line in CONFLICT:
+                print(line, file=sys.stderr)
             return 125
-        os.makedirs(container_dir(name))
-        shutil.copytree(CONF["images"][image], os.path.join(container_dir(name), "fs"),
-                        symlinks=True)
+        fs = os.path.join(container_dir(name), "fs")
+        shutil.copytree(CONF["images"][image], inside(fs, CONF["workdir"]), symlinks=True)
         print("id-" + name)
         return 0
     if args[:1] == ["exec"]:
-        interactive = args[1] == "-i"
-        rest = args[2:] if interactive else args[1:]
+        rest, interactive, workdir = args[1:], False, None
+        while rest and rest[0] in ("-i", "-w"):
+            if rest[0] == "-i":
+                interactive, rest = True, rest[1:]
+            else:
+                workdir, rest = rest[1], rest[2:]
         name, command = rest[0], rest[1:]
         stdin = sys.stdin.buffer.read() if interactive else None
         record(args, None if stdin is None else stdin.decode("utf-8"))
@@ -90,15 +101,26 @@ def main(args):
             print("Error: No such container: " + name, file=sys.stderr)
             return 1
         fs = os.path.join(container_dir(name), "fs")
-        command = [part.replace(CONF["root"], fs) for part in command]
+        cwd = fs if workdir is None else inside(fs, workdir)
+        if not os.path.isdir(cwd):
+            print("OCI runtime exec failed: chdir to cwd: no such directory", file=sys.stderr)
+            return 126
+        command = [inside(fs, part) if index and command[index - 1] == "-C" else part
+                   for index, part in enumerate(command)]
         if interactive:
-            result = subprocess.run(command, cwd=fs, input=stdin)
+            result = subprocess.run(command, cwd=cwd, input=stdin)
         else:
-            result = subprocess.run(command, cwd=fs, stdin=subprocess.DEVNULL)
+            result = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL)
         return result.returncode
     if args[:1] == ["rm"]:
         record(args, None)
         name = args[-1]
+        if CONF["rm"] == "sleep":
+            time.sleep(600)
+        if CONF["rm"] == "fail":
+            print("Error response from daemon: removal of container %s failed" % name,
+                  file=sys.stderr)
+            return 1
         if not os.path.isdir(container_dir(name)):
             print("Error: No such container: " + name, file=sys.stderr)
             return 1
@@ -156,7 +178,7 @@ def tearDownModule():
 
 
 def image_task(task_id, *, base=None, hidden=None, reference=None, test_cmd=TEST_CMD,
-               fail_to_pass=(HIDDEN_ID,), pass_to_pass=(IDENTITY_ID,)):
+               fail_to_pass=(HIDDEN_ID,), pass_to_pass=(IDENTITY_ID,), workdir=WORKDIR):
     return {
         "schema": SCHEMA,
         "id": task_id,
@@ -166,7 +188,7 @@ def image_task(task_id, *, base=None, hidden=None, reference=None, test_cmd=TEST
         "base_commit": FIXTURE["base"] if base is None else base,
         "prompt": "Make double return twice its input.",
         "prompt_kind": "feature",
-        "env": {"image": IMAGE, "workdir": WORKDIR},
+        "env": {"image": IMAGE, "workdir": workdir},
         "test_cmd": test_cmd,
         "hidden_tests": FIXTURE["hidden"] if hidden is None else hidden,
         "reference_patch": FIXTURE["reference"] if reference is None else reference,
@@ -187,15 +209,15 @@ def wait_for(predicate, seconds=5.0):
 class FakeDocker:
     """A fake docker directory: bin/docker, its config, its call log and its containers."""
 
-    def __init__(self, parent, *, present=(), pull=None):
+    def __init__(self, parent, *, present=(), pull=None, workdir=WORKDIR, rm="ok", run="ok"):
         self.dir = tempfile.mkdtemp(prefix="bench-docker-fake-", dir=parent)
         self.log = os.path.join(self.dir, "calls.jsonl")
         self.containers = os.path.join(self.dir, "containers")
         bin_dir = os.path.join(self.dir, "bin")
         os.mkdir(self.containers)
         os.mkdir(bin_dir)
-        conf = {"log": self.log, "containers": self.containers, "root": WORKDIR,
-                "present": list(present), "pull": dict(pull or {}),
+        conf = {"log": self.log, "containers": self.containers, "workdir": workdir,
+                "present": list(present), "pull": dict(pull or {}), "rm": rm, "run": run,
                 "images": {IMAGE: FIXTURE["upstream"]}}
         conf_path = os.path.join(self.dir, "conf.json")
         write_file(conf_path, json.dumps(conf))
@@ -276,10 +298,11 @@ class ImageRunTests(DockerCase):
                    if call["argv"][:3] == ["exec", "-i", name] and "apply" in call["argv"]]
         self.assertEqual(applies, [FIXTURE["hidden"], FIXTURE["reference"]])
         shell_runs = [argv for argv in argvs
-                      if argv[:2] == ["exec", name] and argv[2:4] == ["sh", "-c"]]
+                      if argv[:3] == ["exec", "-w", WORKDIR] and argv[3] == name
+                      and argv[4:6] == ["sh", "-c"]]
         self.assertEqual(len(shell_runs), 4)
         for argv in shell_runs:
-            self.assertTrue(argv[-1].startswith(f"cd {WORKDIR} && python3 -m unittest "), argv)
+            self.assertTrue(argv[6].startswith("python3 -m unittest "), argv)
         self.assert_removed(fake, name)
 
     def test_missing_image_is_an_error_and_leaves_no_container(self):
@@ -374,6 +397,80 @@ class ImageLifecycleTests(DockerCase):
         self.assertIn(f"KEPT: demo-1: container {name}", result.stdout.splitlines())
         self.assertEqual(fake.containers_left(), [name])
         self.assertFalse(any(argv[:1] == ["rm"] for argv in fake.argvs()))
+
+class ImageExecTests(DockerCase):
+    def test_test_cmd_with_semicolon_runs_entirely_in_workdir(self):
+        fake = self.make_fake(present=[IMAGE])
+        cmd = "true; python3 -m unittest {tests}"
+        result = self.validate(fake, [image_task("demo-1", test_cmd=cmd)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("VALID: demo-1", result.stdout.splitlines())
+        name = container_name(fake.argvs())
+        self.assertIn(["exec", "-w", WORKDIR, name, "sh", "-c",
+                       "true; python3 -m unittest " + shlex.quote(HIDDEN_ID)], fake.argvs())
+        self.assert_removed(fake, name)
+
+    def test_workdir_with_a_space_is_used_as_is(self):
+        fake = self.make_fake(present=[IMAGE], workdir="/my work")
+        result = self.validate(fake, [image_task("demo-1", workdir="/my work")])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("VALID: demo-1", result.stdout.splitlines())
+        name = container_name(fake.argvs())
+        self.assertIn(["exec", name, "git", "-C", "/my work", "checkout", "--quiet", "--detach",
+                       FIXTURE["base"]], fake.argvs())
+        self.assertIn(["exec", "-w", "/my work", name, "sh", "-c",
+                       "python3 -m unittest " + shlex.quote(HIDDEN_ID)], fake.argvs())
+        self.assert_removed(fake, name)
+
+    def test_present_image_is_not_pulled(self):
+        fake = self.make_fake(present=[IMAGE])
+        result = self.validate(fake, [image_task("demo-1")])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(argv[:1] == ["pull"] for argv in fake.argvs()), fake.argvs())
+
+    def test_absent_image_is_pulled_then_the_run_proceeds(self):
+        fake = self.make_fake(present=[], pull={IMAGE: "ok"})
+        result = self.validate(fake, [image_task("demo-1")])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("VALID: demo-1", result.stdout.splitlines())
+        argvs = fake.argvs()
+        self.assertEqual(argvs[:2], [["image", "inspect", IMAGE], ["pull", IMAGE]])
+        self.assert_removed(fake, container_name(argvs))
+
+    def test_container_start_conflict_is_an_error_and_nothing_is_removed(self):
+        fake = self.make_fake(present=[IMAGE], run="conflict")
+        result = self.validate(fake, [image_task("demo-1")])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ERROR: demo-1: container start failed: docker: Error response from "
+                      "daemon: Conflict. The container name is already in use",
+                      result.stdout.splitlines())
+        self.assertFalse(any(argv[:1] == ["rm"] for argv in fake.argvs()), fake.argvs())
+        self.assertEqual(fake.containers_left(), [])
+
+
+class ImageRemovalTests(DockerCase):
+    def test_hung_container_removal_prints_a_warning_and_the_verdict(self):
+        fake = self.make_fake(present=[IMAGE], rm="sleep")
+        started = time.monotonic()
+        result = self.validate(fake, [image_task("demo-1")], timeout=3)
+        self.assertLess(time.monotonic() - started, 120)
+        name = container_name(fake.argvs())
+        lines = result.stdout.splitlines()
+        self.assertIn("VALID: demo-1", lines)
+        self.assertIn(f"WARN: demo-1: container {name} not removed", lines)
+        self.assertIn("1 valid, 0 invalid, 0 errors", lines)
+        self.assertEqual(fake.argvs()[-1], ["rm", "-f", name])
+        self.assertEqual(fake.containers_left(), [name])
+
+    def test_failing_container_removal_prints_a_warning_and_the_verdict(self):
+        fake = self.make_fake(present=[IMAGE], rm="fail")
+        result = self.validate(fake, [image_task("demo-1")])
+        name = container_name(fake.argvs())
+        lines = result.stdout.splitlines()
+        self.assertIn("VALID: demo-1", lines)
+        self.assertIn(f"WARN: demo-1: container {name} not removed", lines)
+        self.assertEqual(fake.argvs()[-1], ["rm", "-f", name])
+        self.assertEqual(fake.containers_left(), [name])
 
 
 if __name__ == "__main__":
