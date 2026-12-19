@@ -115,3 +115,54 @@ def resolve_env(image, entry, workdir, test_cmd, default_test_cmd):
     else:
         chosen_cmd = default_test_cmd
     return env, chosen_cmd
+
+
+def _file_header(entry):
+    """The diff --git, ---, +++ lines for one FeatBench file entry, or None when it is malformed.
+
+    An added file gets "new file mode" so git apply accepts "--- /dev/null" under a git header.
+    """
+    filename = entry.get("filename")
+    if not isinstance(filename, str) or filename == "":
+        return None
+    status = entry.get("status")
+    previous = entry.get("previous_filename")
+    old = previous if status == "renamed" and isinstance(previous, str) and previous else filename
+    lines = [f"diff --git a/{old} b/{filename}"]
+    if status == "added":
+        lines.append("new file mode 100644")
+        lines.append("--- /dev/null")
+    else:
+        lines.append(f"--- a/{old}")
+    lines.append("+++ /dev/null" if status == "removed" else f"+++ b/{filename}")
+    return "\n".join(lines) + "\n"
+
+
+def file_diffs_to_patch(entries):
+    """Join FeatBench per-file diffs ({filename, status, patch, previous_filename?}) into one patch.
+
+    Entries are joined in array order. An entry whose patch starts with "diff --git" or "--- " is
+    used as is; other patches get the file header first. Entries without a patch string are left
+    out. A trailing newline is added when missing. Returns None when the value is not a list of
+    file diffs (not a list, an entry that is not an object, or a malformed filename).
+    """
+    if not isinstance(entries, list):
+        return None
+    pieces = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return None
+        patch = entry.get("patch")
+        if not isinstance(patch, str):
+            continue
+        if patch.startswith("diff --git") or patch.startswith("--- "):
+            text = patch
+        else:
+            header = _file_header(entry)
+            if header is None:
+                return None
+            text = header + patch
+        if text and not text.endswith("\n"):
+            text += "\n"
+        pieces.append(text)
+    return "".join(pieces)
