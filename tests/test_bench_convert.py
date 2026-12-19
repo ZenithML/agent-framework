@@ -218,13 +218,13 @@ class JsonlAdapterCliTests(TempDirTestCase):
         self.assertEqual(code, 1)
         self.assertEqual(lines, ["FAIL: task 2: line: not a JSON object", "Converted 2 tasks"])
 
-    def test_input_without_tasks_writes_empty_output_and_exits_1(self):
+    def test_input_without_tasks_writes_empty_output_and_exits_0(self):
         source = self.write(self.dir / "empty.jsonl", "\n\n")
         output = self.dir / "out.jsonl"
         code, lines = run_cli(["convert", "--adapter", "jsonl", "--input", str(source),
                                "--output", str(output)])
-        self.assertEqual(code, 1)
-        self.assertEqual(lines, ["FAIL: no tasks", "Converted 0 tasks"])
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, ["Converted 0 tasks"])
         self.assertEqual(output.read_text(encoding="utf-8"), "")
 
     def test_missing_input_exits_2_and_writes_nothing(self):
@@ -309,8 +309,7 @@ def convert(path, options):
         code, lines = run_cli(["convert", "--adapter", "skips", "--input", __file__,
                                "--output", str(self.dir / "out.jsonl")], adapters_dir=self.adapters)
         self.assertEqual(code, 1)
-        self.assertEqual(lines, ["SKIPPED: x1: bad", "FAIL: no tasks",
-                                 "Converted 0 tasks (1 skipped)"])
+        self.assertEqual(lines, ["SKIPPED: x1: bad", "Converted 0 tasks (1 skipped)"])
 
     def test_uncounted_skip_is_listed_but_does_not_fail(self):
         body = """
@@ -408,6 +407,192 @@ def convert(path, options):
                 adapters_dir=self.adapters)
         got = json.loads(json.loads(output.read_text(encoding="utf-8"))["prompt"])
         self.assertEqual(got, {"dataset": None, "env_map": {}, "test_cmd": None, "workdir": None})
+
+
+class ConvertExitAndOrderingTests(TempDirTestCase):
+    def convert_with(self, name, body, input_name="in.dat", extra_args=()):
+        self.add_adapter(f"{name}.py", fake_adapter(name, body))
+        source = self.write(self.dir / input_name, "ignored by the fake adapter\n")
+        output = self.dir / "out.jsonl"
+        code, lines = run_cli(["convert", "--adapter", name, "--input", str(source),
+                               "--output", str(output), *extra_args],
+                              adapters_dir=self.adapters)
+        return code, lines, output
+
+    def test_counted_skip_beside_a_valid_task_and_no_problems_exits_1(self):
+        body = """
+def convert(path, options):
+    return {"tasks": [dict(TASK)], "skipped": [
+        {"ref": "x1", "reason": "bad", "counts": True}]}
+"""
+        code, lines, _ = self.convert_with("counted", body)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, ["SKIPPED: x1: bad", "Converted 1 tasks (1 skipped)"])
+
+    def test_skip_without_counts_key_counts_by_default_and_exits_1(self):
+        body = """
+def convert(path, options):
+    return {"tasks": [dict(TASK)], "skipped": [{"ref": "x1", "reason": "bad"}]}
+"""
+        code, lines, _ = self.convert_with("default_counts", body)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, ["SKIPPED: x1: bad", "Converted 1 tasks (1 skipped)"])
+
+    def test_zero_tasks_with_only_uncounted_skips_exits_0_and_writes_empty_output(self):
+        body = """
+def convert(path, options):
+    return {"tasks": [], "skipped": [
+        {"ref": "x1", "reason": "processed is false", "counts": False}]}
+"""
+        code, lines, output = self.convert_with("none_kept", body)
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, ["SKIPPED: x1: processed is false",
+                                 "Converted 0 tasks (1 skipped)"])
+        self.assertEqual(output.read_text(encoding="utf-8"), "")
+
+    def test_problems_at_one_position_follow_story_one_table_order(self):
+        body = """
+from bench.taskfmt import Problem
+def convert(path, options):
+    task = dict(TASK, id="one")
+    del task["prompt"]
+    task["_line"] = 2
+    return {"tasks": [task], "skipped": [], "problems": [
+        Problem(2, "line 2", "test_cmd", "adapter test_cmd problem"),
+        Problem(2, "line 2", "repo", "adapter repo problem")]}
+"""
+        code, lines, _ = self.convert_with("tie", body)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, [
+            "INCOMPLETE: line 2: repo: adapter repo problem",
+            "INCOMPLETE: one: prompt: missing",
+            "INCOMPLETE: line 2: test_cmd: adapter test_cmd problem",
+            "Converted 1 tasks",
+        ])
+
+    def test_file_level_problem_without_position_sorts_before_positioned_problems(self):
+        body = """
+from bench.taskfmt import Problem
+def convert(path, options):
+    return {"tasks": [dict(TASK, test_cmd="pytest -q")], "skipped": [], "problems": [
+        Problem(None, "in.dat", None, "bad header")]}
+"""
+        code, lines, _ = self.convert_with("filelevel", body)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, [
+            "INCOMPLETE: in.dat: bad header",
+            "INCOMPLETE: demo-1: test_cmd: must be a string containing {tests}",
+            "Converted 1 tasks",
+        ])
+
+    def test_problem_without_ref_renders_reason_only(self):
+        body = """
+from bench.taskfmt import Problem
+def convert(path, options):
+    return {"tasks": [dict(TASK)], "skipped": [], "problems": [
+        Problem(None, None, "repo", "whole file is wrong")]}
+"""
+        code, lines, _ = self.convert_with("noref", body)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[0], "INCOMPLETE: whole file is wrong")
+
+    def test_problem_without_field_renders_ref_and_reason(self):
+        body = """
+from bench.taskfmt import Problem
+def convert(path, options):
+    return {"tasks": [dict(TASK)], "skipped": [], "problems": [
+        Problem(3, "demo-1", None, "the whole task is broken")]}
+"""
+        code, lines, _ = self.convert_with("nofield", body)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[0], "INCOMPLETE: demo-1: the whole task is broken")
+
+    def test_unwritable_output_exits_2_with_error(self):
+        source = self.write_jsonl("in.jsonl", [valid_task(id="a")])
+        output = self.dir / "missing-dir" / "out.jsonl"
+        code, lines = run_cli(["convert", "--adapter", "jsonl", "--input", str(source),
+                               "--output", str(output)])
+        self.assertEqual(code, 2)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("error: "), lines)
+        self.assertFalse(output.exists())
+
+    def test_non_utf8_input_exits_2_with_error_and_writes_nothing(self):
+        source = self.dir / "in.jsonl"
+        source.write_bytes(b'{"id": "\xff"}\n')
+        output = self.dir / "out.jsonl"
+        code, lines = run_cli(["convert", "--adapter", "jsonl", "--input", str(source),
+                               "--output", str(output)])
+        self.assertEqual(code, 2)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("error: "), lines)
+        self.assertFalse(output.exists())
+
+    def test_non_utf8_env_map_exits_2_with_error_and_writes_nothing(self):
+        source = self.write_jsonl("in.jsonl", [valid_task(id="a")])
+        env_map = self.dir / "env.json"
+        env_map.write_bytes(b'{"acme/\xff": {}}')
+        output = self.dir / "out.jsonl"
+        code, lines = run_cli(["convert", "--adapter", "jsonl", "--input", str(source),
+                               "--output", str(output), "--env-map", str(env_map)])
+        self.assertEqual(code, 2)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("error: "), lines)
+        self.assertFalse(output.exists())
+
+    def test_json_array_refs_use_original_positions_when_non_objects_are_dropped(self):
+        broken = valid_task()
+        del broken["id"]
+        del broken["prompt"]
+        source = self.write(self.dir / "in.json",
+                            json.dumps([valid_task(id="a"), 5, broken]))
+        code, lines = run_cli(["convert", "--adapter", "jsonl", "--input", str(source),
+                               "--output", str(self.dir / "out.jsonl")])
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, [
+            "FAIL: task 2: line: not a JSON object",
+            "FAIL: task 3: id: missing",
+            "FAIL: task 3: prompt: missing",
+            "Converted 2 tasks",
+        ])
+
+    def test_jsonl_refs_stay_line_numbers_when_a_blank_line_is_skipped(self):
+        broken = valid_task()
+        del broken["id"]
+        source = self.write(self.dir / "in.jsonl",
+                            "\n" + json.dumps(valid_task(id="a")) + "\n"
+                            + json.dumps(broken) + "\n")
+        code, lines = run_cli(["convert", "--adapter", "jsonl", "--input", str(source),
+                               "--output", str(self.dir / "out.jsonl")])
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[0], "FAIL: line 3: id: missing")
+
+
+class RegistryOrderingTests(TempDirTestCase):
+    def test_blank_name_and_blank_description_are_broken(self):
+        self.add_adapter("blank_name.py",
+                         "NAME = '   '\nDESCRIPTION = 'x'\ndef convert(p, o):\n    return {}\n")
+        self.add_adapter("blank_desc.py",
+                         "NAME = 'blank'\nDESCRIPTION = ''\ndef convert(p, o):\n    return {}\n")
+        adapters, broken = registry.discover(self.adapters)
+        self.assertEqual(adapters, [])
+        self.assertEqual(broken, [registry.Broken("blank_desc.py", "no DESCRIPTION"),
+                                  registry.Broken("blank_name.py", "no NAME")])
+
+    def test_several_broken_modules_are_listed_in_file_order(self):
+        self.add_adapter("e_ok.py", fake_adapter("ok", CONVERT_TASK))
+        self.add_adapter("d_anon.py", "DESCRIPTION = 'x'\ndef convert(p, o):\n    return {}\n")
+        self.add_adapter("c_quiet.py", "NAME = 'quiet'\ndef convert(p, o):\n    return {}\n")
+        self.add_adapter("b_boom.py", "raise ImportError('x')\n")
+        self.add_adapter("a_nobody.py", "NAME = 'nobody'\nDESCRIPTION = 'x'\n")
+        adapters, broken = registry.discover(self.adapters)
+        self.assertEqual([a.name for a in adapters], ["ok"])
+        self.assertEqual(broken, [
+            registry.Broken("a_nobody.py", "no convert"),
+            registry.Broken("b_boom.py", "import failed: ImportError: x"),
+            registry.Broken("c_quiet.py", "no DESCRIPTION"),
+            registry.Broken("d_anon.py", "no NAME"),
+        ])
 
 
 class EntryPointTests(unittest.TestCase):
