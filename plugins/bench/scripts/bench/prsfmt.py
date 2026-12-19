@@ -119,10 +119,10 @@ def write_text(path, text):
     """Write text to path through a temporary file in the same folder, so a failure leaves an existing
     file unchanged; parent folders are created."""
     folder = os.path.dirname(os.path.abspath(path))
-    os.makedirs(folder, exist_ok=True)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)  # as typed: "a/b/.." needs a/b to exist
     fd, temp = tempfile.mkstemp(dir=folder, prefix=".sdd-bench-", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace") as handle:
             handle.write(text)
         # mkstemp creates 0600; give the file the mode a plain open() would have.
         os.chmod(temp, 0o666 & ~_umask())
