@@ -119,8 +119,8 @@ task field)
 (`image_name` or `docker_image`), that image replaces `env.image` and the entry's `workdir` is kept,
 with `/testbed` as the workdir when the entry gives none.
 
-**Given** instances whose task still breaks a Story 1 rule after that (for example no `test_cmd`, an
-image without a workdir, an empty `FAIL_TO_PASS`, or an empty `patch`)
+**Given** instances whose task still breaks a Story 1 rule after that (for example no `test_cmd`, no
+`env`, an empty `FAIL_TO_PASS`, or an empty `patch`)
 **When** the conversion ends
 **Then** those tasks are still written, each problem is listed as `INCOMPLETE: <id>: <field>: <reason>`, and the
 command exits 1 so the gap cannot pass unnoticed; with no gaps it prints `Converted <n> tasks` and
@@ -141,8 +141,8 @@ nothing written; a bad instance is skipped and listed as
 **When** the user runs `sdd-bench convert --adapter featbench --input <file> --output <out>`
 **Then** each instance becomes one task with `id` = `instance_id`, `prompt_kind` `feature`, the
 per-file diffs joined in order into one unified diff each for `reference_patch` and `hidden_tests`,
-`test_cmd` = `python -m pytest -q {tests}` unless `--test-cmd <template>` is given, `env` =
-`{"image": <docker_image>, "workdir": <--workdir, default "/testbed">}`, `language` `python`,
+`test_cmd` from the env map entry, else `--test-cmd <template>`, else `python -m pytest -q {tests}`,
+`env` = `{"image": <docker_image>, "workdir": <env-map workdir, else --workdir, else "/testbed">}`, `language` `python`,
 `created_at`, and `source` = `{"adapter": "featbench", "dataset": "featbench@<version>"}`.
 
 **Given** an instance with no `docker_image`
