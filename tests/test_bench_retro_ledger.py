@@ -138,6 +138,22 @@ class ClassifyTests(unittest.TestCase):
         body = line(payload_text(ledger(entry("strict"), entry("fast"))))
         self.assertEqual(ledger_group.classify(body), "sdd-fast")
 
+    def test_last_profile_wins_even_when_unknown(self):
+        body = line(payload_text(ledger(entry("fast"), entry("experimental"))))
+        self.assertEqual(ledger_group.classify(body), "sdd")
+
+    def test_non_alphabet_character_in_payload_is_unreadable(self):
+        # Without validate=True, b64decode would drop the '!' and the rest would decode to valid JSON.
+        payload = payload_text(ledger(entry("fast")))
+        middle = len(payload) // 2
+        corrupted = payload[:middle] + "!" + payload[middle:]
+        self.assertEqual(ledger_group.classify(line(corrupted)), "ledger-unreadable")
+
+    def test_deeply_nested_payload_is_unreadable(self):
+        # json.loads raises RecursionError on this; it must not escape classify.
+        nested = base64.b64encode(b"[" * 100000).decode("ascii")
+        self.assertEqual(ledger_group.classify(line(nested)), "ledger-unreadable")
+
 
 if __name__ == "__main__":
     unittest.main()

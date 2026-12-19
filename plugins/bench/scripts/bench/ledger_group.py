@@ -31,7 +31,7 @@ def _decode(encoded):
     """The payload as a dict with a version 1 'e' list of objects, or None when unreadable."""
     try:
         payload = json.loads(base64.b64decode(encoded, validate=True).decode("utf-8"))
-    except (binascii.Error, ValueError):
+    except (binascii.Error, ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None
