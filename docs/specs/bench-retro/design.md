@@ -196,6 +196,8 @@ With a fake `gh` that prints canned JSON, `retro collect --repo o/r --out x.json
 
 - A pull request body that is `null` on GitHub is written as `""`.
 - A `merged_at` exactly at the window start is kept.
+- A pull request updated while collect pages through the list can appear on two pages; collect keeps
+  its first appearance, so the file never repeats a number (Story 1).
 - An escape origin with `pr: null` or a number not in the file is ignored.
 - `escapes.py` writes to stderr on success; only its exit code and stdout are used.
 - A title with `|` or a newline is escaped (`\|`, space) in the Markdown table.
