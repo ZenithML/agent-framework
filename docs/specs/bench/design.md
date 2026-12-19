@@ -184,8 +184,9 @@ mounted, so files the image installed inside `workdir` stay visible. Steps: `doc
 `docker run -d --name sdd-bench-<safe id>-<4 hex> --entrypoint sleep <image> infinity`. Inside the
 container (`docker exec`): `git -C <workdir> checkout --quiet --detach <base_commit>` (failure:
 ERROR `base_commit not found`); patches are applied with `docker exec -i <name> git -C <workdir>
-apply --whitespace=nowarn -` with the patch on stdin; test commands run as `docker exec <name> sh -c
-'cd <workdir> && <cmd>'`. Teardown is `docker rm -f <name>`, also on ERROR, timeout and Ctrl-C
+apply --whitespace=nowarn -` with the patch on stdin; test commands run as `docker exec -w <workdir> <name>
+sh -c <cmd>`, so the whole command, including any `;` parts, runs in `workdir` without shell quoting
+of the path. Teardown is `docker rm -f <name>`, also on ERROR, timeout and Ctrl-C
 (`try/finally`). `docker` missing from PATH is ERROR `docker not found`. `--keep` prints
 `KEPT: <id>: container <name>`. `repo` is not cloned for an image task.
 
@@ -343,7 +344,8 @@ A throwaway local git repo with a tiny Python module and a unittest test, packag
 - A `docker run` that exits non-zero is ERROR `container start failed: <first output line>`, and no
   `docker rm` is sent for a name the tool did not create.
 - A `docker rm -f` that hangs past `--timeout` is abandoned so the verdict still prints; the
-  container name is in the output for manual cleanup.
+  container name is printed as `WARN: <id>: container <name> not removed` for manual cleanup; a
+  `docker rm -f` that exits non-zero prints the same warning.
 - `created_at` is copied as given; `check` accepts it when it matches
   `^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$`, a regular
   expression rather than `datetime.fromisoformat`, so the result is the same on every Python 3.
