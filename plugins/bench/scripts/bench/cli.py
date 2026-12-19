@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from adapters import _common
-from bench import clock, ghcollect, prsfmt, registry, taskfmt, validate
+from bench import clock, followups, ghcollect, prsfmt, registry, retro, taskfmt, validate
 
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
@@ -182,13 +182,56 @@ def cmd_validate(args):
     return EXIT_OK if all_valid else EXIT_PROBLEMS
 
 
-def cmd_retro_report(path):
-    # T1: only loads the file; the Markdown and JSON reports arrive in T5.
+def _followup_counts(clone, escapes, fix_window, prs, now):
+    """(fixes, reverts) per pull request number: escapes.py in the clone, then the first-parent subjects."""
+    followups.check_work_tree(clone)
+    script = followups.find_escapes_script(escapes)
+    oldest = min(clock.parse_datetime(pr["merged_at"]) for pr in prs)
+    days = followups.escape_days(oldest, now)
+    numbers = {pr["number"] for pr in prs}
+    fixes = followups.followup_fixes(clone, script, days, fix_window, numbers)
+    reverts = followups.reverts(clone, followups.branch_of(clone), numbers)
+    return fixes, reverts
+
+
+def cmd_retro_report(args):
     try:
-        prsfmt.load(path)
+        now = clock.now()
+    except ValueError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    try:
+        obj = prsfmt.load(args.file)
     except prsfmt.PrsError as exc:
         print(f"error: {exc}")
         return EXIT_UNREADABLE
+    prs = obj["prs"]
+    clone = args.clone is not None
+    fixes = reverts = None
+    try:
+        if prs and clone:
+            fixes, reverts = _followup_counts(args.clone, args.escapes, args.fix_window, prs, now)
+    except followups.RetroError as exc:
+        print(f"error: {exc.message}")
+        return EXIT_UNREADABLE
+
+    owner, name = obj["repo"].split("/")
+    out = args.out or os.path.join("bench-results", f"retro-{owner}-{name}.md")
+    meta = {"repo": obj["repo"], "since": obj["since"], "collected_at": obj["collected_at"],
+            "fix_window": args.fix_window}
+    rows = retro.rows(prs, fixes, reverts)
+    try:
+        prsfmt.write_text(out, retro.render_markdown(meta, rows, clone))
+    except OSError as exc:
+        print(f"error: {out}: {exc.strerror or exc}")
+        return EXIT_UNREADABLE
+    if args.json:
+        try:
+            prsfmt.dump(args.json, retro.render_json(meta, rows, clone))
+        except OSError as exc:
+            print(f"error: {args.json}: {exc.strerror or exc}")
+            return EXIT_UNREADABLE
+    print(f"Wrote {out}")
     return EXIT_OK
 
 
@@ -268,6 +311,11 @@ def build_parser():
     retro_collect.add_argument("--no-ci", action="store_true")
     retro_report = retro_commands.add_parser("report", help="report on a sdd-bench/prs@1 file")
     retro_report.add_argument("file")
+    retro_report.add_argument("--clone")
+    retro_report.add_argument("--escapes")
+    retro_report.add_argument("--fix-window", type=_positive_int, default=14)
+    retro_report.add_argument("--out")
+    retro_report.add_argument("--json")
     return parser
 
 
@@ -290,5 +338,5 @@ def main(argv=None, adapters_dir=None):
     if args.command == "retro":
         if args.retro_command == "collect":
             return cmd_retro_collect(args)
-        return cmd_retro_report(args.file)
+        return cmd_retro_report(args)
     parser.error(f"unknown command: {args.command}")

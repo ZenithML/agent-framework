@@ -115,12 +115,12 @@ def _umask():
     return mask
 
 
-def dump(path, obj):
-    """Write obj as JSON with a final newline, replacing path atomically; parents are created."""
-    text = json.dumps(obj, indent=2) + "\n"  # fails before the file is touched
+def write_text(path, text):
+    """Write text to path through a temporary file in the same folder, so a failure leaves an existing
+    file unchanged; parent folders are created."""
     folder = os.path.dirname(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
-    fd, temp = tempfile.mkstemp(dir=folder, prefix=".prs-", suffix=".tmp")
+    fd, temp = tempfile.mkstemp(dir=folder, prefix=".sdd-bench-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
@@ -131,3 +131,8 @@ def dump(path, obj):
         if os.path.exists(temp):
             os.unlink(temp)
         raise
+
+
+def dump(path, obj):
+    """Write obj as JSON with a final newline, replacing path atomically; parents are created."""
+    write_text(path, json.dumps(obj, indent=2) + "\n")  # serialising fails before the file is touched

@@ -387,8 +387,9 @@ class RetroReportCliTests(unittest.TestCase):
         self.dir = Path(tmp.name)
 
     def run_cli(self, *args):
+        # cwd is the temp folder: a report with no --out writes bench-results/ under the cwd
         return subprocess.run([sys.executable, str(ENTRY), "retro", "report", *args],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, cwd=self.dir)
 
     def test_broken_file_names_the_first_problem(self):
         path = self.dir / "prs.json"

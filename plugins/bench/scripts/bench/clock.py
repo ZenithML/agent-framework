@@ -38,7 +38,8 @@ def now():
         return dt.datetime.now(dt.timezone.utc)
     parsed = parse_datetime(override)
     if parsed is None:
-        raise ValueError(f"{NOW_ENV} is not an ISO 8601 date-time with seconds and an offset: {override}")
+        raise ValueError(f"{NOW_ENV}: must be an ISO 8601 date-time with seconds and an offset: "
+                         f"{override}")
     return parsed
 
 
