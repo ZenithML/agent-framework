@@ -6,8 +6,9 @@ You can compare a plain agent with an agent that runs `/sdd:ship`. You can run b
 organization's own tasks, and on public datasets so the results can be compared with other
 projects. Every dataset goes into one task format, `sdd-bench/task@1`.
 
-This release covers the task format, the converters and `validate`. Running agents and scoring
-them come in later releases.
+This release covers the task format, the converters, `validate`, and a retro report over the
+merged pull requests of a GitHub repository. Running agents and scoring them come in later
+releases.
 
 ## Install
 
@@ -197,6 +198,183 @@ The report (`--report`) has this shape:
 
 Image tasks (`env.image`) run in a container. Local tasks (`env.setup`) clone `repo` into a new
 directory. The local repository is only read by `git clone`, so it is not changed.
+
+## Retro: merged pull requests
+
+A retro looks at the pull requests a repository has already merged, before you spend agent runs on
+a benchmark. It groups them by the workflow their body records: the run-ledger line that `/sdd:ship`
+writes (`<!-- sdd-ledger:v1:... -->`) names the profile that ran. For each group it reports the
+median time to merge, how many pull requests had red CI, and how many follow-up fixes and reverts
+came after them.
+
+It is observational. The groups did not get the same kind of work, so a difference between them is
+not caused by the workflow alone. Use the A/B runner for a fair comparison. Two commands do the work:
+`collect` reads GitHub into a file, and `report` reads that file. Only `collect` talks to the
+network, and only through `gh api`.
+
+### sdd-bench retro collect
+
+```
+sdd-bench retro collect --repo <owner/name> --out <file> [--since <days>] [--no-ci]
+```
+
+| Option | Does |
+|---|---|
+| `--repo` | the GitHub repository, as `owner/name` (required). Each part has letters, digits, `.`, `_` or `-` |
+| `--out` | the `sdd-bench/prs@1` file to write (required). Parent folders are created. An existing file is replaced |
+| `--since` | the window, in whole days. Default 90. It is a positive number. The window starts at now minus that many days |
+| `--no-ci` | make no commit or check-run requests. Every `ci_failed_commits` is written as `null` |
+
+Collect needs `gh` installed and logged in to GitHub. It lists the closed pull requests updated in
+the window, keeps the ones merged in the window, and reads each one's title, body, dates and sizes.
+Unless `--no-ci` is given, it also reads the commits of each pull request and their check runs. A
+commit counts as red when any of its check runs has the conclusion `failure` or `timed_out`.
+
+When it works, it prints `Collected <n> merged pull requests from <owner/name>`. Pull requests
+are written sorted by number.
+
+Errors:
+
+- `error: gh not found` when `gh` is not installed.
+- `error: gh api <path>: <first line of its error output>` when a `gh api` call fails.
+- A `--since` that is not a positive whole number, or a `--repo` not of the form above, is a usage
+  error. It is reported before any request is made.
+
+On any error, an existing `--out` file is left unchanged.
+
+Exit codes: 0 when the file is written. 2 for a usage error, a missing `gh`, or a failing `gh api`
+call.
+
+### sdd-bench retro report
+
+```
+sdd-bench retro report <file> [--clone <path>] [--escapes <path>] [--fix-window <days>] [--out <path>] [--json <path>]
+```
+
+| Option | Does |
+|---|---|
+| `<file>` | the `sdd-bench/prs@1` file that `collect` wrote (required) |
+| `--clone` | a local clone of the repository. It must be a git work tree. It adds the follow-up fixes and reverts (see below) |
+| `--escapes` | the path to the sdd plugin's `escapes.py`. Default: `sdd/scripts/escapes.py` in the same plugins folder as the bench plugin. Used only with `--clone` |
+| `--fix-window` | how many days after a merge a fix commit still counts as a follow-up. A positive whole number. Default 14 |
+| `--out` | the Markdown report to write. Default `bench-results/retro-<owner>-<name>.md`, in the current directory. Parent folders are created. An existing file is replaced |
+| `--json` | also write the JSON report, `sdd-bench/retro@1` (see below). Parent folders are created |
+
+It prints `Wrote <path>` when the report is written. It makes no network request.
+
+Follow-up fixes and reverts need `--clone`. The clone's `escapes.py` runs in the clone and traces each
+later `fix(...)` commit back to the pull request whose lines it changed. Then the first-parent subjects
+of the clone's main branch are read. A subject that starts `Revert "` counts against the pull request
+whose `(#N)` ends its quoted part, for example `Revert "feat: x (#12)" (#15)` counts against 12. Reverts
+are not limited to the fix window. `escapes.py` must be found beside the
+bench plugin, that is at `sdd/scripts/escapes.py` in the same plugins folder, or be given with
+`--escapes`. The `sdd` plugin's copy is used as it is; the bench plugin does not copy its logic.
+
+Without `--clone`, the follow-up and revert columns show `n/a` and the report says "Follow-up fixes
+and reverts need --clone."
+
+Follow-up fixes and reverts count only pull requests whose squash commit subject ends with `(#N)`.
+A repository that merges some other way shows 0 there, and the report says so.
+
+The Markdown report has, in order: the title `# Retro: <owner/name>`, a line `Window: <since> to
+<collected_at>. Fix window: <days> days.`, the sentence "Observational: the groups did not get the same
+kind of work, so differences are not caused by the workflow alone. Use the A/B runner for a fair
+comparison.", then either "Follow-up fixes and reverts count only pull requests whose squash commit
+subject ends with (#N)." (with `--clone`) or the sentence "Follow-up fixes and reverts need --clone."
+(without it), and then two tables.
+
+`## By workflow` has one row per group that has pull requests. The groups come in this order:
+`sdd-strict`, `sdd-standard`, `sdd-fast`, `sdd`, `none`, `ledger-unreadable`. The columns are:
+
+- `Workflow`: the group. `sdd` is a ledger with no profile or an unknown one. `none` has no ledger
+  line. `ledger-unreadable` has a ledger line that does not decode.
+- `PRs`: how many pull requests are in the group.
+- `Median hours to merge`: the median of the hours from creation to merge, one decimal.
+- `PRs with red CI`: the percent of the group's pull requests whose red-commit count is known. `n/a`
+  when no count is known, for example when `collect` used `--no-ci`.
+- `Median red commits`: the median number of commits with a red check run.
+- `PRs with a follow-up fix`: the percent of all the group's pull requests that a later fix commit
+  touched. `n/a` without `--clone`.
+- `Reverts`: the total number of reverts in the group. `n/a` without `--clone`.
+- `Median lines changed`: the median of additions plus deletions.
+
+Percents are whole numbers, rounded half up, written as `<count> (<p>%)` in the table. A median leaves
+out unknown values. With no known value the median is `n/a`.
+
+`## Pull requests` has one row per pull request, sorted by number, with the columns `PR` (`#N`),
+`Workflow`, `Hours to merge`, `Red commits`, `Follow-up fixes`, `Reverts`, `Lines changed` and `Title`.
+A `|` in a title is escaped.
+
+A file with no pull requests gives the title, the window and the observational sentence, then
+`No merged pull requests in the window.` It does not run `escapes.py` or git.
+
+Errors: a file that cannot be read, is not valid JSON, or whose top level is not an object is
+`error: <file>: <reason>`. A file that breaks a rule of `sdd-bench/prs@1` is `error: <file>: <field
+path>: <reason>`, for the first problem found. A `--clone` that is not a git work tree is
+`error: --clone <path>: not a git work tree`. A missing `escapes.py` is `error: escapes.py not found at
+<path>`. An `escapes.py` that fails is `error: escapes.py failed (exit <code>): <first line of its error
+output>`. The checks run in that order, and an error writes no report. A `--fix-window` that is not a
+positive whole number is a usage error.
+
+Exit codes: 0 when the report is written. 2 for a usage error, an unreadable or invalid file, or a
+clone or `escapes.py` that fails.
+
+### The sdd-bench/prs@1 file
+
+`sdd-bench/prs@1` is one JSON object. `collect` writes it, and another code host can write the same
+file to feed the report. The top level has these fields:
+
+| Field | Type | Rule |
+|---|---|---|
+| `schema` | string | exactly `sdd-bench/prs@1` |
+| `repo` | string | `owner/name`: two non-empty parts of letters, digits, `.`, `_` or `-` |
+| `since` | string | date-time: the start of the window |
+| `collected_at` | string | date-time |
+| `prs` | list of objects | may be empty |
+
+Each entry of `prs` has these fields:
+
+| Field | Type | Rule |
+|---|---|---|
+| `number` | integer | positive, unique in the file |
+| `title` | string | |
+| `body` | string | empty string when the pull request has no body |
+| `created_at` | string | date-time |
+| `merged_at` | string | date-time, not before `created_at` |
+| `commits` | integer | 0 or more |
+| `additions`, `deletions` | integer | 0 or more |
+| `ci_failed_commits` | integer or null | 0 to `commits`; null when not collected |
+
+A date-time is an ISO 8601 date-time with seconds and an offset, `Z` or `±HH:MM`, as GitHub returns
+them. All fields are required. A JSON boolean is not an integer. Unknown extra fields are kept and
+ignored, so a later version can add fields.
+
+The first problem found is reported as `error: <file>: <field path>: <reason>`, with paths such as
+`prs[3].merged_at`, counted from 0. The top-level fields are checked in table order, then each entry
+in list order, with its fields in table order.
+
+### The sdd-bench/retro@1 JSON
+
+`--json` writes one JSON object with `schema: "sdd-bench/retro@1"`. It has these keys:
+
+- `repo`, `since`, `collected_at`: strings, as in the `prs@1` file.
+- `fix_window`: an integer, the fix window in days.
+- `clone`: a boolean, true when `--clone` was given.
+- `groups`: a list, in table order, of objects with `group`, `prs`, `median_hours_to_merge`,
+  `prs_with_red_ci`, `prs_with_red_ci_known`, `median_red_commits`, `prs_with_followup_fix`, `reverts`
+  and `median_lines_changed`.
+- `prs`: a list, sorted by number, of objects with `number`, `group`, `hours_to_merge`, `red_commits`,
+  `followup_fixes`, `reverts`, `lines_changed` and `title`.
+
+Counts are integers. Medians and hours are numbers rounded to one decimal. An unknown value is `null`,
+for example the follow-up counts without `--clone`.
+
+### The clock: SDD_BENCH_NOW
+
+"Now" is the current UTC time. Set `SDD_BENCH_NOW` to an ISO 8601 date-time with seconds and an offset,
+such as `2026-12-19T12:00:00Z`, to use that time instead. `collect` uses it for the start of the
+window, and `report` uses it to work out the days it passes to `escapes.py`. A value that is not such
+a date-time is refused. Set it in tests to make the output the same every run.
 
 ## Environment and the env map
 

@@ -1,7 +1,7 @@
 {
   "name": "bench",
   "description": "Benchmark pipeline for coding agents: a sdd-bench/task@1 task format, adapters that convert public and organization datasets (SWE-bench, FeatBench, JSONL), and a validate step that checks each task's hidden tests fail before and pass after its reference patch.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": {
     "name": "zenithml"
   },
