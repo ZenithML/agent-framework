@@ -16,5 +16,7 @@ def convert(path, options):
             continue
         if entry.line:
             entry.obj["_line"] = entry.pos
+        else:
+            entry.obj["_task"] = entry.pos
         tasks.append(entry.obj)
     return {"tasks": tasks, "skipped": [], "problems": problems}

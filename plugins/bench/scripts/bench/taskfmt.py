@@ -124,14 +124,22 @@ def check_task(task, ref=None, pos=None):
 def check_tasks(tasks):
     """Check a list of task objects: every rule per task, plus duplicate ids across the list.
 
-    A task's position is its "_line" key when set (JSONL readers), else its 1-based list position.
+    A task's position is its "_line" key when set (JSONL readers, label "line N"), else its "_task"
+    key (JSON array readers, label "task N" by original array position), else its 1-based position
+    in tasks.
     """
     problems = []
     first_seen = {}
     for index, task in enumerate(tasks, 1):
-        has_line = "_line" in task
-        pos = task["_line"] if has_line else index
-        label = f"line {pos}" if has_line else f"task {pos}"
+        if "_line" in task:
+            pos = task["_line"]
+            label = f"line {pos}"
+        elif "_task" in task:
+            pos = task["_task"]
+            label = f"task {pos}"
+        else:
+            pos = index
+            label = f"task {pos}"
         ident = usable_id(task)
         found = check_task(task, ident if ident is not None else label, pos)
         if ident is not None:
@@ -176,8 +184,8 @@ def check_lines(path):
 
 
 def write_tasks(path, tasks):
-    """Write tasks as JSONL, one object per line, without the "_line" key."""
+    """Write tasks as JSONL, one object per line, without the private "_line" and "_task" keys."""
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         for task in tasks:
-            row = {key: value for key, value in task.items() if key != "_line"}
+            row = {key: value for key, value in task.items() if key not in ("_line", "_task")}
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")

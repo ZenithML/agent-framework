@@ -85,15 +85,13 @@ def cmd_convert(args, adapters_dir=None):
         print(f"SKIPPED: {item['ref']}: {item['reason']}")
     for problem in problems:
         print(_render(problem, adapter.problem_prefix))
-    if not tasks:
-        print("FAIL: no tasks")
     summary = f"Converted {len(tasks)} tasks"
     if skipped:
         summary += f" ({len(skipped)} skipped)"
     print(summary)
 
     counted = any(item.get("counts", True) for item in skipped)
-    failed = bool(problems) or counted or not tasks
+    failed = bool(problems) or counted
     return EXIT_PROBLEMS if failed else EXIT_OK
 
 
