@@ -49,13 +49,16 @@ def convert(path, options):
         if missing:
             skipped.append(_skip(ref, "missing " + ", ".join(missing)))
             continue
+        repo = instance["repo"]
+        if not isinstance(repo, str):
+            skipped.append(_skip(ref, "repo is not a string"))
+            continue
         lists = {key: _test_list(instance[key]) for key in LIST_FIELDS}
         bad = [key for key in LIST_FIELDS if lists[key] is None]
         if bad:
             skipped.append(_skip(ref, f"{bad[0]} is not a JSON list"))
             continue
 
-        repo = instance["repo"]
         mapped = _common.map_entry(env_map, repo, instance.get("version"))
         env, test_cmd = _common.resolve_env(_image(instance), mapped, options.get("workdir"),
                                             options.get("test_cmd"), DEFAULT_TEST_CMD)
@@ -63,7 +66,7 @@ def convert(path, options):
             "schema": taskfmt.SCHEMA,
             "id": instance["instance_id"],
             "source": {"adapter": NAME, "dataset": dataset},
-            "repo": f"https://github.com/{repo}.git" if isinstance(repo, str) else repo,
+            "repo": f"https://github.com/{repo}.git",
             "base_commit": instance["base_commit"],
             "prompt": instance["problem_statement"],
             "prompt_kind": "issue",

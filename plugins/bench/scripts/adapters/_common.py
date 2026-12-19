@@ -76,6 +76,10 @@ def load_env_map(path):
     for key, entry in data.items():
         if not isinstance(entry, dict):
             raise InputError(f"{path}: env map entry {key!r} must be a JSON object")
+        if "env" in entry and not isinstance(entry["env"], dict):
+            raise InputError(f"{path}: env map entry {key!r}: env must be a JSON object")
+        if "test_cmd" in entry and not isinstance(entry["test_cmd"], str):
+            raise InputError(f"{path}: env map entry {key!r}: test_cmd must be a string")
     return data
 
 
