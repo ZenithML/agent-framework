@@ -127,6 +127,7 @@ def collect(repo, since_dt, ci=True):
     prs = []
     for number in _merged_numbers(owner, name, since_dt):
         pr = _pull(owner, name, number)
-        pr["ci_failed_commits"] = _red_commits(owner, name, number) if ci else None
+        # a push between the two requests can list more commits than the pull request reported
+        pr["ci_failed_commits"] = min(_red_commits(owner, name, number), pr["commits"]) if ci else None
         prs.append(pr)
     return sorted(prs, key=lambda pr: pr["number"])
