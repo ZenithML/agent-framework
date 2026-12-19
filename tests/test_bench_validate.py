@@ -791,5 +791,36 @@ class TeardownInterruptTests(FixtureCase):
         self.assertEqual(os.listdir(self.workdir), [])
 
 
+class StartFailureTests(FixtureCase):
+    def test_non_executable_git_on_path_is_an_error_not_a_traceback(self):
+        bin_dir = os.path.join(self.tmp, "bin")
+        os.mkdir(bin_dir)
+        write_file(os.path.join(bin_dir, "git"), "#!/bin/sh\n")
+        os.chmod(os.path.join(bin_dir, "git"), 0o644)
+        env = dict(os.environ, PATH=bin_dir)
+        path = self.write([make_task("demo-1")])
+        r = run_validate(path, "--workdir", self.workdir, env=env)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertTrue(any(line.startswith("ERROR: demo-1: cannot start git: ") for line in lines),
+                        lines)
+
+    def test_run_process_names_a_non_executable_path_it_cannot_start(self):
+        target = os.path.join(self.tmp, "not-executable")
+        write_file(target, "#!/bin/sh\n")
+        os.chmod(target, 0o644)
+        with self.assertRaises(validate.WorkspaceError) as caught:
+            validate.run_process([target], cwd=self.tmp, timeout=5)
+        self.assertEqual(str(caught.exception),
+                         f"cannot start {target}: Permission denied")
+
+    def test_missing_executable_keeps_the_not_found_message(self):
+        missing = os.path.join(self.tmp, "no-such-binary")
+        with self.assertRaises(validate.WorkspaceError) as caught:
+            validate.run_process([missing], cwd=self.tmp, timeout=5)
+        self.assertEqual(str(caught.exception), f"{missing} not found")
+
+
 if __name__ == "__main__":
     unittest.main()

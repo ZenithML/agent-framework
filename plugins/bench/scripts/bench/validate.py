@@ -91,6 +91,8 @@ def run_process(argv, *, cwd, timeout, stdin_text=None):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     except FileNotFoundError:
         raise WorkspaceError(f"{argv[0]} not found")
+    except OSError as exc:
+        raise WorkspaceError(f"cannot start {argv[0]}: {exc.strerror or exc}")
     try:
         data = None if stdin_text is None else stdin_text.encode("utf-8", "surrogatepass")
         out, _ = proc.communicate(data, timeout=timeout)

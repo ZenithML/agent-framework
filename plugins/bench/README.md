@@ -51,6 +51,7 @@ Unknown extra fields are kept and not reported, so later releases can add fields
 `{tests}` is replaced with the test ids. Each id is shell-quoted and the ids are separated by
 spaces. The result runs with `sh -c` in the checkout, or in the image's `workdir`. Exit code 0
 means every test in that run passed. Any other code means at least one did not.
+Do not put quotes around `{tests}` in `test_cmd`: the ids are already quoted, and extra quotes turn several ids into one argument.
 
 Here is one valid task, shortened:
 
