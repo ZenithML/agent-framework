@@ -241,7 +241,12 @@ def cmd_retro_collect(args):
     except ValueError as exc:
         print(f"error: {exc}")
         return EXIT_UNREADABLE
-    since_dt = now - dt.timedelta(days=args.since)
+    try:
+        since_dt = now - dt.timedelta(days=args.since)
+        since_text, collected_text = clock.format_utc(since_dt), clock.format_utc(now)
+    except OverflowError:
+        print(f"error: --since {args.since}: the window is outside the dates 0001 to 9999")
+        return EXIT_UNREADABLE
     try:
         prs = ghcollect.collect(args.repo, since_dt, ci=not args.no_ci)
     except ghcollect.GhError as exc:
@@ -250,8 +255,8 @@ def cmd_retro_collect(args):
     obj = {
         "schema": prsfmt.SCHEMA,
         "repo": args.repo,
-        "since": clock.format_utc(since_dt),
-        "collected_at": clock.format_utc(now),
+        "since": since_text,
+        "collected_at": collected_text,
         "prs": prs,
     }
     try:
