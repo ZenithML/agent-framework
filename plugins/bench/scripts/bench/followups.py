@@ -130,7 +130,7 @@ def reverts(clone, branch, numbers):
         raise RetroError(f"git log failed (exit {result.returncode}): "
                          f"{_first_line(result.stderr)}")
     counts = {}
-    for subject in result.stdout.splitlines():
+    for subject in result.stdout.split("\n"):  # not splitlines(): U+2028 and U+0085 are not line ends
         pr = parse_revert(subject)
         if pr is not None and pr in numbers:
             counts[pr] = counts.get(pr, 0) + 1
