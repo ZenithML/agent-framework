@@ -1,6 +1,6 @@
 # Plugins
 
-This repository ships four Claude Code plugins. `.claude-plugin/marketplace.json` at the repo
+This repository ships five Claude Code plugins. `.claude-plugin/marketplace.json` at the repo
 root lists them all, so **the repository is itself the marketplace** (`sdd-harness`).
 
 ## sdd: the spec-driven pipeline
@@ -203,3 +203,21 @@ plugins/learn/
 The first pack, `soc-foundations`, teaches cyber resilience (SOC, SIEM, NDR) on synthetic,
 labelled logs. Detections are graded by running them: SQL directly in SQLite, Sigma rules
 after conversion with pySigma's SQLite backend.
+
+## bench: benchmarks for coding agents
+
+Benchmark a plain agent against `/sdd:ship` profiles on your organization's own tasks and on
+public datasets, with one task format for all of them. This release covers the format, the
+converters from SWE-bench-schema and FeatBench data, and `validate`, which checks that each
+task's hidden tests fail before and pass after its reference patch. Running agents and scoring
+come later. Opt-in: the flat installer does not copy it. See
+[`plugins/bench/README.md`](../plugins/bench/README.md).
+
+```
+plugins/bench/
+  .claude-plugin/plugin.json   — plugin manifest
+  README.md                     — the task format, every command, adapters, trust notes
+  scripts/sdd-bench             — the command (python3 standard library)
+  scripts/bench/                — task format, CLI, adapter registry, validate
+  scripts/adapters/             — jsonl, swebench, featbench (one module per format)
+```
