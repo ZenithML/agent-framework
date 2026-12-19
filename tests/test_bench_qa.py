@@ -140,6 +140,42 @@ class QaTests(unittest.TestCase):
         self.assertIn("--", argv)
         self.assertLess(argv.index("--"), argv.index("-q@host:path"))
 
+    def test_b2_validate_report_is_written_when_task_id_has_a_lone_surrogate(self):
+        repo, commit, diff = self.make_repo()
+        task = self.task(id="t1\ud800", repo=repo, base_commit=commit,
+                         reference_patch=diff.rstrip("\n"))
+        path = self.write("sur.jsonl", task)
+        report = os.path.join(self.dir, "r.json")
+        result = run_entry("validate", path, "--report", report)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        self.assertTrue(os.path.exists(report))
+        with open(report, encoding="utf-8") as handle:
+            parsed = json.loads(handle.read())
+        self.assertEqual(parsed["tasks"][0]["id"], "t1\ud800")
+
+    def test_b2_git_stdin_patch_with_a_lone_surrogate_does_not_crash_apply(self):
+        repo, commit, diff = self.make_repo()
+        marker = ("diff --git a/n.py b/n.py\nnew file mode 100644\n--- /dev/null\n+++ b/n.py\n"
+                  "@@ -0,0 +1 @@\n+# \ud800\n")
+        task = self.task(repo=repo, base_commit=commit, hidden_tests=marker,
+                         reference_patch=diff.rstrip("\n"))
+        path = self.write("sur_patch.jsonl", task)
+        result = run_entry("validate", path)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^(VALID|INVALID|ERROR): t1")
+
+    def test_b2_output_with_a_lone_surrogate_id_prints_under_strict_utf8_locale(self):
+        path = self.write("out_sur.jsonl", self.task(id="id\ud800", prompt=""))
+        env = dict(os.environ, LC_ALL="C.UTF-8")
+        env.pop("PYTHONIOENCODING", None)
+        result = subprocess.run([sys.executable, str(ENTRY), "check", path], env=env,
+                                capture_output=True, text=True, timeout=120)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("FAIL: id\\ud800: prompt", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
