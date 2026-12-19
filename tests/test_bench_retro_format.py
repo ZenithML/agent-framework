@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from bench import clock, prsfmt  # noqa: E402
 UTC = dt.timezone.utc
 DATE_REASON = "must be a date-time with seconds and an offset"
 INT_REASON = "must be a non-negative integer"
+REPO_REASON = "must be owner/name with letters, digits, '.', '_' or '-' on each side"
 
 
 def valid_pr(number=1, **overrides):
@@ -75,6 +77,18 @@ class ParseDatetimeTests(unittest.TestCase):
     def test_rejects_non_strings(self):
         self.assertIsNone(clock.parse_datetime(None))
         self.assertIsNone(clock.parse_datetime(5))
+
+    def test_rejects_out_of_range_offsets(self):
+        self.assertIsNone(clock.parse_datetime("2026-03-01T10:00:00+24:00"))
+        self.assertIsNone(clock.parse_datetime("2026-03-01T10:00:00+01:60"))
+
+    def test_rejects_out_of_range_clock_fields(self):
+        self.assertIsNone(clock.parse_datetime("2026-03-01T24:00:00Z"))
+        self.assertIsNone(clock.parse_datetime("2026-03-01T10:60:00Z"))
+        self.assertIsNone(clock.parse_datetime("2026-03-01T10:00:60Z"))
+
+    def test_rejects_fractional_seconds(self):
+        self.assertIsNone(clock.parse_datetime("2026-03-01T10:00:00.5Z"))
 
 
 class ClockTests(unittest.TestCase):
@@ -247,6 +261,67 @@ class LoadTests(unittest.TestCase):
     def test_number_is_checked_before_later_fields_of_the_same_entry(self):
         self.assert_entry_problem({"number": True, "title": 5}, "number", "must be a positive integer")
 
+    def test_repo_rejects_empty_owner_or_name_and_extra_parts(self):
+        for repo in ("/r", "o/", "o/r/extra", "o/r x"):
+            with self.subTest(repo=repo):
+                self.assert_problem(valid_file(repo=repo), f"repo: {REPO_REASON}")
+
+    def test_repo_rejects_non_string(self):
+        self.assert_problem(valid_file(repo=5), f"repo: {REPO_REASON}")
+
+    def test_repo_accepts_dots_underscores_and_dashes(self):
+        path = self.write(valid_file(repo="a.b_c-d/e.f"))
+        self.assertEqual(prsfmt.load(str(path))["repo"], "a.b_c-d/e.f")
+
+    def test_merged_at_is_compared_as_an_instant_across_offsets(self):
+        # 10:00+02:00 is 08:00Z, so 09:30Z is later and valid.
+        path = self.write(valid_file(prs=[valid_pr(created_at="2026-01-01T10:00:00+02:00",
+                                                   merged_at="2026-01-01T09:30:00Z")]))
+        prsfmt.load(str(path))
+
+    def test_merged_before_created_across_offsets_is_refused(self):
+        # 09:30+02:00 is 07:30Z, which is before 10:00Z.
+        self.assert_entry_problem({"created_at": "2026-01-01T10:00:00Z",
+                                   "merged_at": "2026-01-01T09:30:00+02:00"},
+                                  "merged_at", "must not be before created_at")
+
+    def test_ci_failed_commits_may_equal_commits(self):
+        path = self.write(valid_file(prs=[valid_pr(commits=2, ci_failed_commits=2)]))
+        prsfmt.load(str(path))
+
+    def test_ci_failed_commits_cannot_be_negative(self):
+        self.assert_entry_problem({"ci_failed_commits": -1}, "ci_failed_commits",
+                                  "must be null or an integer from 0 to commits")
+
+    def test_additions_and_deletions_cannot_be_booleans_or_floats(self):
+        self.assert_entry_problem({"additions": True}, "additions", INT_REASON)
+        self.assert_entry_problem({"deletions": True}, "deletions", INT_REASON)
+        self.assert_entry_problem({"additions": 1.0}, "additions", INT_REASON)
+
+    def test_top_level_order_reports_repo_before_since(self):
+        self.assert_problem(valid_file(repo="nope", since="2026-01-01"), f"repo: {REPO_REASON}")
+
+    def test_top_level_order_reports_collected_at_before_prs(self):
+        self.assert_problem(valid_file(collected_at=5, prs={}), f"collected_at: {DATE_REASON}")
+
+    def test_entry_order_reports_title_before_created_at(self):
+        self.assert_problem(valid_file(prs=[valid_pr(title=5, created_at="2026-03-01")]),
+                            "prs[0].title: must be a string")
+
+    def test_entry_order_reports_commits_before_ci_failed_commits(self):
+        self.assert_problem(valid_file(prs=[valid_pr(commits=-1, ci_failed_commits=5)]),
+                            f"prs[0].commits: {INT_REASON}")
+
+    def test_entry_order_reports_merged_at_before_commits(self):
+        self.assert_problem(valid_file(prs=[valid_pr(merged_at="2026-03-01", commits=-1)]),
+                            f"prs[0].merged_at: {DATE_REASON}")
+
+    def test_deeply_nested_json_is_refused_as_invalid_json(self):
+        path = self.write("[" * 100000 + "]" * 100000)
+        with self.assertRaises(prsfmt.PrsError) as ctx:
+            prsfmt.load(str(path))
+        self.assertTrue(str(ctx.exception).startswith(f"{path}: is not valid JSON: "))
+
 
 class DumpTests(unittest.TestCase):
     def setUp(self):
@@ -276,6 +351,26 @@ class DumpTests(unittest.TestCase):
         prsfmt.dump(str(path), valid_file(prs=[]))
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["prs"], [])
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["prs.json"])
+
+
+    def test_failed_replace_leaves_existing_file_and_no_temp_file(self):
+        path = self.dir / "prs.json"
+        path.write_text("old\n", encoding="utf-8")
+        with mock.patch("os.replace", side_effect=OSError("replace failed")):
+            with self.assertRaises(OSError):
+                prsfmt.dump(str(path), valid_file())
+        self.assertEqual(path.read_text(encoding="utf-8"), "old\n")
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["prs.json"])
+
+    def test_replaced_file_gets_umask_mode_not_0600(self):
+        path = self.dir / "prs.json"
+        path.write_text("old\n", encoding="utf-8")
+        previous = os.umask(0o022)
+        try:
+            prsfmt.dump(str(path), valid_file())
+        finally:
+            os.umask(previous)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o644)
 
 
 class RetroReportCliTests(unittest.TestCase):
@@ -313,6 +408,13 @@ class RetroReportCliTests(unittest.TestCase):
         result = self.run_cli(str(path))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("error", result.stdout)
+
+    def test_deeply_nested_json_exits_2(self):
+        path = self.dir / "prs.json"
+        path.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
+        result = self.run_cli(str(path))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertTrue(result.stdout.startswith(f"error: {path}: is not valid JSON: "))
 
 
 if __name__ == "__main__":

@@ -96,6 +96,8 @@ def load(path):
         obj = json.loads(text)
     except json.JSONDecodeError as exc:
         raise PrsError(f"{path}: is not valid JSON: {exc.msg}") from None
+    except RecursionError:
+        raise PrsError(f"{path}: is not valid JSON: nesting is too deep") from None
     if not isinstance(obj, dict):
         raise PrsError(f"{path}: top level must be a JSON object")
     problem = _first_problem(obj)
@@ -103,6 +105,12 @@ def load(path):
         field, reason = problem
         raise PrsError(f"{path}: {field}: {reason}")
     return obj
+
+
+def _umask():
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
 
 
 def dump(path, obj):
@@ -114,6 +122,8 @@ def dump(path, obj):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
+        # mkstemp creates 0600; give the file the mode a plain open() would have.
+        os.chmod(temp, 0o666 & ~_umask())
         os.replace(temp, path)
     except BaseException:
         if os.path.exists(temp):
