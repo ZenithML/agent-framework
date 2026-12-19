@@ -182,9 +182,73 @@ class LocalWorkspace(Workspace):
             shutil.rmtree(self.dir, ignore_errors=True)
 
 
+class DockerWorkspace(Workspace):
+    """Image tasks: the repository is inside the image at workdir. Every command runs through
+    docker exec in a container started from the image and removed at teardown."""
+
+    def __init__(self, task, root, timeout, keep):
+        super().__init__(task, root, timeout, keep)
+        self.image = task["env"]["image"]
+        self.workdir = task["env"]["workdir"]
+        self.name = None
+
+    def _docker(self, args, stdin_text=None):
+        return run_process(["docker", *args], cwd=self.root, timeout=self.timeout,
+                           stdin_text=stdin_text)
+
+    def _exec(self, argv, stdin_text=None):
+        flags = ["-i"] if stdin_text is not None else []
+        return self._docker(["exec", *flags, self.name, *argv], stdin_text=stdin_text)
+
+    def prepare(self):
+        code, _ = self._docker(["image", "inspect", self.image])
+        if code != 0:
+            code, _ = self._docker(["pull", self.image])
+            if code != 0:
+                raise WorkspaceError("image unavailable")
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", self.task["id"])
+        # set before the run so that an interrupted start is still removed; cleared when docker
+        # refused, because then the name may belong to another run's container
+        self.name = f"sdd-bench-{safe}-{secrets.token_hex(2)}"
+        code, out = self._docker(["run", "-d", "--name", self.name, "--entrypoint", "sleep",
+                                  self.image, "infinity"])
+        if code != 0:
+            self.name = None
+            line = _first_line(out)
+            raise WorkspaceError(f"container start failed: {line}" if line
+                                 else "container start failed")
+        code, _ = self._exec(["git", "-C", self.workdir, "checkout", "--quiet", "--detach",
+                              self.task["base_commit"]])
+        if code != 0:
+            raise WorkspaceError("base_commit not found")
+
+    def apply(self, patch, label):
+        code, _ = self._exec(["git", "-C", self.workdir, "apply", "--whitespace=nowarn", "-"],
+                             stdin_text=patch)
+        if code != 0:
+            raise WorkspaceError(f"{label} does not apply")
+
+    def run(self, command):
+        return self._exec(["sh", "-c", f"cd {shlex.quote(self.workdir)} && {command}"])
+
+    def teardown(self):
+        if self.name is None:
+            return
+        if self.keep:
+            self.kept = f"container {self.name}"
+            return
+        try:
+            run_process(["docker", "rm", "-f", self.name], cwd=self.root, timeout=self.timeout)
+        except (TimedOut, WorkspaceError):
+            # a removal that hangs is abandoned so the verdict still prints; the timeout
+            # already killed the docker client
+            pass
+        self.name = None
+
+
 def make_workspace(task, root, timeout, keep):
     if "image" in task.get("env", {}):
-        raise WorkspaceError("docker workspace not implemented")
+        return DockerWorkspace(task, root, timeout, keep)
     return LocalWorkspace(task, root, timeout, keep)
 
 
