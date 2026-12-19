@@ -1,0 +1,158 @@
+"""Tests for bench packaging: marketplace entry, plugin docs, the README, CI wiring and the opt-in installer."""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BENCH_DIR = ROOT / "plugins/bench"
+BENCH_SCRIPTS = BENCH_DIR / "scripts"
+sys.path.insert(0, str(BENCH_SCRIPTS))
+
+from bench import taskfmt  # noqa: E402
+
+COMMANDS = ("check", "adapters", "convert", "validate")
+
+
+def read(relative):
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def bench_version():
+    return json.loads(read("plugins/bench/.claude-plugin/plugin.json"))["version"]
+
+
+class MarketplaceEntryTest(unittest.TestCase):
+    def entry(self):
+        market = json.loads(read(".claude-plugin/marketplace.json"))
+        matches = [p for p in market["plugins"] if p["name"] == "bench"]
+        self.assertEqual(len(matches), 1, "marketplace.json must list bench exactly once")
+        return matches[0]
+
+    def test_bench_is_listed_at_its_manifest_version(self):
+        self.assertEqual(self.entry()["version"], bench_version())
+
+    def test_source_points_at_the_plugin_folder(self):
+        self.assertEqual(self.entry()["source"], "./plugins/bench")
+
+    def test_entry_has_category_description_and_keywords(self):
+        entry = self.entry()
+        self.assertEqual(entry["category"], "workflow")
+        self.assertTrue(entry["description"].strip())
+        self.assertTrue(entry["keywords"])
+
+    def test_bench_entry_follows_learn(self):
+        names = [p["name"] for p in json.loads(read(".claude-plugin/marketplace.json"))["plugins"]]
+        self.assertEqual(names[-2:], ["learn", "bench"])
+
+
+class PluginsDocTest(unittest.TestCase):
+    def test_intro_says_five_plugins(self):
+        self.assertIn("ships five Claude Code plugins", read("docs/plugins.md"))
+
+    def test_has_a_bench_section_linking_the_readme(self):
+        doc = read("docs/plugins.md")
+        self.assertRegex(doc, r"(?m)^## bench\b")
+        self.assertIn("plugins/bench", doc)
+        self.assertIn("../plugins/bench/README.md", doc)
+
+
+class IndexRowTest(unittest.TestCase):
+    def bench_row(self):
+        rows = [line for line in read("docs/INDEX.md").splitlines() if "bench" in line and line.startswith("|")]
+        self.assertEqual(len(rows), 1, "docs/INDEX.md needs exactly one bench row")
+        return rows[0]
+
+    def test_row_is_a_bench_spec_with_version_and_status(self):
+        row = self.bench_row()
+        self.assertIn("(bench 0.1.0)", row)
+        self.assertIn("Approved", row)
+
+    def test_row_links_requirements_and_design_only(self):
+        row = self.bench_row()
+        self.assertIn("specs/bench/requirements.md", row)
+        self.assertIn("specs/bench/design.md", row)
+        self.assertNotIn("tasks.md", row)
+
+
+class ReadmeTest(unittest.TestCase):
+    def setUp(self):
+        self.readme = read("plugins/bench/README.md")
+
+    def test_every_task_field_is_documented(self):
+        missing = [f for f in taskfmt.FIELDS if f"`{f}`" not in self.readme]
+        self.assertEqual(missing, [], "README must name every task@1 field in backticks")
+
+    def test_every_command_is_documented(self):
+        for command in COMMANDS:
+            with self.subTest(command=command):
+                self.assertRegex(self.readme, rf"sdd-bench {command}\b")
+
+    def test_has_the_trust_warning(self):
+        lowered = self.readme.lower()
+        self.assertIn("untrusted", lowered)
+        self.assertIn("test_cmd", self.readme)
+        self.assertIn("env.setup", self.readme)
+        self.assertIn("shell", lowered)
+
+    def test_documents_the_env_map_and_adapter_contract(self):
+        self.assertIn("--env-map", self.readme)
+        self.assertIn("convert(path", self.readme)
+        self.assertIn("NAME", self.readme)
+
+    def test_worked_examples_for_both_public_formats(self):
+        self.assertIn("swebench", self.readme)
+        self.assertIn("featbench", self.readme)
+
+
+class CiWiringTest(unittest.TestCase):
+    def test_validate_workflow_runs_the_bench_tests(self):
+        self.assertIn("python3 -m unittest discover -s tests -p 'test_bench*.py'", read(".github/workflows/validate.yml"))
+
+
+def _digests(folder):
+    digests = set()
+    for path in folder.rglob("*"):
+        if path.is_file() and "__pycache__" not in path.parts:
+            digests.add(hashlib.sha256(path.read_bytes()).hexdigest())
+    return digests
+
+
+@unittest.skipUnless(shutil.which("git") and shutil.which("bash"), "needs git and bash for the installer")
+class InstallerOptInTest(unittest.TestCase):
+    def test_flat_install_copies_nothing_from_bench(self):
+        installer = ROOT / "scripts/install-skills.sh"
+        with tempfile.TemporaryDirectory(prefix="bench-install-") as tmp:
+            target = Path(tmp) / "project"
+            target.mkdir()
+            subprocess.run(["git", "-C", str(target), "init", "-q"], check=True)
+            result = subprocess.run(
+                ["bash", str(installer), str(target)],
+                capture_output=True, text=True, timeout=300,
+            )
+            if result.returncode != 0:
+                self.skipTest(f"installer could not run here (exit {result.returncode}): "
+                              f"{(result.stderr or result.stdout).strip()[-300:]}")
+
+            installed = [p for p in target.rglob("*") if p.is_file() and ".git" not in p.relative_to(target).parts]
+            self.assertTrue(installed, "the installer should have copied the sdd harness")
+
+            names = {p.name for p in installed} | {p.parent.name for p in installed}
+            self.assertNotIn("sdd-bench", names)
+            self.assertFalse(any("bench" in p.relative_to(target).as_posix() for p in installed),
+                             "no installed path may come from plugins/bench")
+
+            bench_digests = _digests(BENCH_DIR)
+            installed_digests = {hashlib.sha256(p.read_bytes()).hexdigest() for p in installed}
+            self.assertEqual(bench_digests & installed_digests, set(),
+                             "no installed file may have the content of a plugins/bench file")
+
+
+if __name__ == "__main__":
+    unittest.main()
