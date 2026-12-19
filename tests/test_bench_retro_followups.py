@@ -123,6 +123,22 @@ class FollowupCountTests(TempCase):
         stub = make_stub(self.tmp, stdout=json.dumps(report))
         self.assertEqual(followups.followup_fixes(str(self.clone), stub, 3, 14, {1}), {1: 1})
 
+    def test_malformed_escapes_and_origins_are_skipped(self):
+        report = {"version": 1, "escapes": [
+            "not an escape",
+            {"sha": "b"},
+            {"sha": "c", "origins": "pr 1"},
+            {"sha": "d", "origins": [5, "x"]},
+            {"sha": "a", "origins": [{"pr": 1}]},
+        ]}
+        stub = make_stub(self.tmp, stdout=json.dumps(report))
+        self.assertEqual(followups.followup_fixes(str(self.clone), stub, 3, 14, {1}), {1: 1})
+
+    def test_boolean_pr_is_not_counted_as_pr_one(self):
+        report = {"version": 1, "escapes": [{"sha": "a", "origins": [{"pr": True}]}]}
+        stub = make_stub(self.tmp, stdout=json.dumps(report))
+        self.assertEqual(followups.followup_fixes(str(self.clone), stub, 3, 14, {1}), {})
+
     def test_passes_json_since_max_age_and_an_out_path_outside_the_clone(self):
         record = self.tmp / "argv.json"
         stub = make_stub(self.tmp, stdout='{"escapes": []}', record=record)
@@ -223,6 +239,20 @@ class BranchOfTests(TempCase):
         (clone / ".claude" / "sdd").mkdir(parents=True)
         (clone / ".claude" / "sdd" / "config.json").write_text("{not json", encoding="utf-8")
         self.assertEqual(followups.branch_of(str(clone)), "main")
+
+    def test_malformed_config_defaults_to_main(self):
+        cases = {
+            "config is a JSON list": "[]",
+            "branching is not an object": json.dumps({"branching": "trunk"}),
+            "mainBranch is empty": json.dumps({"branching": {"mainBranch": ""}}),
+            "mainBranch is not a string": json.dumps({"branching": {"mainBranch": 5}}),
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                clone = self.tmp / label.replace(" ", "-")
+                (clone / ".claude" / "sdd").mkdir(parents=True)
+                (clone / ".claude" / "sdd" / "config.json").write_text(text, encoding="utf-8")
+                self.assertEqual(followups.branch_of(str(clone)), "main")
 
 
 class EscapeDaysTests(unittest.TestCase):
