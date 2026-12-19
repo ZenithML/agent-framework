@@ -1,7 +1,7 @@
 """Rows, group summaries and the Markdown and JSON reports of `sdd-bench retro report` (requirements
 Story 5). Rounding is ROUND_HALF_UP; medians are taken on unrounded values and rounded afterwards."""
 import re
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Context, Decimal
 
 from bench import clock, ledger_group
 
@@ -19,11 +19,12 @@ GROUP_HEADERS = ("Workflow", "PRs", "Median hours to merge", "PRs with red CI", 
 PR_HEADERS = ("PR", "Workflow", "Hours to merge", "Red commits", "Follow-up fixes", "Reverts",
               "Lines changed", "Title")
 _ONE_DP = Decimal("0.1")
+_WIDE = Context(prec=5000)  # the default 28 digits cannot quantize a line count over 10**27
 _NEWLINES = re.compile(r"\r\n|\r|\n")
 
 
 def _round1(value):
-    return value.quantize(_ONE_DP, rounding=ROUND_HALF_UP)
+    return value.quantize(_ONE_DP, rounding=ROUND_HALF_UP, context=_WIDE)
 
 
 def median(values):
