@@ -1,7 +1,11 @@
 """Validate tasks: run conditions C1-C4 in a fresh workspace per task.
 
-LocalWorkspace clones the task's repo and prepares env.setup. Every subprocess runs in its own
-session so that a timeout or Ctrl-C kills its whole process group, grandchildren included.
+Two workspaces exist. LocalWorkspace clones the task's repo and prepares env.setup, and runs
+commands in the clone. DockerWorkspace starts a container from env.image, where the repository
+already sits at env.workdir; patches and commands go through docker exec, test commands with
+-w workdir, and the container is removed at teardown (a removal that fails or hangs is reported as
+a WARN line). Every subprocess runs in its own session so that a timeout or Ctrl-C kills its whole
+process group, grandchildren included.
 """
 import os
 import re
@@ -110,7 +114,10 @@ def _new_dir(root, task_id):
 
 
 class Workspace:
-    """Where a task's conditions run. LocalWorkspace here; DockerWorkspace comes with image tasks."""
+    """Where a task's conditions run: LocalWorkspace (a clone) or DockerWorkspace (a container).
+
+    After teardown, leftover holds the name of a container that could not be removed.
+    """
 
     def __init__(self, task, root, timeout, keep):
         self.task = task
@@ -118,6 +125,7 @@ class Workspace:
         self.timeout = timeout
         self.keep = keep
         self.kept = None
+        self.leftover = None
 
     def prepare(self):
         raise NotImplementedError
@@ -196,8 +204,10 @@ class DockerWorkspace(Workspace):
         return run_process(["docker", *args], cwd=self.root, timeout=self.timeout,
                            stdin_text=stdin_text)
 
-    def _exec(self, argv, stdin_text=None):
+    def _exec(self, argv, stdin_text=None, workdir=None):
         flags = ["-i"] if stdin_text is not None else []
+        if workdir is not None:
+            flags += ["-w", workdir]
         return self._docker(["exec", *flags, self.name, *argv], stdin_text=stdin_text)
 
     def prepare(self):
@@ -229,7 +239,7 @@ class DockerWorkspace(Workspace):
             raise WorkspaceError(f"{label} does not apply")
 
     def run(self, command):
-        return self._exec(["sh", "-c", f"cd {shlex.quote(self.workdir)} && {command}"])
+        return self._exec(["sh", "-c", command], workdir=self.workdir)
 
     def teardown(self):
         if self.name is None:
@@ -238,11 +248,14 @@ class DockerWorkspace(Workspace):
             self.kept = f"container {self.name}"
             return
         try:
-            run_process(["docker", "rm", "-f", self.name], cwd=self.root, timeout=self.timeout)
+            code, _ = run_process(["docker", "rm", "-f", self.name], cwd=self.root,
+                                  timeout=self.timeout)
         except (TimedOut, WorkspaceError):
             # a removal that hangs is abandoned so the verdict still prints; the timeout
             # already killed the docker client
-            pass
+            code = 1
+        if code != 0:
+            self.leftover = self.name
         self.name = None
 
 
@@ -262,6 +275,7 @@ class Verdict:
         self.seconds = 0.0
         self.kept = None
         self.interrupted = False
+        self.warnings = []
 
     @property
     def verdict(self):
@@ -286,6 +300,7 @@ class Verdict:
                 else:
                     out.append(f"INVALID: {self.id}: {cond}")
                 out.extend(self.outputs.get(cond, "").splitlines()[-TAIL_LINES:])
+        out.extend(self.warnings)
         if self.kept:
             out.append(f"KEPT: {self.id}: {self.kept}")
         return out
@@ -396,6 +411,9 @@ def run_task(task, root, timeout, keep):
             if finish_teardown(ws.teardown):
                 verdict.interrupted = True
             verdict.kept = ws.kept
+            if ws.leftover is not None:
+                verdict.warnings.append(
+                    f"WARN: {verdict.id}: container {ws.leftover} not removed")
         # a task that ran always reports a positive time, even when it failed at once
         verdict.seconds = max(round(time.monotonic() - started, 3), 0.001)
     return verdict
