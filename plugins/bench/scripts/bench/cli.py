@@ -43,7 +43,8 @@ def build_parser():
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if args.command == "check":
         return cmd_check(args.file)
-    return EXIT_UNREADABLE
+    parser.error(f"unknown command: {args.command}")
