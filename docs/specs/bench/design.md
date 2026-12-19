@@ -303,16 +303,37 @@ apply --whitespace=nowarn -` with the patch on stdin; test commands run as `dock
 | Unknown task id exits 2; Repeated task id runs once; Missing workdir exits 2; Default timeout is 1800 seconds | cli.py | Story 6 options |
 | The plugin is opt-in and listed | plugin.json, marketplace.json, README.md, docs/plugins.md | G5, Constraints |
 
-### QA Scenarios
+## QA Scenarios
 
-Run from the repository root with `plugins/bench/scripts/sdd-bench`:
-- `sdd-bench adapters` lists `featbench`, `jsonl` and `swebench` with a description each.
-- A hand-written task file with a missing `prompt` and a bad `env` makes `sdd-bench check` print a FAIL line naming each field and exit 1; fixing them makes it print `OK: 1 tasks` and exit 0.
-- A small SWE-bench-style JSONL (two instances, string-encoded test lists, one repo covered by an env map and one not) converts with `--adapter swebench`: one INCOMPLETE line for the unmapped instance, exit 1, and the output file has two tasks.
-- A small FeatBench-style JSON array (one processed instance, one `processed: false`) converts with `--adapter featbench`: one task written, one SKIPPED line, exit 0.
-- A throwaway local git repo with a tiny Python module and a unittest test, packaged as one task whose hidden test fails before and passes after the reference patch, validates `VALID` with exit 0; editing the task so the reference patch is empty-effect (still a diff, but not fixing the test) gives `INVALID: <id>: C3` and exit 1; the local repo's `git status` is unchanged afterwards.
-- `plugins/bench/README.md` documents every Story 1 field and every command, `.claude-plugin/marketplace.json` lists `bench` at the version in its `plugin.json`, `docs/plugins.md` lists the plugin, and installing the sdd harness into a scratch directory with `scripts/install-skills.sh` copies nothing from `plugins/bench`.
-- `validate --report r.json` writes a JSON file whose tasks have `id`, `verdict`, `conditions` with C1-C4, and `seconds`.
+Run from the repository root with `plugins/bench/scripts/sdd-bench`.
+
+### Adapters are listed
+
+`sdd-bench adapters` lists `featbench`, `jsonl` and `swebench`, each with a one-line description, and exits 0.
+
+### Check reports a broken hand-written task
+
+A hand-written task file with a missing `prompt` and an `env` holding both forms makes `sdd-bench check` print a FAIL line naming each field and exit 1; fixing both makes it print `OK: 1 tasks` and exit 0. A path that does not exist prints `error:` and exits 2.
+
+### SWE-bench sample converts with one incomplete
+
+A small SWE-bench-style JSONL (two instances, string-encoded test lists, one repo covered by an env map and one not) converts with `--adapter swebench`: one INCOMPLETE line for the unmapped instance, exit 1, and the output file has two tasks; the mapped one passes `sdd-bench check` on its own.
+
+### FeatBench sample converts with one skipped
+
+A small FeatBench-style JSON array (one processed instance with per-file diffs and a docker image, one `processed: false`) converts with `--adapter featbench`: one task written, one SKIPPED line, exit 0; the task's `reference_patch` applies with `git apply --check` to a repo holding the original files.
+
+### Local task validates and the repo is untouched
+
+A throwaway local git repo with a tiny Python module and a unittest test, packaged as one task whose hidden test fails before and passes after the reference patch, validates `VALID` with exit 0; a second task whose reference patch does not fix the test gives `INVALID: <id>: C3` and exit 1; the local repo's `git status` and `HEAD` are unchanged afterwards.
+
+### Validate writes the report
+
+`validate --report r.json` writes a JSON file whose tasks have `id`, `verdict`, `conditions` with C1-C4, `failing_fail_to_pass`, `error` and `seconds`.
+
+### Plugin is packaged as opt-in
+
+`plugins/bench/README.md` documents every task@1 field and every command, `.claude-plugin/marketplace.json` lists `bench` at the version in its `plugin.json`, `docs/plugins.md` lists the plugin, and installing the sdd harness into a scratch directory with `scripts/install-skills.sh` copies nothing from `plugins/bench`.
 
 ## Edge Cases & Error Handling
 
