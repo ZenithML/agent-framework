@@ -318,7 +318,7 @@ A hand-written task file with a missing `prompt` and an `env` holding both forms
 
 ### SWE-bench sample converts with one incomplete
 
-A small SWE-bench-style JSONL (two instances, string-encoded test lists, one repo covered by an env map and one not) converts with `--adapter swebench`: one INCOMPLETE line for the unmapped instance, exit 1, and the output file has two tasks; the mapped one passes `sdd-bench check` on its own.
+A small SWE-bench-style JSONL (two instances, string-encoded test lists, one repo covered by an env map and one not) converts with `--adapter swebench`: INCOMPLETE lines (one per missing field) for the unmapped instance only, exit 1, and the output file has two tasks; the mapped one passes `sdd-bench check` on its own.
 
 ### FeatBench sample converts with one skipped
 
