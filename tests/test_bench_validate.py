@@ -498,7 +498,8 @@ class ValidateRunTests(FixtureCase):
         for entry in multi:
             joined = sum(len(shlex.quote(arg)) for arg in entry) + len(entry) - 1
             self.assertLess(joined, validate.CHUNK_LIMIT)
-        self.assertEqual(sorted(arg for entry in multi for arg in entry), sorted(ids))
+        # C2 runs the list at base and C4 runs it again after the reference patch
+        self.assertEqual(sorted(arg for entry in multi for arg in entry), sorted(ids * 2))
         with open(report, encoding="utf-8") as handle:
             (entry,) = json.load(handle)["tasks"]
         self.assertEqual(entry["conditions"]["C2"], "pass")

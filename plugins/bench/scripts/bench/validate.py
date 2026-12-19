@@ -1,0 +1,320 @@
+"""Validate tasks: run conditions C1-C4 in a fresh workspace per task.
+
+LocalWorkspace clones the task's repo and prepares env.setup. Every subprocess runs in its own
+session so that a timeout or Ctrl-C kills its whole process group, grandchildren included.
+"""
+import os
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import time
+
+CONDITIONS = ("C1", "C2", "C3", "C4")
+CHUNK_LIMIT = 100000
+TAIL_LINES = 20
+TESTS = "{tests}"
+_SCP_LIKE = re.compile(r"^[A-Za-z0-9._-]+@[^/]+:")
+_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+
+
+class WorkspaceError(Exception):
+    """The environment cannot be prepared; the reason is shown after ERROR:."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class TimedOut(Exception):
+    """A subprocess ran past --timeout; its process group has been killed."""
+
+
+def resolve_repo(repo, base_dir):
+    """A relative local repo is taken from the task file's directory; URLs, absolute paths and
+    scp-style remotes are returned unchanged."""
+    if "://" in repo or os.path.isabs(repo) or _SCP_LIKE.match(repo):
+        return repo
+    return os.path.normpath(os.path.join(base_dir, repo))
+
+
+def chunk_ids(ids):
+    """Shell-quote each id and group the words into strings under CHUNK_LIMIT characters.
+
+    A single id longer than the limit gets a chunk of its own.
+    """
+    chunks, current, size = [], [], 0
+    for ident in ids:
+        quoted = shlex.quote(ident)
+        added = len(quoted) + (1 if current else 0)
+        if current and size + added >= CHUNK_LIMIT:
+            chunks.append(" ".join(current))
+            current, size = [], 0
+            added = len(quoted)
+        current.append(quoted)
+        size += added
+    if current:
+        chunks.append(" ".join(current))
+    return chunks
+
+
+def _kill_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+    if proc.stdout is not None:
+        proc.stdout.close()
+
+
+def run_process(argv, *, cwd, timeout, stdin_text=None):
+    """Run argv in its own session. Return (exit code, combined output).
+
+    Raises TimedOut past timeout and re-raises KeyboardInterrupt, after killing the group.
+    """
+    try:
+        proc = subprocess.Popen(
+            argv, cwd=cwd, env=_ENV,
+            stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    except FileNotFoundError:
+        raise WorkspaceError(f"{argv[0]} not found")
+    try:
+        data = None if stdin_text is None else stdin_text.encode("utf-8")
+        out, _ = proc.communicate(data, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        raise TimedOut()
+    except BaseException:
+        _kill_group(proc)
+        raise
+    return proc.returncode, out.decode("utf-8", errors="replace")
+
+
+def _first_line(text):
+    return next((line for line in text.splitlines() if line.strip()), "")
+
+
+def _new_dir(root, task_id):
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", task_id)
+    while True:
+        path = os.path.join(root, f"{safe}-{secrets.token_hex(2)}")
+        try:
+            os.mkdir(path)
+            return path
+        except FileExistsError:
+            continue
+
+
+class Workspace:
+    """Where a task's conditions run. LocalWorkspace here; DockerWorkspace comes with image tasks."""
+
+    def __init__(self, task, root, timeout, keep):
+        self.task = task
+        self.root = root
+        self.timeout = timeout
+        self.keep = keep
+        self.kept = None
+
+    def prepare(self):
+        raise NotImplementedError
+
+    def apply(self, patch, label):
+        raise NotImplementedError
+
+    def run(self, command):
+        raise NotImplementedError
+
+    def teardown(self):
+        raise NotImplementedError
+
+
+class LocalWorkspace(Workspace):
+    def __init__(self, task, root, timeout, keep):
+        super().__init__(task, root, timeout, keep)
+        self.dir = None
+        self.repo = None
+
+    def _git(self, args, stdin_text=None):
+        return run_process(["git", *args], cwd=self.repo, timeout=self.timeout,
+                           stdin_text=stdin_text)
+
+    def _checkout(self):
+        code, _ = self._git(["checkout", "--quiet", "--detach", self.task["base_commit"]])
+        return code == 0
+
+    def prepare(self):
+        self.dir = _new_dir(self.root, self.task["id"])
+        self.repo = os.path.join(self.dir, "repo")
+        code, out = run_process(["git", "clone", "--quiet", self.task["repo"], self.repo],
+                                cwd=self.dir, timeout=self.timeout)
+        if code != 0:
+            reason = f"clone failed (exit {code})"
+            line = _first_line(out)
+            raise WorkspaceError(f"{reason}: {line}" if line else reason)
+        if not self._checkout():
+            self._git(["fetch", "--quiet", "origin", self.task["base_commit"]])
+            if not self._checkout():
+                raise WorkspaceError("base_commit not found")
+        setup = self.task["env"].get("setup")
+        if setup is not None:
+            code, _ = self.run(setup)
+            if code != 0:
+                raise WorkspaceError(f"setup failed (exit {code})")
+
+    def apply(self, patch, label):
+        code, _ = self._git(["apply", "--whitespace=nowarn", "-"], stdin_text=patch)
+        if code != 0:
+            raise WorkspaceError(f"{label} does not apply")
+
+    def run(self, command):
+        return run_process(["sh", "-c", command], cwd=self.repo, timeout=self.timeout)
+
+    def teardown(self):
+        if self.dir is None:
+            return
+        if self.keep:
+            self.kept = self.repo if os.path.isdir(self.repo) else self.dir
+        else:
+            shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def make_workspace(task, root, timeout, keep):
+    if "image" in task.get("env", {}):
+        raise WorkspaceError("docker workspace not implemented")
+    return LocalWorkspace(task, root, timeout, keep)
+
+
+class Verdict:
+    def __init__(self, task_id):
+        self.id = task_id
+        self.conditions = {c: "not-run" for c in CONDITIONS}
+        self.failing = {"C1": [], "C3": []}
+        self.outputs = {}
+        self.error = None
+        self.seconds = 0.0
+        self.kept = None
+        self.interrupted = False
+
+    @property
+    def verdict(self):
+        if self.error is not None:
+            return "error"
+        if all(state == "pass" for state in self.conditions.values()):
+            return "valid"
+        return "invalid"
+
+    def lines(self):
+        if self.verdict == "error":
+            out = [f"ERROR: {self.id}: {self.error}"]
+        elif self.verdict == "valid":
+            out = [f"VALID: {self.id}"]
+        else:
+            out = []
+            for cond in CONDITIONS:
+                if self.conditions[cond] != "fail":
+                    continue
+                if cond in self.failing:
+                    out.append(f"INVALID: {self.id}: {cond}: {', '.join(self.failing[cond])}")
+                else:
+                    out.append(f"INVALID: {self.id}: {cond}")
+                out.extend(self.outputs.get(cond, "").splitlines()[-TAIL_LINES:])
+        if self.kept:
+            out.append(f"KEPT: {self.id}: {self.kept}")
+        return out
+
+    def as_report(self):
+        return {
+            "id": self.id,
+            "verdict": self.verdict,
+            "conditions": dict(self.conditions),
+            "failing_fail_to_pass": {key: list(ids) for key, ids in self.failing.items()},
+            "error": self.error,
+            "seconds": self.seconds,
+        }
+
+
+def _check_alone(ws, command, ids, broken):
+    """Run each id on its own. Return the ids whose exit code satisfies broken, and the output
+    of the first such run."""
+    names, first = [], None
+    for ident in ids:
+        code, output = ws.run(command.replace(TESTS, shlex.quote(ident)))
+        if broken(code):
+            names.append(ident)
+            if first is None:
+                first = output
+    return names, first
+
+
+def _check_chunks(ws, command, ids):
+    """Run pass-to-pass ids in chunks. Return (every chunk exited 0, output of the first failure)."""
+    ok, first = True, None
+    for chunk in chunk_ids(ids):
+        code, output = ws.run(command.replace(TESTS, chunk))
+        if code != 0:
+            ok = False
+            if first is None:
+                first = output
+    return ok, first
+
+
+def _record(verdict, cond, passed, names, output):
+    verdict.conditions[cond] = "pass" if passed else "fail"
+    if names is not None:
+        verdict.failing[cond] = names
+    if not passed:
+        verdict.outputs[cond] = output or ""
+
+
+def run_conditions(task, ws, verdict):
+    """Apply hidden_tests, check C1 and C2, apply reference_patch, check C3 and C4.
+
+    Fills verdict. WorkspaceError and TimedOut propagate; the conditions not yet recorded stay
+    not-run.
+    """
+    command = task["test_cmd"]
+    ws.apply(task["hidden_tests"], "hidden_tests")
+
+    names, output = _check_alone(ws, command, task["fail_to_pass"], lambda code: code == 0)
+    _record(verdict, "C1", not names, names, output)
+    ok, output = _check_chunks(ws, command, task["pass_to_pass"])
+    _record(verdict, "C2", ok, None, output)
+
+    ws.apply(task["reference_patch"], "reference_patch")
+
+    names, output = _check_alone(ws, command, task["fail_to_pass"], lambda code: code != 0)
+    _record(verdict, "C3", not names, names, output)
+    ok, output = _check_chunks(ws, command, task["pass_to_pass"])
+    _record(verdict, "C4", ok, None, output)
+    return verdict
+
+
+def run_task(task, root, timeout, keep):
+    """Validate one task with a fresh workspace and return its Verdict.
+
+    A SIGINT during the task sets verdict.interrupted; the workspace is torn down either way.
+    """
+    verdict = Verdict(task["id"])
+    started = time.monotonic()
+    ws = None
+    try:
+        ws = make_workspace(task, root, timeout, keep)
+        ws.prepare()
+        run_conditions(task, ws, verdict)
+    except WorkspaceError as exc:
+        verdict.error = exc.reason
+    except TimedOut:
+        verdict.error = "timed out"
+    except KeyboardInterrupt:
+        verdict.error = "interrupted"
+        verdict.interrupted = True
+    finally:
+        if ws is not None:
+            ws.teardown()
+            verdict.kept = ws.kept
+        verdict.seconds = round(time.monotonic() - started, 1)
+    return verdict

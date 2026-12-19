@@ -1,13 +1,19 @@
 """sdd-bench command line: argparse, output lines and exit codes."""
 import argparse
+import json
+import os
+import shutil
+import tempfile
 from pathlib import Path
 
 from adapters import _common
-from bench import registry, taskfmt
+from bench import registry, taskfmt, validate
 
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
 EXIT_UNREADABLE = 2
+EXIT_INTERRUPTED = 130
+REPORT_SCHEMA = "sdd-bench/validate-report@1"
 
 
 def _rank(field):
@@ -95,6 +101,84 @@ def cmd_convert(args, adapters_dir=None):
     return EXIT_PROBLEMS if failed else EXIT_OK
 
 
+def _writable_dir(path):
+    return os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK)
+
+
+def _summary(verdicts):
+    counts = {"valid": 0, "invalid": 0, "error": 0}
+    for verdict in verdicts:
+        counts[verdict.verdict] += 1
+    return f"{counts['valid']} valid, {counts['invalid']} invalid, {counts['error']} errors"
+
+
+def cmd_validate(args):
+    if args.workdir is not None and not _writable_dir(args.workdir):
+        print(f"error: --workdir {args.workdir}: not a writable directory")
+        return EXIT_UNREADABLE
+    try:
+        tasks, problems = taskfmt.check_lines(args.file)
+    except OSError as exc:
+        print(f"error: {args.file}: {exc.strerror or exc}")
+        return EXIT_UNREADABLE
+    except UnicodeError as exc:
+        print(f"error: {args.file}: {exc}")
+        return EXIT_UNREADABLE
+    if problems:
+        for problem in problems:
+            print(_render(problem))
+        return EXIT_PROBLEMS
+
+    by_id = {task["id"]: task for task in tasks}
+    selected = list(dict.fromkeys(args.tasks)) or [task["id"] for task in tasks]
+    unknown = [ident for ident in selected if ident not in by_id]
+    if unknown:
+        for ident in unknown:
+            print(f"error: unknown task id: {ident}")
+        return EXIT_UNREADABLE
+
+    base_dir = os.path.dirname(os.path.abspath(args.file))
+    if args.workdir is not None:
+        root = os.path.abspath(args.workdir)
+        owned_root = False
+    else:
+        root = tempfile.mkdtemp(prefix="sdd-bench-")
+        owned_root = True
+
+    verdicts = []
+    interrupted = False
+    try:
+        for ident in selected:
+            task = dict(by_id[ident], repo=validate.resolve_repo(by_id[ident]["repo"], base_dir))
+            verdict = validate.run_task(task, root, args.timeout, args.keep)
+            verdicts.append(verdict)
+            for line in verdict.lines():
+                print(line)
+            if verdict.interrupted:
+                interrupted = True
+                break
+    except KeyboardInterrupt:
+        interrupted = True
+    finally:
+        if owned_root and not args.keep:
+            shutil.rmtree(root, ignore_errors=True)
+
+    print(_summary(verdicts))
+    if args.report:
+        report = {"schema": REPORT_SCHEMA, "tasks": [v.as_report() for v in verdicts]}
+        try:
+            with open(args.report, "w", encoding="utf-8") as handle:
+                json.dump(report, handle, indent=2, ensure_ascii=False)
+                handle.write("\n")
+        except OSError as exc:
+            print(f"error: {args.report}: {exc.strerror or exc}")
+            return EXIT_UNREADABLE
+    if interrupted:
+        return EXIT_INTERRUPTED
+    all_valid = bool(verdicts) and all(v.verdict == "valid" for v in verdicts)
+    return EXIT_OK if all_valid else EXIT_PROBLEMS
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="sdd-bench", description="Benchmark task files.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -109,6 +193,13 @@ def build_parser():
     convert.add_argument("--dataset")
     convert.add_argument("--test-cmd")
     convert.add_argument("--workdir")
+    validate_cmd = commands.add_parser("validate", help="run the conditions on each task")
+    validate_cmd.add_argument("file")
+    validate_cmd.add_argument("--task", action="append", default=[], dest="tasks")
+    validate_cmd.add_argument("--workdir")
+    validate_cmd.add_argument("--keep", action="store_true")
+    validate_cmd.add_argument("--timeout", type=float, default=1800)
+    validate_cmd.add_argument("--report")
     return parser
 
 
@@ -122,4 +213,6 @@ def main(argv=None, adapters_dir=None):
         return cmd_adapters(adapters_dir)
     if args.command == "convert":
         return cmd_convert(args, adapters_dir)
+    if args.command == "validate":
+        return cmd_validate(args)
     parser.error(f"unknown command: {args.command}")
