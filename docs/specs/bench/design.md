@@ -39,9 +39,10 @@ An adapter may set `PROBLEM_PREFIX` (default `INCOMPLETE`; `jsonl` sets `FAIL`).
 `counts: false` marks a deliberate skip (FeatBench `processed: false`) that does not affect the exit
 code. An unreadable or unparseable input raises `adapters._common.InputError(message)`, which the
 CLI turns into exit 2 with nothing written. Each task dict may carry a private key `_line` (its 1-based source
-line, set by `jsonl` and the JSONL readers); the CLI uses it as the ref when a task has no usable
-`id` (`line N`, or `task N` by 1-based list position when `_line` is absent) and strips `_line` before
-writing. Problems are printed sorted by source position (line or list position), the adapter's file-level
+line in JSONL input) or `_task` (its 1-based position in the original JSON array, counted before
+non-objects are dropped); adapters that read either form set the matching key. The CLI uses it as
+the ref when a task has no usable `id` (`line N` or `task N`, and `task N` by list position when
+neither key is present) and strips both keys before writing. Problems are printed sorted by source position (line or list position), the adapter's file-level
 problems included, then by field in Story 1 table order. The CLI, not the adapter, checks the returned
 tasks with `taskfmt.check_tasks(tasks)` (every Story 1 rule per task, plus duplicate ids across the
 list) and prints those problems and the adapter's `problems` as `<PROBLEM_PREFIX>: <ref>: <field>:
