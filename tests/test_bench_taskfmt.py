@@ -112,6 +112,18 @@ class CheckTaskTests(unittest.TestCase):
         self.assertEqual(fields_of(taskfmt.check_task(valid_task(reference_patch=no_hunk))),
                          ["reference_patch"])
 
+    def test_each_diff_marker_is_required_on_its_own(self):
+        without = {
+            "--- ": "+++ b/x\n@@ -1 +1 @@\n-old\n+new\n",
+            "+++ ": "--- a/x\n@@ -1 +1 @@\n-old\n+new\n",
+            "@@": "--- a/x\n+++ b/x\n-old\n+new\n",
+        }
+        for field in ("hidden_tests", "reference_patch"):
+            for marker, patch in without.items():
+                with self.subTest(field=field, missing=marker):
+                    self.assertEqual(fields_of(taskfmt.check_task(valid_task(**{field: patch}))),
+                                     [field])
+
     def test_fail_to_pass_needs_at_least_one_non_empty_entry(self):
         self.assertEqual(fields_of(taskfmt.check_task(valid_task(fail_to_pass=[]))),
                          ["fail_to_pass"])
@@ -273,6 +285,16 @@ class CheckCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "FAIL: no tasks\n1 problems in 0 lines\n")
 
+    def test_file_with_only_non_object_lines_lists_line_problems_then_no_tasks(self):
+        result = self.run_check(["not json", "[1, 2]"])
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines(), [
+            "FAIL: line 1: line: not a JSON object",
+            "FAIL: line 2: line: not a JSON object",
+            "FAIL: no tasks",
+            "3 problems in 2 lines",
+        ])
+
     def test_missing_file_exits_2_with_error(self):
         missing = self.dir / "absent.jsonl"
         result = subprocess.run([sys.executable, str(ENTRY), "check", str(missing)],
@@ -280,6 +302,22 @@ class CheckCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertTrue(result.stdout.startswith("error: "), result.stdout)
         self.assertIn("absent.jsonl", result.stdout)
+
+    def test_invalid_utf8_file_exits_2_with_error(self):
+        path = self.dir / "bad.jsonl"
+        path.write_bytes(b'{"id": "\xff\xfe"}\n')
+        result = subprocess.run([sys.executable, str(ENTRY), "check", str(path)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertTrue(result.stdout.startswith("error: "), result.stdout)
+        self.assertIn("bad.jsonl", result.stdout)
+
+    def test_directory_given_as_file_exits_2_with_error(self):
+        result = subprocess.run([sys.executable, str(ENTRY), "check", str(self.dir)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertTrue(result.stdout.startswith("error: "), result.stdout)
+        self.assertIn(str(self.dir), result.stdout)
 
 
 if __name__ == "__main__":
