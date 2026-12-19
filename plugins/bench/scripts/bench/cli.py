@@ -1,14 +1,16 @@
 """sdd-bench command line: argparse, output lines and exit codes."""
 import argparse
+import datetime as dt
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 from adapters import _common
-from bench import prsfmt, registry, taskfmt, validate
+from bench import clock, ghcollect, prsfmt, registry, taskfmt, validate
 
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
@@ -190,6 +192,42 @@ def cmd_retro_report(path):
     return EXIT_OK
 
 
+def cmd_retro_collect(args):
+    now = clock.now()
+    since_dt = now - dt.timedelta(days=args.since)
+    try:
+        prs = ghcollect.collect(args.repo, since_dt, ci=not args.no_ci)
+    except ghcollect.GhError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    obj = {
+        "schema": prsfmt.SCHEMA,
+        "repo": args.repo,
+        "since": clock.format_utc(since_dt),
+        "collected_at": clock.format_utc(now),
+        "prs": prs,
+    }
+    try:
+        prsfmt.dump(args.out, obj)
+    except OSError as exc:
+        print(f"error: {args.out}: {exc.strerror or exc}")
+        return EXIT_UNREADABLE
+    print(f"Collected {len(prs)} merged pull requests from {args.repo}")
+    return EXIT_OK
+
+
+def _positive_int(text):
+    if re.fullmatch(r"[0-9]+", text, re.ASCII) is None or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive whole number of days: {text}")
+    return int(text)
+
+
+def _repo_arg(text):
+    if re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", text, re.ASCII) is None:
+        raise argparse.ArgumentTypeError(f"must be owner/name: {text}")
+    return text
+
+
 def _timeout(text):
     try:
         value = float(text)
@@ -223,6 +261,11 @@ def build_parser():
     validate_cmd.add_argument("--report")
     retro = commands.add_parser("retro", help="merged-pull-request retro (slice 2)")
     retro_commands = retro.add_subparsers(dest="retro_command", required=True)
+    retro_collect = retro_commands.add_parser("collect", help="read merged pull requests through gh")
+    retro_collect.add_argument("--repo", required=True, type=_repo_arg)
+    retro_collect.add_argument("--out", required=True)
+    retro_collect.add_argument("--since", type=_positive_int, default=90)
+    retro_collect.add_argument("--no-ci", action="store_true")
     retro_report = retro_commands.add_parser("report", help="report on a sdd-bench/prs@1 file")
     retro_report.add_argument("file")
     return parser
@@ -245,5 +288,7 @@ def main(argv=None, adapters_dir=None):
     if args.command == "validate":
         return cmd_validate(args)
     if args.command == "retro":
+        if args.retro_command == "collect":
+            return cmd_retro_collect(args)
         return cmd_retro_report(args.file)
     parser.error(f"unknown command: {args.command}")
