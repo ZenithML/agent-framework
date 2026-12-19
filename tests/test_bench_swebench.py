@@ -261,6 +261,100 @@ class SwebenchConvertTests(SwebenchTests):
         self.assertEqual(code, 2)
         self.assertFalse(output.exists())
 
+    def test_env_map_env_that_is_not_an_object_exits_2_and_writes_nothing(self):
+        code, lines, _, output = self.convert(
+            [instance()], env_map={"acme/widgets": {"env": "make"}})
+        self.assertEqual(code, 2)
+        self.assertTrue(lines[0].startswith("error: "), lines)
+        self.assertFalse(output.exists())
+
+    def test_env_map_test_cmd_that_is_not_a_string_exits_2_and_writes_nothing(self):
+        code, lines, _, output = self.convert(
+            [instance()], env_map={"acme/widgets": {"test_cmd": ["python", "-m", "pytest"]}})
+        self.assertEqual(code, 2)
+        self.assertTrue(lines[0].startswith("error: "), lines)
+        self.assertFalse(output.exists())
+
+    def test_instance_image_name_wins_over_docker_image(self):
+        row = instance(image_name="inst/name:1", docker_image="inst/docker:2")
+        code, _, tasks, _ = self.convert([row], extra=("--test-cmd", "t {tests}"))
+        self.assertEqual(code, 0)
+        self.assertEqual(tasks[0]["env"], {"image": "inst/name:1", "workdir": "/testbed"})
+
+    def test_blank_image_name_does_not_hide_docker_image(self):
+        row = instance(image_name="   ", docker_image="inst/docker:3")
+        code, _, tasks, _ = self.convert([row], extra=("--test-cmd", "t {tests}"))
+        self.assertEqual(code, 0)
+        self.assertEqual(tasks[0]["env"], {"image": "inst/docker:3", "workdir": "/testbed"})
+
+    def test_empty_blank_or_non_string_image_keys_fall_back_to_the_map(self):
+        bad_values = ["", "   ", 7, None, ["inst/img:2"]]
+        for key in ("image_name", "docker_image"):
+            for value in bad_values:
+                with self.subTest(key=key, value=value):
+                    row = instance(**{key: value})
+                    env_map = {"acme/widgets": {"env": {"setup": "make"},
+                                                "test_cmd": "t {tests}"}}
+                    _, _, tasks, _ = self.convert([row], env_map=env_map)
+                    self.assertEqual(tasks[0]["env"], {"setup": "make"})
+                    map_image = {"acme/widgets": {"env": {"image": "map/img:1"},
+                                                  "test_cmd": "t {tests}"}}
+                    _, _, tasks, _ = self.convert([row], env_map=map_image)
+                    self.assertEqual(tasks[0]["env"],
+                                     {"image": "map/img:1", "workdir": "/testbed"})
+
+    def test_jsonl_instance_with_blank_or_non_string_id_is_incomplete_by_line(self):
+        env_map = {"acme/widgets": {"env": {"setup": "make"}, "test_cmd": "t {tests}"}}
+        code, lines, tasks, _ = self.convert(
+            [instance(instance_id=""), instance(instance_id=42)], env_map=env_map)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, [
+            "INCOMPLETE: line 1: id: must be a non-empty string",
+            "INCOMPLETE: line 2: id: must be a non-empty string",
+            "Converted 2 tasks",
+        ])
+        self.assertEqual(len(tasks), 2)
+
+    def test_json_array_instance_with_blank_or_non_string_id_is_incomplete_by_task(self):
+        env_map = {"acme/widgets": {"env": {"setup": "make"}, "test_cmd": "t {tests}"}}
+        source = self.dir / "in.json"
+        source.write_text(json.dumps([instance(instance_id=""), instance(instance_id=42)]),
+                          encoding="utf-8")
+        self.write_env_map(env_map)
+        output = self.dir / "out.jsonl"
+        code, lines = run_cli(["convert", "--adapter", "swebench", "--input", str(source),
+                               "--output", str(output),
+                               "--env-map", str(self.dir / "env.json")])
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, [
+            "INCOMPLETE: task 1: id: must be a non-empty string",
+            "INCOMPLETE: task 2: id: must be a non-empty string",
+            "Converted 2 tasks",
+        ])
+
+    def test_non_string_repo_is_skipped_with_a_reason_and_the_rest_written(self):
+        env_map = {"acme/widgets": {"env": {"setup": "make"}, "test_cmd": "t {tests}"}}
+        for bad in (["acme", "widgets"], 5):
+            with self.subTest(repo=bad):
+                code, lines, tasks, _ = self.convert(
+                    [instance(instance_id="good"), instance(instance_id="bad", repo=bad)],
+                    env_map=env_map)
+                self.assertEqual(code, 1)
+                self.assertEqual(lines, ["SKIPPED: line 2: repo is not a string",
+                                         "Converted 1 tasks (1 skipped)"])
+                self.assertEqual([task["id"] for task in tasks], ["good"])
+
+    def test_missing_base_commit_and_patch_are_named_together(self):
+        row = as_export(instance(instance_id="bad-m"))
+        del row["base_commit"]
+        del row["patch"]
+        env_map = {"acme/widgets": {"env": {"setup": "make"}, "test_cmd": "t {tests}"}}
+        code, lines, tasks, _ = self.convert([row], env_map=env_map)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, ["SKIPPED: line 1: missing base_commit, patch",
+                                 "Converted 0 tasks (1 skipped)"])
+        self.assertEqual(tasks, [])
+
 
 class ResolveEnvTests(unittest.TestCase):
     def test_map_entry_lookup_prefers_the_versioned_key(self):
@@ -304,6 +398,29 @@ class LoadEnvMapEntryTests(unittest.TestCase):
             path.write_text('{"a/b": {"test_cmd": "x {tests}"}, "c/d": 3}', encoding="utf-8")
             with self.assertRaises(_common.InputError):
                 _common.load_env_map(path)
+
+    def test_env_that_is_not_an_object_is_an_input_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "env.json"
+            path.write_text('{"a/b": {"env": "make"}}', encoding="utf-8")
+            with self.assertRaises(_common.InputError):
+                _common.load_env_map(path)
+
+    def test_test_cmd_that_is_not_a_string_is_an_input_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "env.json"
+            for bad in ('{"a/b": {"test_cmd": 3}}', '{"a/b": {"test_cmd": ["pytest"]}}'):
+                with self.subTest(entry=bad):
+                    path.write_text(bad, encoding="utf-8")
+                    with self.assertRaises(_common.InputError):
+                        _common.load_env_map(path)
+
+    def test_well_formed_entries_without_env_or_test_cmd_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "env.json"
+            path.write_text('{"a/b": {}, "c/d": {"env": {"setup": "make"}, "test_cmd": "t {tests}"}}',
+                            encoding="utf-8")
+            self.assertEqual(sorted(_common.load_env_map(path)), ["a/b", "c/d"])
 
 
 if __name__ == "__main__":
