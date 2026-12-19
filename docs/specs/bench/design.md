@@ -89,6 +89,7 @@ the adapter.
 holds hunks only. Each entry becomes:
 ```
 diff --git a/<old> b/<new>
+new file mode 100644 (only when status is "added"; git apply needs it before /dev/null)
 --- a/<old>          (/dev/null when status is "added")
 +++ b/<new>          (/dev/null when status is "removed")
 <entry.patch, with a trailing newline added when missing>
