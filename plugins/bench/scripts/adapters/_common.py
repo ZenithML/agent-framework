@@ -153,7 +153,7 @@ def file_diffs_to_patch(entries):
         if not isinstance(entry, dict):
             return None
         patch = entry.get("patch")
-        if not isinstance(patch, str):
+        if not isinstance(patch, str) or patch == "":
             continue
         if patch.startswith("diff --git") or patch.startswith("--- "):
             text = patch

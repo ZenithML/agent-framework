@@ -183,9 +183,20 @@ def check_lines(path):
     return tasks, problems
 
 
+def dumps(value, **kwargs):
+    """json.dumps that keeps non-ASCII text readable, but escapes a string UTF-8 cannot encode
+    (a lone surrogate) so the output is still written."""
+    text = json.dumps(value, ensure_ascii=False, **kwargs)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        text = json.dumps(value, ensure_ascii=True, **kwargs)
+    return text
+
+
 def write_tasks(path, tasks):
     """Write tasks as JSONL, one object per line, without the private "_line" and "_task" keys."""
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         for task in tasks:
             row = {key: value for key, value in task.items() if key not in ("_line", "_task")}
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+            handle.write(dumps(row) + "\n")

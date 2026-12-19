@@ -1,8 +1,9 @@
 """sdd-bench command line: argparse, output lines and exit codes."""
 import argparse
-import json
+import math
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -169,8 +170,7 @@ def cmd_validate(args):
         report = {"schema": REPORT_SCHEMA, "tasks": [v.as_report() for v in verdicts]}
         try:
             with open(args.report, "w", encoding="utf-8") as handle:
-                json.dump(report, handle, indent=2, ensure_ascii=False)
-                handle.write("\n")
+                handle.write(taskfmt.dumps(report, indent=2) + "\n")
         except OSError as exc:
             print(f"error: {args.report}: {exc.strerror or exc}")
             return EXIT_UNREADABLE
@@ -178,6 +178,16 @@ def cmd_validate(args):
         return EXIT_INTERRUPTED
     all_valid = bool(verdicts) and all(v.verdict == "valid" for v in verdicts)
     return EXIT_OK if all_valid else EXIT_PROBLEMS
+
+
+def _timeout(text):
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"must be a positive number of seconds: {text}")
+    return value
 
 
 def build_parser():
@@ -199,13 +209,17 @@ def build_parser():
     validate_cmd.add_argument("--task", action="append", default=[], dest="tasks")
     validate_cmd.add_argument("--workdir")
     validate_cmd.add_argument("--keep", action="store_true")
-    validate_cmd.add_argument("--timeout", type=float, default=1800)
+    validate_cmd.add_argument("--timeout", type=_timeout, default=1800)
     validate_cmd.add_argument("--report")
     return parser
 
 
 def main(argv=None, adapters_dir=None):
     """Run the CLI. adapters_dir overrides the adapters folder (for tests)."""
+    for stream in (sys.stdout, sys.stderr):
+        # a lone surrogate in task text must not crash printing
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "check":

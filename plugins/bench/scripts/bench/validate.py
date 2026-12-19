@@ -64,6 +64,11 @@ def chunk_ids(ids):
     return chunks
 
 
+def _terminated(patch):
+    """A patch with the final newline git apply needs; some exporters strip it."""
+    return patch if patch.endswith("\n") else patch + "\n"
+
+
 def _kill_group(proc):
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -87,7 +92,7 @@ def run_process(argv, *, cwd, timeout, stdin_text=None):
     except FileNotFoundError:
         raise WorkspaceError(f"{argv[0]} not found")
     try:
-        data = None if stdin_text is None else stdin_text.encode("utf-8")
+        data = None if stdin_text is None else stdin_text.encode("utf-8", "surrogatepass")
         out, _ = proc.communicate(data, timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_group(proc)
@@ -157,7 +162,7 @@ class LocalWorkspace(Workspace):
     def prepare(self):
         self.dir = _new_dir(self.root, self.task["id"])
         self.repo = os.path.join(self.dir, "repo")
-        code, out = run_process(["git", "clone", "--quiet", self.task["repo"], self.repo],
+        code, out = run_process(["git", "clone", "--quiet", "--", self.task["repo"], self.repo],
                                 cwd=self.dir, timeout=self.timeout)
         if code != 0:
             reason = f"clone failed (exit {code})"
@@ -356,14 +361,14 @@ def run_conditions(task, ws, verdict):
     not-run.
     """
     command = task["test_cmd"]
-    ws.apply(task["hidden_tests"], "hidden_tests")
+    ws.apply(_terminated(task["hidden_tests"]), "hidden_tests")
 
     names, output = _check_alone(ws, command, task["fail_to_pass"], lambda code: code == 0)
     _record(verdict, "C1", not names, names, output)
     ok, output = _check_chunks(ws, command, task["pass_to_pass"])
     _record(verdict, "C2", ok, None, output)
 
-    ws.apply(task["reference_patch"], "reference_patch")
+    ws.apply(_terminated(task["reference_patch"]), "reference_patch")
 
     names, output = _check_alone(ws, command, task["fail_to_pass"], lambda code: code != 0)
     _record(verdict, "C3", not names, names, output)
