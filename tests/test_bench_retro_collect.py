@@ -185,6 +185,39 @@ class CollectTests(unittest.TestCase):
         self.assertEqual([pr["number"] for pr in obj["prs"]], [1, 101])
         self.assertEqual(obj["prs"][0]["commits"], 101)
 
+    def test_a_full_page_with_one_recent_entry_is_not_the_last(self):
+        # The stop rule is "every entry on a full page is older than the window", not "any is".
+        old = "2025-06-01T00:00:00Z"
+        page_one = [list_entry(n, merged_at=None, updated_at=(RECENT if n % 2 else old))
+                    for n in range(1, 101)]
+        self.responses[list_path(1)] = page_one
+        self.responses[list_path(2)] = [list_entry(101, merged_at=RECENT)]
+        self.responses[pull_path(101)] = pull(101, commits=1)
+
+        proc = self.collect(*self.args_for("--no-ci"))
+
+        self.assertRun(proc, 0)
+        self.assertIn(list_path(2), self.calls())
+        self.assertEqual(proc.stdout, "Collected 1 merged pull requests from o/r\n")
+
+    def test_a_pull_request_on_two_pages_is_kept_once(self):
+        # A pull request updated while paging can appear on page 1 and again on page 2.
+        page_one = [list_entry(7, merged_at=RECENT)] + [list_entry(n, merged_at=None)
+                                                        for n in range(8, 107)]
+        self.responses[list_path(1)] = page_one
+        self.responses[list_path(2)] = [list_entry(7, merged_at=RECENT),
+                                        list_entry(107, merged_at=RECENT)]
+        self.responses[pull_path(7)] = pull(7, commits=1)
+        self.responses[pull_path(107)] = pull(107, commits=1)
+
+        proc = self.collect(*self.args_for("--no-ci"))
+
+        self.assertRun(proc, 0)
+        self.assertEqual(proc.stdout, "Collected 2 merged pull requests from o/r\n")
+        self.assertEqual(self.calls().count(pull_path(7)), 1)
+        obj = json.loads(self.out.read_text(encoding="utf-8"))
+        self.assertEqual([pr["number"] for pr in obj["prs"]], [7, 107])
+
     def test_check_runs_are_paged_until_a_short_page(self):
         self.responses[list_path(1)] = [list_entry(7, merged_at=RECENT)]
         self.responses[pull_path(7)] = pull(7, commits=1)
