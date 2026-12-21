@@ -59,6 +59,15 @@ def check_work_tree(clone):
         raise RetroError(f"--clone {clone}: not a git work tree")
 
 
+def work_tree_root(clone):
+    """The top folder of the work tree containing `clone` (a subfolder is resolved to it)."""
+    result = subprocess.run(["git", "-C", clone, "rev-parse", "--show-toplevel"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode != 0 or not result.stdout.strip():
+        raise RetroError(f"--clone {clone}: not a git work tree")
+    return result.stdout.rstrip("\n")
+
+
 def branch_of(clone):
     """branching.mainBranch from the clone's .claude/sdd/config.json, else 'main'."""
     try:
@@ -124,7 +133,8 @@ def parse_revert(subject):
 
 def reverts(clone, branch, numbers):
     """Count reverts per pull request in `numbers` from the branch's first-parent subjects."""
-    result = subprocess.run(["git", "-C", clone, "log", "--first-parent", "--format=%s", branch],
+    result = subprocess.run(["git", "-C", clone, "log", "--first-parent", "--format=%s",
+                             f"refs/heads/{branch}", "--"],
                             capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise RetroError(f"git log failed (exit {result.returncode}): "

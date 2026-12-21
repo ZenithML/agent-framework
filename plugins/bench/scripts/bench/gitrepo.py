@@ -52,7 +52,8 @@ class Git:
 
     def first_parent_subjects(self, branch):
         """[(sha, subject)] along the first-parent history of `branch`, newest first."""
-        out = self.run(["log", "--first-parent", "--format=%H%x00%s%x00", "-z", branch])
+        out = self.run(["log", "--first-parent", "--format=%H%x00%s%x00", "-z",
+                        f"refs/heads/{branch}", "--"])
         tokens = out.split("\0")
         # Each record is sha, subject and the -z terminator, so records come in triples.
         return [(tokens[i], tokens[i + 1]) for i in range(0, len(tokens) - 2, 3)]

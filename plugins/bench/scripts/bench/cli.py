@@ -269,17 +269,50 @@ def cmd_retro_collect(args):
     return EXIT_OK
 
 
+class _OutputError(Exception):
+    def __init__(self, path, exc):
+        super().__init__(path)
+        self.path = path
+        self.reason = exc.strerror or str(exc)
+
+
+def _write_all(outputs):
+    """Write every (path, text) or none: each text goes to a temp file next to its target first, and
+    only when all of those succeeded are they moved into place. Errors name the path as given."""
+    for path, _ in outputs:
+        if os.path.isdir(path):
+            raise _OutputError(path, IsADirectoryError(21, "Is a directory"))
+    staged = []
+    try:
+        for path, text in outputs:
+            try:
+                staged.append((prsfmt.stage_text(path, text), path))
+            except OSError as exc:
+                raise _OutputError(path, exc) from None
+        for index, (temp, path) in enumerate(staged):
+            try:
+                os.replace(temp, path)
+            except OSError as exc:
+                raise _OutputError(path, exc) from None
+            staged[index] = (None, path)
+    finally:
+        for temp, _ in staged:
+            if temp is not None and os.path.exists(temp):
+                os.unlink(temp)
+
+
 def cmd_mine(args):
     try:
         obj = prsfmt.load(args.file)
         env_map = _common.load_env_map(args.env_map) if args.env_map else {}
         env, test_cmd = mine.resolve_env(args, env_map, obj["repo"])
         followups.check_work_tree(args.clone)
-        branch = args.branch or followups.branch_of(args.clone)
-        git = gitrepo.Git(args.clone)
+        root = followups.work_tree_root(args.clone)  # --clone may be a subfolder of the work tree
+        branch = args.branch or followups.branch_of(root)
+        git = gitrepo.Git(root)
         if not git.branch_exists(branch):
             raise mine.MineError(f"branch {branch} not found")
-        patterns = testfiles.patterns(args.clone, args.test_pattern)
+        patterns = testfiles.patterns(root, args.test_pattern)
         tasks, skipped, sources = mine.mine(obj["prs"], git, branch, patterns, obj["repo"],
                                             env, test_cmd, args.p2p)
     except (prsfmt.PrsError, _common.InputError) as exc:
@@ -288,12 +321,13 @@ def cmd_mine(args):
     except (mine.MineError, followups.RetroError, gitrepo.GitError) as exc:
         print(f"error: {exc.message}")
         return EXIT_UNREADABLE
+    outputs = [(args.out, "".join(taskfmt.dumps(task) + "\n" for task in tasks))]
+    if args.review:
+        outputs.append((args.review, review.render_sheet(obj["repo"], tasks, sources)))
     try:
-        prsfmt.write_text(args.out, "".join(taskfmt.dumps(task) + "\n" for task in tasks))
-        if args.review:
-            review.write_sheet(args.review, obj["repo"], tasks, sources)
-    except OSError as exc:
-        print(f"error: {exc.filename or args.out}: {exc.strerror or exc}")
+        _write_all(outputs)
+    except _OutputError as exc:
+        print(f"error: {exc.path}: {exc.reason}")
         return EXIT_UNREADABLE
     for number, reason in skipped:
         print(f"SKIPPED: #{number}: {reason}")

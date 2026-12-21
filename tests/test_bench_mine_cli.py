@@ -227,6 +227,7 @@ class SkipTests(MineCase):
         r.commit("fix: b (#6)", {"src/b.py": "b = 1\n"}, delete=["tests/test_b.py"])
         r.commit("feat: c (#7)", {"tests/test_c.py": b"\x00\x01\x02", "src/c.py": "c = 1\n"})
         r.commit("fix: d (#8)", {"tests/test_d.py": "d2\n"}, chmod=["src/d.sh"])
+        r.commit("docs: readme (#10)", {"README.md": "changed\n"})
 
     @classmethod
     def tearDownClass(cls):
@@ -241,6 +242,23 @@ class SkipTests(MineCase):
             (5, "tests only"), (6, "no test file left"), (7, "test patch has no text diff"),
             (8, "reference patch has no text diff")]) + "Mined 0 candidate tasks (8 skipped)\n")
         self.assertEqual(Path(path).read_text(), "")
+
+    def test_docs_only_pull_request_is_no_test_change(self):
+        code, out, _, _ = self.mine([pr(10, "docs: readme")], self.repo.path)
+        self.assertEqual(out, "SKIPPED: #10: no test change\nMined 0 candidate tasks (1 skipped)\n")
+
+    def test_revert_comes_before_root_commit(self):
+        repo = Repo(self.tmp / "rev")
+        repo.commit('Revert "feat: a (#9)" (#1)', {"src/a.py": "a\n", "tests/test_a.py": "t\n"})
+        code, out, _, _ = self.mine([pr(1)], repo.path)
+        self.assertEqual(out, "SKIPPED: #1: revert\nMined 0 candidate tasks (1 skipped)\n")
+
+    def test_no_test_file_left_comes_before_no_text_diff(self):
+        repo = Repo(self.tmp / "del")
+        repo.commit("init", {"src/a.py": "a = 0\n", "tests/test_a.py": b"\x00\x01"})
+        repo.commit("fix: a (#1)", {"src/a.py": "a = 1\n"}, delete=["tests/test_a.py"])
+        code, out, _, _ = self.mine([pr(1)], repo.path)
+        self.assertEqual(out, "SKIPPED: #1: no test file left\nMined 0 candidate tasks (1 skipped)\n")
 
     def test_zero_candidates_creates_folders_and_an_empty_file(self):
         code, out, _, path = self.mine([pr(4, "fix: a")], self.repo.path, out="new/dir/c.jsonl")
@@ -507,6 +525,30 @@ class ErrorTests(MineCase):
                                         str(self.tmp / "c.jsonl"), "--env-map", str(env_map))
         self.assertEqual((code, stdout), (2, "error: test command must contain {tests}\n"))
 
+    def test_bad_map_env_with_bad_or_missing_test_cmd_reports_the_command_first(self):
+        good = self.prs([pr(1)])
+        out = str(self.tmp / "c.jsonl")
+        bad_env = {"env": {"foo": "bar"}}
+        cases = [
+            ({**bad_env, "test_cmd": "pytest"}, "error: test command must contain {tests}\n"),
+            (bad_env, "error: no test command: give --test-cmd or an --env-map entry with test_cmd\n"),
+        ]
+        for entry, expected in cases:
+            with self.subTest(entry):
+                env_map = self.tmp / "env.json"
+                env_map.write_text(json.dumps({REPO: entry}))
+                code, stdout, _ = self.run_mine(good, "--clone", str(self.tmp), "--out", out,
+                                                "--env-map", str(env_map))
+                self.assertEqual((code, stdout), (2, expected))
+
+    def test_valid_test_cmd_flag_overrides_a_map_command_without_the_marker(self):
+        env_map = self.tmp / "env.json"
+        env_map.write_text(json.dumps({REPO: {"test_cmd": "pytest"}}))
+        code, stdout, _ = self.run_mine(self.prs([pr(1)]), "--clone", str(self.tmp), "--out",
+                                        str(self.tmp / "c.jsonl"), "--env-map", str(env_map),
+                                        "--test-cmd", CMD)
+        self.assertEqual((code, stdout), (2, f"error: --clone {self.tmp}: not a git work tree\n"))
+
     def test_clone_and_branch_errors(self):
         out = str(self.tmp / "c.jsonl")
         good = self.prs([pr(1)])
@@ -539,16 +581,114 @@ class ErrorTests(MineCase):
         self.assertEqual((out.read_text(), sheet.read_text()), ("old candidates\n", "old sheet\n"))
 
     def test_error_in_a_later_pull_request_writes_nothing(self):
+        # PR 1 is the newest commit and builds a candidate; PR 2 is the oldest commit kept by a
+        # depth 2 clone, so its parent is missing and its diff fails after PR 1 succeeded.
+        source = Repo(self.tmp / "src")
+        source.commit("init", {"src/x.py": "x = 0\n"})
+        source.commit("feat: y (#2)", {"src/y.py": "y = 1\n", "tests/test_y.py": "t\n"})
+        source.commit("feat: x (#1)", {"src/x.py": "x = 1\n", "tests/test_x.py": "t\n"})
+        shallow = self.tmp / "shallow"
+        subprocess.run(["git", "clone", "-q", "--depth", "2", f"file://{source.path}", str(shallow)],
+                       check=True, capture_output=True)
+        first = self.mine([pr(1)], shallow, out="only1.jsonl")
+        self.assertEqual(first[0], 0)
+        self.assertEqual(len(self.tasks(first[3])), 1)  # PR 1 alone is a candidate
+        out = self.tmp / "c.jsonl"
+        sheet = self.tmp / "r.md"
+        out.write_text("old\n")
+        sheet.write_text("old sheet\n")
+        code, stdout, _ = self.run_mine(self.prs([pr(1), pr(2)]), "--clone", str(shallow), "--out",
+                                        str(out), "--review", str(sheet), "--test-cmd", CMD)
+        self.assertEqual(code, 2)
+        self.assertRegex(stdout, r"^error: git diff failed \(exit \d+\): \S")
+        self.assertEqual((out.read_text(), sheet.read_text()), ("old\n", "old sheet\n"))
+
+
+class OutputErrorTests(MineCase):
+    def setUp(self):
+        super().setUp()
+        self.repo = Repo(self.tmp / "repo")
+        self.repo.commit("init", {"src/x.py": "x = 0\n"})
+        self.repo.commit("feat: x (#1)", {"src/x.py": "x = 1\n", "tests/test_x.py": "t\n"})
+        self.out = self.tmp / "c.jsonl"
+        self.out.write_bytes(b"old candidates\n")
+
+    def run_with(self, review, out=None):
+        return cli("mine", self.prs([pr(1)]), "--clone", str(self.repo.path), "--out",
+                   str(out or self.out), "--review", str(review), "--test-cmd", CMD)
+
+    def assert_refused(self, review, sheet_bytes=None):
+        code, stdout, _ = self.run_with(review)
+        self.assertEqual(code, 2)
+        self.assertTrue(stdout.startswith(f"error: {review}: "), stdout)
+        self.assertNotIn(".sdd-bench-", stdout)
+        self.assertEqual(self.out.read_bytes(), b"old candidates\n")
+        self.assertEqual([p.name for p in self.tmp.iterdir() if p.name.startswith(".sdd-bench-")], [])
+
+    def test_review_path_that_is_a_folder_leaves_both_outputs(self):
+        sheet = self.tmp / "sheet"
+        sheet.mkdir()
+        self.assert_refused(sheet)
+
+    def test_review_path_under_a_regular_file_leaves_both_outputs(self):
+        (self.tmp / "afile").write_text("x")
+        self.assert_refused(self.tmp / "afile" / "sheet.md")
+
+    def test_existing_sheet_is_unchanged_when_the_out_path_is_a_folder(self):
+        sheet = self.tmp / "r.md"
+        sheet.write_bytes(b"old sheet\n")
+        folder = self.tmp / "outdir"
+        folder.mkdir()
+        code, stdout, _ = self.run_with(sheet, out=folder)
+        self.assertEqual(code, 2)
+        self.assertTrue(stdout.startswith(f"error: {folder}: "), stdout)
+        self.assertEqual(sheet.read_bytes(), b"old sheet\n")
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores permissions")
+    def test_read_only_sheet_folder_leaves_both_outputs(self):
+        folder = self.tmp / "ro"
+        folder.mkdir()
+        sheet = folder / "sheet.md"
+        folder.chmod(0o555)
+        try:
+            self.assert_refused(sheet)
+        finally:
+            folder.chmod(0o755)
+
+
+class CloneRootAndBranchTests(MineCase):
+    def make(self):
         repo = Repo(self.tmp / "repo")
         repo.commit("init", {"src/x.py": "x = 0\n"})
         repo.commit("feat: x (#1)", {"src/x.py": "x = 1\n", "tests/test_x.py": "t\n"})
-        out = self.tmp / "c.jsonl"
-        out.write_text("old\n")
-        code, stdout, _ = self.run_mine(self.prs([pr(1)]), "--clone", str(repo.path), "--out", str(out),
-                                        "--test-cmd", CMD, "--branch", "main", "--env-map",
-                                        str(self.tmp / "missing.json"))
-        self.assertEqual(code, 2)
-        self.assertEqual(out.read_text(), "old\n")
+        return repo
+
+    def test_clone_at_a_subfolder_gives_the_same_candidates_as_the_root(self):
+        repo = self.make()
+        _, out_root, _, path_root = self.mine([pr(1)], repo.path, out="root.jsonl")
+        code, out_sub, _, path_sub = self.mine([pr(1)], repo.path / "src", out="sub.jsonl")
+        self.assertEqual(code, 0)
+        self.assertEqual(out_sub, out_root)
+        self.assertEqual(len(self.tasks(path_sub)), 1)
+        self.assertEqual(self.tasks(path_sub), self.tasks(path_root))
+
+    def test_subfolder_clone_reads_the_root_config(self):
+        repo = self.make()
+        (repo.path / ".claude" / "sdd").mkdir(parents=True)
+        (repo.path / ".claude" / "sdd" / "config.json").write_text(
+            json.dumps({"test": {"filePattern": "nomatch/**"}}))
+        _, out_root, _, _ = self.mine([pr(1)], repo.path, out="root.jsonl")
+        _, out_sub, _, _ = self.mine([pr(1)], repo.path / "src", out="sub.jsonl")
+        self.assertEqual(out_root, "SKIPPED: #1: no test change\nMined 0 candidate tasks (1 skipped)\n")
+        self.assertEqual(out_sub, out_root)
+
+    def test_a_file_named_like_the_branch_does_not_confuse_git(self):
+        repo = Repo(self.tmp / "repo")
+        repo.commit("init", {"src/x.py": "x = 0\n", "main": "a file\n"})
+        repo.commit("feat: x (#1)", {"src/x.py": "x = 1\n", "tests/test_x.py": "t\n"})
+        code, out, _, path = self.mine([pr(1)], repo.path, "--branch", "main")
+        self.assertEqual((code, out), (0, "Mined 1 candidate tasks (0 skipped)\n"))
+        self.assertEqual(len(self.tasks(path)), 1)
 
 
 if __name__ == "__main__":

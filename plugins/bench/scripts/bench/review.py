@@ -12,14 +12,19 @@ class ReviewError(Exception):
     """A sheet that cannot be read or breaks a rule. str(error) is the text after `error: `."""
 
 
-def write_sheet(path, repo, tasks, sources):
-    """Write the sheet for candidate tasks; sources maps id -> (pull request number, title)."""
+def render_sheet(repo, tasks, sources):
+    """The sheet text for candidate tasks; sources maps id -> (pull request number, title)."""
     lines = [f"# Review: {repo}", "", USAGE]
     for task in tasks:
         number, title = sources[task["id"]]
         lines += ["", f"## {task['id']}", "Status: pending", f"Source: #{number} {title}",
                   OPEN, task["prompt"], CLOSE]
-    prsfmt.write_text(path, "\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
+
+
+def write_sheet(path, repo, tasks, sources):
+    """Write the sheet for candidate tasks (see render_sheet)."""
+    prsfmt.write_text(path, render_sheet(repo, tasks, sources))
 
 
 def _read(path):
