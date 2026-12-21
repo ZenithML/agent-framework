@@ -61,6 +61,63 @@ class WriterTests(unittest.TestCase):
         self.assertEqual(text, expected)
 
 
+class MarkerLikeLineTests(unittest.TestCase):
+    """Design scenario "Marker-like prompt lines round-trip"."""
+
+    def sheet_text(self, prompt):
+        return review.render_sheet("org/repo", [{"id": "a", "prompt": prompt}], {"a": (1, "t")})
+
+    def round_trip(self, prompt):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", self.sheet_text(prompt))
+            return review.parse_sheet(path, {"a"})["a"][1]
+
+    def test_closing_marker_line_is_escaped_and_round_trips(self):
+        prompt = "Before\n<!-- /prompt -->\nAfter\n\n## Not a heading"
+        self.assertIn("\\<!-- /prompt -->\n", self.sheet_text(prompt))
+        self.assertEqual(self.round_trip(prompt), prompt)
+
+    def test_indented_opening_marker_is_escaped_after_the_indent(self):
+        prompt = "Before\n  <!-- prompt -->\nAfter"
+        self.assertIn("\n  \\<!-- prompt -->\n", self.sheet_text(prompt))
+        self.assertEqual(self.round_trip(prompt), prompt)
+
+    def test_backslashed_marker_gets_one_more_backslash_and_loses_it_again(self):
+        prompt = "Before\n\\<!-- /prompt -->\nAfter"
+        self.assertIn("\n\\\\<!-- /prompt -->\n", self.sheet_text(prompt))
+        self.assertEqual(self.round_trip(prompt), prompt)
+
+    def test_opening_marker_with_trailing_spaces_starting_the_prompt(self):
+        prompt = "<!-- prompt -->  \t\nAfter"
+        self.assertEqual(self.round_trip(prompt), prompt)
+
+    def test_marker_text_mid_line_is_untouched(self):
+        prompt = "Write <!-- /prompt --> to close and <!-- prompt --> to open."
+        self.assertIn("\n" + prompt + "\n", self.sheet_text(prompt))
+        self.assertEqual(self.round_trip(prompt), prompt)
+
+    def test_closing_marker_with_trailing_whitespace_ends_the_prompt(self):
+        for tail in ("  ", "\t", " \t "):
+            with self.subTest(tail=repr(tail)), tempfile.TemporaryDirectory() as folder:
+                path = write(folder, "s.md",
+                             f"## a\nStatus: approved\n<!-- prompt -->\nText\n<!-- /prompt -->{tail}\n"
+                             "## b\nStatus: approved\n<!-- prompt -->\nB\n<!-- /prompt -->\n")
+                self.assertEqual(review.parse_sheet(path, {"a", "b"}),
+                                 {"a": ("approved", "Text"), "b": ("approved", "B")})
+
+    def test_indented_closing_marker_ends_the_prompt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md",
+                         "## a\nStatus: approved\n<!-- prompt -->\nText\n \t<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("approved", "Text")})
+
+    def test_opening_marker_with_surrounding_blanks_opens_the_prompt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md",
+                         "## a\nStatus: approved\n  <!-- prompt -->  \nText\n<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("approved", "Text")})
+
+
 class RoundTripTests(unittest.TestCase):
     def test_prompt_with_headings_and_status_line_round_trips(self):
         prompt = "## Goals\n\nShip the thing.\n\n## Out of Scope\n\nStatus: maybe later\n"

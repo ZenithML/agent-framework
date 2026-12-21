@@ -8,6 +8,40 @@ USAGE = ("Set Status to approved or rejected and edit the prompt between the mar
          "curate uses the edited prompt.")
 
 
+BLANKS = " \t"
+
+
+def _marker_like(line):
+    """The number of backslashes in front of a marker if the line, with surrounding spaces and tabs
+    removed, is backslashes (or none) followed by a prompt marker; otherwise None."""
+    bare = line.strip(BLANKS)
+    for marker in (OPEN, CLOSE):
+        if bare.endswith(marker):
+            slashes = bare[:-len(marker)]
+            if set(slashes) <= {"\\"}:
+                return len(slashes)
+    return None
+
+
+def _escape(prompt):
+    """One more backslash before the first non-blank character of every marker-like line."""
+    out = []
+    for line in prompt.split("\n"):
+        if _marker_like(line) is not None:
+            indent = len(line) - len(line.lstrip(BLANKS))
+            line = line[:indent] + "\\" + line[indent:]
+        out.append(line)
+    return "\n".join(out)
+
+
+def _unescape(line):
+    """Remove one backslash from an escaped marker-like line (the inverse of _escape)."""
+    if (_marker_like(line) or 0) > 0:
+        indent = len(line) - len(line.lstrip(BLANKS))
+        return line[:indent] + line[indent + 1:]
+    return line
+
+
 class ReviewError(Exception):
     """A sheet that cannot be read or breaks a rule. str(error) is the text after `error: `."""
 
@@ -18,7 +52,7 @@ def render_sheet(repo, tasks, sources):
     for task in tasks:
         number, title = sources[task["id"]]
         lines += ["", f"## {task['id']}", "Status: pending", f"Source: #{number} {title}",
-                  OPEN, task["prompt"], CLOSE]
+                  OPEN, _escape(task["prompt"]), CLOSE]
     return "\n".join(lines) + "\n"
 
 
@@ -44,16 +78,16 @@ def _sections(text):
     in_prompt = False
     for line in text.split("\n"):
         if in_prompt:
-            if line == CLOSE:
+            if line.strip(BLANKS) == CLOSE:
                 in_prompt = False
             else:
-                current["blocks"][-1].append(line)
+                current["blocks"][-1].append(_unescape(line))
         elif line.startswith("## "):
             current = {"id": line[3:].strip(), "status": None, "blocks": [], "unclosed": False}
             sections.append(current)
         elif current is None:
             continue  # text before the first section
-        elif line == OPEN:
+        elif line.strip(BLANKS) == OPEN:
             current["blocks"].append([])
             in_prompt = True
         elif line.startswith("Status:") and current["status"] is None:

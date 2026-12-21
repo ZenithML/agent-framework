@@ -524,8 +524,12 @@ Source: #<N> <title>
 - Change the `Status:` line to `Status: approved` or `Status: rejected`. The value is not case-sensitive,
   so `Approved` works. Only the first `Status:` line of a section counts.
 - Edit the prompt between the two markers. Curate writes the edited text, with surrounding whitespace
-  removed. Inside the markers a line that looks like a heading or a marker is prompt text, so a spec
-  prompt can keep its own `## Goals` headings.
+  removed. Inside the markers a line that looks like a heading is prompt text, so a spec
+  prompt can keep its own `## Goals` headings. The two marker lines are matched with surrounding
+  spaces and tabs removed, so a trailing space after `<!-- /prompt -->` does not matter. To let a prompt
+  quote the markers, mine writes a prompt line that is a marker (optionally already backslashed) with one
+  extra backslash before its first non-blank character, and curate removes one; leave those backslashes
+  in place when you edit.
 - Keep one section for each candidate, with both markers and a `Status:` line. Sections for ids that are
   not candidates are ignored, whatever they contain. Text before the first section is ignored.
 - An opening `<!-- prompt -->` with no closing marker hides every later section, so those candidates
