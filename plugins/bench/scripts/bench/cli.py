@@ -10,7 +10,8 @@ import tempfile
 from pathlib import Path
 
 from adapters import _common
-from bench import clock, followups, ghcollect, prsfmt, registry, retro, taskfmt, validate
+from bench import (clock, followups, ghcollect, gitrepo, mine, prsfmt, registry, retro, review,
+                   taskfmt, testfiles, validate)
 
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
@@ -268,6 +269,38 @@ def cmd_retro_collect(args):
     return EXIT_OK
 
 
+def cmd_mine(args):
+    try:
+        obj = prsfmt.load(args.file)
+        env_map = _common.load_env_map(args.env_map) if args.env_map else {}
+        env, test_cmd = mine.resolve_env(args, env_map, obj["repo"])
+        followups.check_work_tree(args.clone)
+        branch = args.branch or followups.branch_of(args.clone)
+        git = gitrepo.Git(args.clone)
+        if not git.branch_exists(branch):
+            raise mine.MineError(f"branch {branch} not found")
+        patterns = testfiles.patterns(args.clone, args.test_pattern)
+        tasks, skipped, sources = mine.mine(obj["prs"], git, branch, patterns, obj["repo"],
+                                            env, test_cmd, args.p2p)
+    except (prsfmt.PrsError, _common.InputError) as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    except (mine.MineError, followups.RetroError, gitrepo.GitError) as exc:
+        print(f"error: {exc.message}")
+        return EXIT_UNREADABLE
+    try:
+        prsfmt.write_text(args.out, "".join(taskfmt.dumps(task) + "\n" for task in tasks))
+        if args.review:
+            review.write_sheet(args.review, obj["repo"], tasks, sources)
+    except OSError as exc:
+        print(f"error: {exc.filename or args.out}: {exc.strerror or exc}")
+        return EXIT_UNREADABLE
+    for number, reason in skipped:
+        print(f"SKIPPED: #{number}: {reason}")
+    print(f"Mined {len(tasks)} candidate tasks ({len(skipped)} skipped)")
+    return EXIT_OK
+
+
 def _positive_int(text):
     if re.fullmatch(r"[0-9]+", text, re.ASCII) is None or int(text) < 1:
         raise argparse.ArgumentTypeError(f"must be a positive whole number of days: {text}")
@@ -325,6 +358,20 @@ def build_parser():
     retro_report.add_argument("--fix-window", type=_positive_int, default=14)
     retro_report.add_argument("--out")
     retro_report.add_argument("--json")
+    mine_cmd = commands.add_parser("mine", help="turn merged pull requests into candidate tasks")
+    mine_cmd.add_argument("file")
+    mine_cmd.add_argument("--clone", required=True)
+    mine_cmd.add_argument("--out", required=True)
+    mine_cmd.add_argument("--review")
+    mine_cmd.add_argument("--test-cmd")
+    mine_cmd.add_argument("--env-map")
+    env_group = mine_cmd.add_mutually_exclusive_group()
+    env_group.add_argument("--setup")
+    env_group.add_argument("--image")
+    mine_cmd.add_argument("--workdir")
+    mine_cmd.add_argument("--branch")
+    mine_cmd.add_argument("--test-pattern", action="append", default=[])
+    mine_cmd.add_argument("--p2p", choices=["others", "none"], default="others")
     return parser
 
 
@@ -336,6 +383,10 @@ def main(argv=None, adapters_dir=None):
             stream.reconfigure(errors="backslashreplace")
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "mine":
+        if (args.image is None) != (args.workdir is None):
+            parser.error("--image and --workdir must be given together")
+        return cmd_mine(args)
     if args.command == "check":
         return cmd_check(args.file)
     if args.command == "adapters":
