@@ -1,7 +1,7 @@
 """Tests for bench mine's test-file matcher and git layer (requirements Definitions; design Component
 Design rows for testfiles.py and gitrepo.py): bench/testfiles.py and bench/gitrepo.py."""
 import json
-import re
+import os
 import subprocess
 import sys
 import tempfile
@@ -348,6 +348,91 @@ class GitTests(TempCase):
             Git(repo).patch(before, after, ["a*.txt"])
         env = spy.call_args.kwargs["env"]
         self.assertEqual(env.get("GIT_LITERAL_PATHSPECS"), "1")
+
+    def test_patch_headers_carry_the_real_name_under_quotepath_true(self):
+        repo = self.repo()
+        write(repo, "base.txt", "one\n")
+        before = commit(repo, "base")
+        write(repo, "caf\u00e9.txt", "two\n")
+        after = commit(repo, "add cafe")
+        git(repo, "config", "core.quotePath", "true")
+        out = Git(repo).patch(before, after, ["caf\u00e9.txt"])
+        self.assertIn("diff --git a/caf\u00e9.txt b/caf\u00e9.txt\n", out)
+        self.assertNotIn("\\303\\251", out)
+
+    def test_an_oversized_first_path_makes_no_empty_batch(self):
+        repo = self.repo()
+        big = "big/" + "b" * 120 + ".txt"
+        small = [f"s/small_{i:02d}.txt" for i in range(8)]
+        names = [big, *small, "other.txt"]
+        for name in names:
+            write(repo, name, "one\n")
+        before = commit(repo, "base")
+        for name in names:
+            write(repo, name, "two\n")
+        after = commit(repo, "change")
+        git_obj = Git(repo)
+        base = ["diff", *gitrepo.PATCH_FLAGS, before, after, "--"]
+        limit = sum(len(arg) + 1 for arg in git_obj._argv(base)) + 50
+        with mock.patch.object(gitrepo, "ARG_LIMIT", limit), \
+                mock.patch.object(Git, "run", autospec=True, side_effect=Git.run) as run:
+            out = git_obj.patch(before, after, [big, *small])
+        self.assertGreater(run.call_count, 1)
+        for call in run.call_args_list:
+            command = call.args[1]
+            batch = command[command.index("--") + 1:]
+            self.assertTrue(batch, "a batch with no paths would diff the whole commit")
+            if batch != [big]:
+                length = sum(len(arg) + 1 for arg in git_obj._argv(command))
+                self.assertLess(length, limit)
+        self.assertIn(f"diff --git a/{big} b/{big}\n", out)
+        for name in small:
+            self.assertIn(f"diff --git a/{name} b/{name}\n", out)
+        self.assertNotIn("other.txt", out)
+
+    def test_non_utf8_names_and_blobs_round_trip_with_surrogateescape(self):
+        repo = self.repo()
+        write(repo, "ok.txt", "one\n")
+        before = commit(repo, "base")
+        name = os.fsdecode(b"bad\xff.txt")
+        write(repo, name, b"caf\xe9\n")
+        after = commit(repo, "non-utf8")
+        git_obj = Git(repo)
+        self.assertIn(("A", name), git_obj.changed(before, after))
+        self.assertIn(name, git_obj.ls_tree(after))
+        self.assertEqual(git_obj.show(after, name), b"caf\xe9\n".decode("utf-8", "surrogateescape"))
+
+    def test_patch_and_numstat_list_a_rename_as_delete_and_add(self):
+        repo = self.repo()
+        write(repo, "old.txt", "same\n" * 5)
+        before = commit(repo, "add")
+        git(repo, "mv", "old.txt", "new.txt")
+        after = commit(repo, "rename")
+        git_obj = Git(repo)
+        out = git_obj.patch(before, after, ["old.txt", "new.txt"])
+        self.assertIn("diff --git a/old.txt b/old.txt\ndeleted file mode 100644\n", out)
+        self.assertIn("diff --git a/new.txt b/new.txt\nnew file mode 100644\n", out)
+        self.assertNotIn("rename from", out)
+        self.assertCountEqual(git_obj.numstat(before, after, ["old.txt", "new.txt"]),
+                              [(0, 5, "old.txt"), (5, 0, "new.txt")])
+
+    def test_patch_ignores_a_textconv_driver(self):
+        repo = self.repo()
+        write(repo, ".gitattributes", "*.txt diff=upper\n")
+        write(repo, "doc.txt", "hello\n")
+        before = commit(repo, "base")
+        write(repo, "doc.txt", "world\n")
+        after = commit(repo, "change")
+        # Git 2.43 in this environment ignores a repo-local diff.<driver>.textconv, so the driver
+        # is supplied through the command-line config scope, which it does honour.
+        count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+        driver = {"GIT_CONFIG_COUNT": str(count + 1),
+                  f"GIT_CONFIG_KEY_{count}": "diff.upper.textconv",
+                  f"GIT_CONFIG_VALUE_{count}": "tr a-z A-Z <"}
+        with mock.patch.dict(os.environ, driver):
+            out = Git(repo).patch(before, after, ["doc.txt"])
+        self.assertIn("-hello\n+world\n", out)
+        self.assertNotIn("WORLD", out)
 
 
 if __name__ == "__main__":
