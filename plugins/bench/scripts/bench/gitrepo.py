@@ -1,6 +1,7 @@
 """Read-only git access for bench mine (design Component Design, gitrepo.py).
 
-Every command runs with pinned options (`core.quotePath=false`, `color.ui=never`) and with
+Every command runs with pinned options (`core.quotePath=false`, `color.ui=never`,
+`log.showSignature=false`) and with
 GIT_LITERAL_PATHSPECS=1, so glob characters in paths are literal. Output is decoded as utf-8 with
 surrogateescape, so non-utf-8 bytes survive a round trip.
 """
@@ -8,7 +9,7 @@ import os
 import subprocess
 
 ARG_LIMIT = 100_000  # characters per command line, counted as sum(len(arg) + 1)
-PINNED = ["-c", "core.quotePath=false", "-c", "color.ui=never"]
+PINNED = ["-c", "core.quotePath=false", "-c", "color.ui=never", "-c", "log.showSignature=false"]
 DIFF_FLAGS = ["--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
               "--src-prefix=a/", "--dst-prefix=b/"]
 # --binary is patch-only: it implies patch output, which would break --numstat parsing.

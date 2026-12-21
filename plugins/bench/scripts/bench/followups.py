@@ -133,8 +133,8 @@ def parse_revert(subject):
 
 def reverts(clone, branch, numbers):
     """Count reverts per pull request in `numbers` from the branch's first-parent subjects."""
-    result = subprocess.run(["git", "-C", clone, "log", "--first-parent", "--format=%s",
-                             f"refs/heads/{branch}", "--"],
+    result = subprocess.run(["git", "-C", clone, "-c", "log.showSignature=false", "log",
+                             "--first-parent", "--format=%s", f"refs/heads/{branch}", "--"],
                             capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise RetroError(f"git log failed (exit {result.returncode}): "

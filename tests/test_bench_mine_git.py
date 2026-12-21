@@ -437,3 +437,58 @@ class GitTests(TempCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _gpg_signed_repo(tmp):
+    """A repo with log.showSignature=true and one gpg-signed commit, or None when gpg cannot sign."""
+    home = Path(tmp) / "gnupg"
+    home.mkdir(mode=0o700)
+    env = dict(os.environ, GNUPGHOME=str(home))
+    made = subprocess.run(["gpg", "--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase", "",
+                           "--quick-generate-key", "t <t@t>", "default", "default", "never"],
+                          env=env, capture_output=True)
+    if made.returncode != 0:
+        return None
+    key = subprocess.run(["gpg", "--list-secret-keys", "--with-colons"], env=env, capture_output=True,
+                         text=True).stdout
+    key_id = next(line.split(":")[4] for line in key.splitlines() if line.startswith("sec"))
+    repo = make_repo(Path(tmp) / "repo")
+    write(repo, "a.txt", "a\n")
+    git(repo, "add", "-A")
+    cfg = ["-c", "commit.gpgsign=true", "-c", "gpg.format=openpgp", "-c", "gpg.program=gpg",
+           "-c", f"user.signingkey={key_id}"]
+    signed = subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *cfg,
+                             "commit", "-q", "-m", "feat: a (#1)"], env=env, capture_output=True)
+    if signed.returncode != 0:
+        return None
+    git(repo, "config", "log.showSignature", "true")
+    return repo, env
+
+
+class ShowSignatureTests(unittest.TestCase):
+    def test_pinned_disables_show_signature(self):
+        self.assertIn("log.showSignature=false", gitrepo.PINNED)
+
+    def test_log_and_show_ignore_log_show_signature(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            made = _gpg_signed_repo(tmp)
+            if made is None:
+                self.skipTest("gpg is not available to sign a commit")
+            repo, env = made
+            sha = git(repo, "rev-parse", "HEAD")
+            with mock.patch.dict(os.environ, env):
+                g = Git(repo)
+                self.assertEqual(g.first_parent_subjects("main"), [(sha, "feat: a (#1)")])
+                self.assertEqual(g.run(["show", "-s", "--format=%s", sha]), "feat: a (#1)\n")
+
+    def test_retro_reverts_ignore_log_show_signature(self):
+        from bench import followups
+        with tempfile.TemporaryDirectory() as tmp:
+            made = _gpg_signed_repo(tmp)
+            if made is None:
+                self.skipTest("gpg is not available to sign a commit")
+            repo, env = made
+            subject = 'Revert "feat: a (#1)" (#2)'
+            git(repo, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", subject)
+            with mock.patch.dict(os.environ, env):
+                self.assertEqual(followups.reverts(str(repo), "main", {1}), {1: 1})
