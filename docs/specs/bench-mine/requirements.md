@@ -183,10 +183,10 @@ markers; curate uses the edited text.
 
 The sheet is parsed line by line: outside the prompt markers, a line starting `## ` starts a section
 whose id is the rest of the line, trimmed; inside the markers (from a line that is
-`<!-- prompt -->` to a line that is `<!-- /prompt -->`, each compared with surrounding spaces and tabs
-removed) no line is a heading or a marker of another kind. So that a prompt can hold a line that looks
+`<!-- prompt -->` to a line that is `<!-- /prompt -->`, each compared with surrounding spaces, tabs
+and carriage returns removed) no line is a heading or a marker of another kind. So that a prompt can hold a line that looks
 like a marker (a spec prompt that quotes this format), mine escapes it: a prompt line that, with
-surrounding spaces and tabs removed, is one or more backslashes or none followed by `<!-- prompt -->`
+surrounding spaces, tabs and carriage returns removed, is one or more backslashes or none followed by `<!-- prompt -->`
 or `<!-- /prompt -->` gets one more backslash in front of its first non-blank character in the sheet,
 and curate removes one backslash from such a line when it reads the prompt, so the prompt round-trips
 unchanged. The status is the text after the first `Status:` line's colon, trimmed and lower-cased,
