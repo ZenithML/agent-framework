@@ -110,6 +110,18 @@ class KeepTests(CurateCase):
         self.assertEqual(out.splitlines()[:2], ["DROPPED: b: status pending",
                                                 "DROPPED: c: verdict invalid"])
 
+    def test_report_lookup_comes_before_empty_prompt(self):
+        code, out, _ = self.run_curate([task("a")], section("a", "approved", ""), report())
+        self.assertEqual(out.splitlines()[0], "DROPPED: a: not in the report")
+
+    def test_unclosed_marker_in_non_candidate_section_hides_later_candidates(self):
+        # Inside the markers no line is a heading (requirements Story 4), so the later section is text.
+        sheet = "## stranger\nStatus: approved\n<!-- prompt -->\nno close\n" + section("a", "approved", "A")
+        code, out, _ = self.run_curate([task("a")], sheet, report(("a", "valid")))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), ["DROPPED: a: not in the review sheet",
+                                            "Curated 0 of 1 candidates"])
+
 
 class RefuseTests(CurateCase):
     GOOD_SHEET = section("a", "approved", "A")
@@ -157,6 +169,38 @@ class RefuseTests(CurateCase):
 
     def test_two_report_entries_for_one_id(self):
         self.refuse(r"^error: .*r\.json: a: ", rep=report(("a", "valid"), ("a", "valid")))
+
+    def test_unclosed_prompt_marker_in_candidate_section(self):
+        self.refuse(r"^error: .*s\.md: a: .*not closed",
+                    sheet="## a\nStatus: approved\n<!-- prompt -->\nA\n")
+
+    def test_report_invalid_shapes_leave_existing_output(self):
+        bad = {
+            "tasks missing": {"schema": REPORT},
+            "tasks not a list": {"schema": REPORT, "tasks": {}},
+            "entry a bare string": {"schema": REPORT, "tasks": ["a"]},
+            "id an int": {"schema": REPORT, "tasks": [{"id": 5, "verdict": "valid"}]},
+            "verdict null": {"schema": REPORT, "tasks": [{"id": "a", "verdict": None}]},
+            "verdict an int": {"schema": REPORT, "tasks": [{"id": "a", "verdict": 1}]},
+        }
+        for name, rep in bad.items():
+            with self.subTest(name):
+                self.out.write_text("keep\n", encoding="utf-8")
+                code, out, _ = self.run_curate([task("a")], self.GOOD_SHEET, rep)
+                self.assertEqual(code, 2, out)
+                self.assertRegex(out, r"^error: .*r\.json: ")
+                self.assertEqual(len(out.splitlines()), 1, out)
+                self.assertEqual(self.out.read_text(encoding="utf-8"), "keep\n")
+
+    def test_candidate_line_not_json(self):
+        self.refuse(r"^error: .*c\.jsonl: line 2: not a JSON object$",
+                    raw_tasks=json.dumps(task("a")) + "\n{nope\n")
+
+    def test_candidate_line_json_non_object(self):
+        self.refuse(r"^error: .*c\.jsonl: line 1: not a JSON object$", raw_tasks="[1]\n")
+
+    def test_duplicate_candidate_ids(self):
+        self.refuse(r"^error: .*c\.jsonl: .*a", tasks=[task("a"), task("a")])
 
     def test_report_not_json(self):
         self.refuse(r"^error: .*r\.json: ", rep="{nope")

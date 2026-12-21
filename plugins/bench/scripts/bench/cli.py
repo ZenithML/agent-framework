@@ -346,7 +346,8 @@ def cmd_curate(args):
         problems = [p for p in problems if p.ref is not None]  # drop the file-level "no tasks"
         if problems:
             for problem in problems:
-                parts = [part for part in (problem.ref, problem.field, problem.reason) if part]
+                field = None if problem.field == "line" else problem.field  # "line N: line:" repeats itself
+                parts = [part for part in (problem.ref, field, problem.reason) if part]
                 print(f"error: {args.candidates}: " + ": ".join(parts))
             return EXIT_UNREADABLE
         sheet = review.parse_sheet(args.review, {task["id"] for task in tasks})
