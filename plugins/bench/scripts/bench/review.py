@@ -1,0 +1,81 @@
+"""The review sheet for bench mine (requirements Story 4): write_sheet writes it, parse_sheet reads the
+person's edits back for the candidate ids only."""
+from bench import prsfmt
+
+OPEN = "<!-- prompt -->"
+CLOSE = "<!-- /prompt -->"
+USAGE = ("Set Status to approved or rejected and edit the prompt between the markers; "
+         "curate uses the edited prompt.")
+
+
+class ReviewError(Exception):
+    """A sheet that cannot be read or breaks a rule. str(error) is the text after `error: `."""
+
+
+def write_sheet(path, repo, tasks, sources):
+    """Write the sheet for candidate tasks; sources maps id -> (pull request number, title)."""
+    lines = [f"# Review: {repo}", "", USAGE]
+    for task in tasks:
+        number, title = sources[task["id"]]
+        lines += ["", f"## {task['id']}", "Status: pending", f"Source: #{number} {title}",
+                  OPEN, task["prompt"], CLOSE]
+    prsfmt.write_text(path, "\n".join(lines) + "\n")
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+    except OSError as exc:
+        raise ReviewError(f"{path}: cannot be read: {exc.strerror or exc}") from None
+    except UnicodeDecodeError:
+        raise ReviewError(f"{path}: cannot be read: not valid UTF-8") from None
+
+
+def _sections(text):
+    """Split the sheet line by line. Inside prompt markers no line is a heading or a status."""
+    sections = []
+    current = None
+    in_prompt = False
+    for line in text.split("\n"):
+        if in_prompt:
+            if line == CLOSE:
+                in_prompt = False
+            else:
+                current["blocks"][-1].append(line)
+        elif line.startswith("## "):
+            current = {"id": line[3:].strip(), "status": None, "blocks": [], "unclosed": False}
+            sections.append(current)
+        elif current is None:
+            continue  # text before the first section
+        elif line == OPEN:
+            current["blocks"].append([])
+            in_prompt = True
+        elif line.startswith("Status:") and current["status"] is None:
+            current["status"] = line[len("Status:"):].strip().lower()
+    if in_prompt:
+        current["unclosed"] = True
+    return sections
+
+
+def parse_sheet(path, candidate_ids):
+    """Return {id: (status, prompt)} for the candidate ids that have a section; other sections are
+    ignored whatever their format."""
+    sections = _sections(_read(path))
+    result = {}
+    seen = set()
+    for section in sections:
+        sid = section["id"]
+        if sid not in candidate_ids:
+            continue
+        if sid in seen:
+            raise ReviewError(f"{path}: {sid}: more than one section for this id")
+        seen.add(sid)
+        if not section["blocks"]:
+            raise ReviewError(f"{path}: {sid}: missing prompt markers")
+        if section["unclosed"]:
+            raise ReviewError(f"{path}: {sid}: prompt marker {OPEN} is not closed by {CLOSE}")
+        if section["status"] is None:
+            raise ReviewError(f"{path}: {sid}: missing Status line")
+        result[sid] = (section["status"], "\n".join(section["blocks"][0]).strip())
+    return result

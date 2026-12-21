@@ -1,0 +1,178 @@
+"""Tests for bench mine's review sheet (requirements Story 4; design Component Design row for review.py
+and the "Sheet prompt with headings round-trips" scenario): bench/review.py.
+
+The writer test pins the exact text; the parser tests build sheets by hand so each fault is explicit.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BENCH_SCRIPTS = ROOT / "plugins/bench/scripts"
+sys.path.insert(0, str(BENCH_SCRIPTS))
+
+from bench import review  # noqa: E402
+from bench.review import ReviewError  # noqa: E402
+
+USAGE = ("Set Status to approved or rejected and edit the prompt between the markers; "
+         "curate uses the edited prompt.")
+
+
+def write(folder, name, text):
+    path = os.path.join(folder, name)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return path
+
+
+class WriterTests(unittest.TestCase):
+    def test_two_tasks_are_written_exactly(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "new", "sheet.md")
+            tasks = [{"id": "org/repo#1", "prompt": "Add x.\n\nDetails."},
+                     {"id": "org/repo#2", "prompt": "Fix y."}]
+            sources = {"org/repo#1": (1, "feat: add x"), "org/repo#2": (2, "fix: y")}
+            review.write_sheet(path, "org/repo", tasks, sources)
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+        expected = (
+            "# Review: org/repo\n"
+            "\n"
+            f"{USAGE}\n"
+            "\n"
+            "## org/repo#1\n"
+            "Status: pending\n"
+            "Source: #1 feat: add x\n"
+            "<!-- prompt -->\n"
+            "Add x.\n"
+            "\n"
+            "Details.\n"
+            "<!-- /prompt -->\n"
+            "\n"
+            "## org/repo#2\n"
+            "Status: pending\n"
+            "Source: #2 fix: y\n"
+            "<!-- prompt -->\n"
+            "Fix y.\n"
+            "<!-- /prompt -->\n"
+        )
+        self.assertEqual(text, expected)
+
+
+class RoundTripTests(unittest.TestCase):
+    def test_prompt_with_headings_and_status_line_round_trips(self):
+        prompt = "## Goals\n\nShip the thing.\n\n## Out of Scope\n\nStatus: maybe later\n"
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "sheet.md")
+            review.write_sheet(path, "org/repo", [{"id": "org/repo#1", "prompt": prompt}],
+                               {"org/repo#1": (1, "feat: x")})
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            # The person approves the section: only the Status line changes.
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text.replace("Status: pending", "Status:  Approved ", 1))
+            result = review.parse_sheet(path, {"org/repo#1"})
+        self.assertEqual(result, {"org/repo#1": ("approved", prompt.strip())})
+
+    def test_status_is_trimmed_and_lower_cased(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md",
+                         "# Review: org/repo\n\n## a\nStatus:  Approved \n<!-- prompt -->\nText\n"
+                         "<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("approved", "Text")})
+
+    def test_edited_prompt_is_returned_trimmed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md",
+                         "## a\nStatus: rejected\n<!-- prompt -->\n\n  Edited line.\n\n<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("rejected", "Edited line.")})
+
+    def test_text_before_first_section_is_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md",
+                         "# Review: org/repo\n\nStatus: approved\n<!-- prompt -->\n<!-- /prompt -->\n"
+                         "\n## a\nStatus: pending\n<!-- prompt -->\nP\n<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("pending", "P")})
+
+    def test_candidate_without_section_is_absent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", "## a\nStatus: approved\n<!-- prompt -->\nP\n<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a", "b"}), {"a": ("approved", "P")})
+
+
+class CandidateErrorTests(unittest.TestCase):
+    def assertReviewError(self, path, candidates, *names):
+        with self.assertRaises(ReviewError) as caught:
+            review.parse_sheet(path, candidates)
+        message = str(caught.exception)
+        self.assertIn(path, message)
+        for name in names:
+            self.assertIn(name, message)
+
+    def test_missing_markers_name_the_id(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", "## org/repo#7\nStatus: pending\nP\n")
+            self.assertReviewError(path, {"org/repo#7"}, "org/repo#7")
+
+    def test_missing_status_names_the_id(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", "## a\n<!-- prompt -->\nP\n<!-- /prompt -->\n")
+            self.assertReviewError(path, {"a"}, "a")
+
+    def test_status_inside_prompt_does_not_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", "## a\n<!-- prompt -->\nStatus: approved\n<!-- /prompt -->\n")
+            self.assertReviewError(path, {"a"}, "a")
+
+    def test_duplicate_section_names_the_id(self):
+        with tempfile.TemporaryDirectory() as folder:
+            section = "## a\nStatus: pending\n<!-- prompt -->\nP\n<!-- /prompt -->\n\n"
+            path = write(folder, "s.md", section + section)
+            self.assertReviewError(path, {"a"}, "a")
+
+    def test_unclosed_prompt_marker_names_the_id(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", "## a\nStatus: approved\n<!-- prompt -->\nP\n")
+            self.assertReviewError(path, {"a"}, "a")
+
+    def test_unreadable_file_is_a_review_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "missing.md")
+            with self.assertRaises(ReviewError) as caught:
+                review.parse_sheet(path, {"a"})
+        self.assertTrue(str(caught.exception).startswith(f"{path}: cannot be read: "))
+
+
+class NonCandidateTests(unittest.TestCase):
+    def test_missing_markers_for_other_id_are_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md",
+                         "## other\nno markers here\n\n## a\nStatus: approved\n<!-- prompt -->\nP\n"
+                         "<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("approved", "P")})
+
+    def test_missing_status_for_other_id_is_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", "## other\n<!-- prompt -->\nP\n<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, set()), {})
+
+    def test_duplicate_section_for_other_id_is_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            section = "## other\nStatus: x\n<!-- prompt -->\nP\n<!-- /prompt -->\n\n"
+            path = write(folder, "s.md", section + section + "## a\nStatus: approved\n"
+                         "<!-- prompt -->\nQ\n<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("approved", "Q")})
+
+    def test_unclosed_marker_for_other_id_swallows_later_sections(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", "## other\nStatus: x\n<!-- prompt -->\nP\n\n## a\n"
+                         "Status: approved\n<!-- prompt -->\nQ\n<!-- /prompt -->\n")
+            # The unclosed marker is inside the other section, so "## a" is part of its prompt,
+            # and the candidate has no section of its own.
+            self.assertEqual(review.parse_sheet(path, {"a"}), {})
+
+
+if __name__ == "__main__":
+    unittest.main()
