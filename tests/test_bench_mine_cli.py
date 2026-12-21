@@ -13,6 +13,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "plugins/bench/scripts"))
+from bench import validate  # noqa: E402
+
 CLI = ROOT / "plugins/bench/scripts/sdd-bench"
 CMD = "python -m pytest {tests}"
 REPO = "acme/widgets"
@@ -102,6 +105,31 @@ class MineCase(unittest.TestCase):
     def tasks(self, path):
         text = Path(path).read_text(encoding="utf-8")
         return [json.loads(line) for line in text.split("\n") if line]
+
+
+class NonUtf8Tests(MineCase):
+    """Bytes that are not utf-8 survive mine and then validate's patch application unchanged."""
+
+    def test_hidden_tests_apply_with_the_original_bytes(self):
+        repo = Repo(self.tmp / "r")
+        repo.commit("init", {"src/x.py": "x = 0\n"})
+        content = b"# caf\xe9\ndef test_x(): pass\n"
+        repo.commit("feat: add x (#1)", {"src/x.py": "x = 1\n", "tests/test_x.py": content})
+        code, _, err, path = self.mine([pr(1, "feat: add x")], repo.path)
+        self.assertEqual(code, 0, err)
+        task = self.tasks(path)[0]
+        work = self.tmp / "w"
+        subprocess.run(["git", "clone", "-q", str(repo.path), str(work)], check=True)
+        git(work, "checkout", "-q", "--detach", task["base_commit"])
+        code, out = validate.run_process(["git", "apply", "--whitespace=nowarn", "-"], cwd=work,
+                                         timeout=30, stdin_text=task["hidden_tests"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual((work / "tests/test_x.py").read_bytes(), content)
+
+    def test_patch_bytes_helper(self):
+        self.assertEqual(validate.patch_bytes("caf\udce9 \u00e9"), b"caf\xe9 \xc3\xa9")
+        self.assertEqual(validate.patch_bytes("a\ud800b"), "a\ud800b".encode("utf-8", "surrogatepass"))
+        self.assertEqual(validate.patch_bytes("\udce9\ud800"), b"\xe9\xed\xa0\x80")
 
 
 class BasicTests(MineCase):
