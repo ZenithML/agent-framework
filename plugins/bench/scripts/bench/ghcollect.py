@@ -104,15 +104,14 @@ def _commit_shas(owner, name, number):
 
 
 def _commit_is_red(owner, name, sha):
-    red = False
     page = 1
     while True:
         path = f"repos/{owner}/{name}/commits/{sha}/check-runs?per_page={PER_PAGE}&page={page}"
         runs = _items(path, _field(path, gh_json(path), "check_runs"))
         if any(_field(path, run, "conclusion") in RED_CONCLUSIONS for run in runs):
-            red = True
+            return True  # one red run is enough; later pages are not fetched
         if len(runs) < PER_PAGE:
-            return red
+            return False
         page += 1
 
 
