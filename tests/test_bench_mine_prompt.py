@@ -69,6 +69,9 @@ class StepTests(unittest.TestCase):
     def test_step1_ledger_comment_is_removed(self):
         self.assertEqual(desc('Summary.\n<!-- sdd-ledger: {"group":"x"} -->\n'), "T\n\nSummary.")
 
+    def test_step1_unclosed_comment_is_kept_with_the_text_after_it(self):
+        self.assertEqual(desc("Keep <!-- open\nmore text"), "T\n\nKeep <!-- open\nmore text")
+
     # Step 2: fenced blocks.
     def test_step2_backtick_fence_is_removed(self):
         self.assertEqual(desc("Before\n```\nsrc/x.py\n```\nAfter"), "T\n\nBefore\nAfter")
@@ -89,6 +92,12 @@ class StepTests(unittest.TestCase):
     def test_step3_only_the_exact_line_cuts(self):
         self.assertEqual(desc("## Verification notes\nkept"), "T\n\n## Verification notes\nkept")
 
+    def test_step3_verification_line_with_trailing_spaces_cuts(self):
+        self.assertEqual(desc("Intro\n## Verification   \nRan tests."), "T\n\nIntro")
+
+    def test_step3_verification_line_with_trailing_tab_cuts(self):
+        self.assertEqual(desc("Intro\n## Verification\t\nRan tests."), "T\n\nIntro")
+
     # Step 4: attribution, generated lines, bare URLs, table lines.
     def test_step4_requested_by_and_generated_lines_are_removed(self):
         self.assertEqual(desc("_Requested by a maintainer_\n🤖 Generated with [Tool](https://x.dev)\nKeep"),
@@ -96,6 +105,13 @@ class StepTests(unittest.TestCase):
 
     def test_step4_bare_url_line_is_removed(self):
         self.assertEqual(desc("Keep\n  https://example.com/b  \nAlso"), "T\n\nKeep\nAlso")
+
+    def test_step4_bare_http_url_line_is_removed(self):
+        self.assertEqual(desc("Keep\nhttp://example.com/x\nAlso"), "T\n\nKeep\nAlso")
+
+    def test_step4_bare_http_url_without_a_dot_is_removed(self):
+        # Step 6 cannot catch this one (no dot), so only step 4 removes it.
+        self.assertEqual(desc("Keep\nhttp://localhost/x\nAlso"), "T\n\nKeep\nAlso")
 
     def test_step4_table_lines_are_removed(self):
         self.assertEqual(desc("Keep\n| a | b |\n|---|---|\n  | c |  \nAlso"), "T\n\nKeep\nAlso")
@@ -114,6 +130,20 @@ class StepTests(unittest.TestCase):
         self.assertEqual(desc("Run `one\ntwo` now"), "T\n\nRun `one\ntwo` now")
 
     # Step 6: whitespace tokens that are a path or URL after stripping punctuation.
+    def test_step6_path_wrapped_in_punctuation_is_removed(self):
+        for token in ("[src/a.py]", "{x/y.z}", "<a/b.c>", "src/a.py;", "src/a.py:", "src/a.py!",
+                      "src/a.py?", "'src/a.py'"):
+            with self.subTest(token=token):
+                self.assertEqual(desc(f"Keep {token} here"), "T\n\nKeep here")
+
+    def test_step6_dot_held_only_by_a_wrapper_does_not_make_a_path(self):
+        # Stripping both ends leaves "src/a" with no dot, so the token is kept as written.
+        # Removing any wrapper from PUNCT would leave its dot in the core and remove the token.
+        for wrapper in "[]{}<>;:!?'":
+            token = f"{wrapper}.src/a{wrapper}"
+            with self.subTest(wrapper=wrapper):
+                self.assertEqual(desc(f"Keep {token} here"), f"T\n\nKeep {token} here")
+
     def test_step6_path_in_parentheses_with_comma_is_removed(self):
         self.assertEqual(desc("See (src/a.py), then go."), "T\n\nSee then go.")
 
