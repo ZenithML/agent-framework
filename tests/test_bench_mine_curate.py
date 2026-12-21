@@ -137,6 +137,18 @@ class MarkerLikeLineTests(CurateCase):
         self.assertEqual(self.written()[0]["prompt"], prompt)
 
 
+    def test_carriage_return_marker_line_survives_sheet_and_curate(self):
+        sys.path.insert(0, str(ROOT / "plugins/bench/scripts"))
+        from bench import review
+        prompt = "x\r\n<!-- /prompt -->\r\ny"
+        sheet_path = self.tmp / "made.md"
+        review.write_sheet(str(sheet_path), "o/r", [{"id": "a", "prompt": prompt}], {"a": (1, "t")})
+        sheet = sheet_path.read_text(encoding="utf-8").replace("Status: pending", "Status: approved")
+        code, out, _ = self.run_curate([task("a")], sheet, report(("a", "valid")))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.written()[0]["prompt"], prompt.replace("\r\n", "\n"))
+
+
 class RefuseTests(CurateCase):
     GOOD_SHEET = section("a", "approved", "A")
 

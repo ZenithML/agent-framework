@@ -96,6 +96,30 @@ class MarkerLikeLineTests(unittest.TestCase):
         self.assertIn("\n" + prompt + "\n", self.sheet_text(prompt))
         self.assertEqual(self.round_trip(prompt), prompt)
 
+    def test_carriage_return_marker_line_is_escaped_and_keeps_all_text(self):
+        prompt = "x\r\n<!-- /prompt -->\r\ny"
+        self.assertIn("\n\\<!-- /prompt -->\r\n", self.sheet_text(prompt))
+        self.assertEqual(self.round_trip(prompt), prompt.replace("\r\n", "\n"))
+
+    def test_carriage_return_closing_marker_ends_the_prompt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md",
+                         "## a\r\nStatus: approved\r\n<!-- prompt -->\r\nText\r\n<!-- /prompt -->\r\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("approved", "Text")})
+
+    def test_line_ending_with_a_marker_stays_unescaped(self):
+        for prompt in ("Write <!-- /prompt -->", "Write <!-- prompt -->"):
+            with self.subTest(prompt=prompt):
+                self.assertIn("\n" + prompt + "\n", self.sheet_text(prompt))
+                self.assertEqual(self.round_trip(prompt), prompt)
+
+    def test_hand_edited_zero_backslash_marker_like_line_is_kept_unchanged(self):
+        for line in ("  <!-- prompt -->", "<!-- prompt -->  "):
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as folder:
+                path = write(folder, "s.md",
+                             f"## a\nStatus: approved\n<!-- prompt -->\nA\n{line}\nB\n<!-- /prompt -->\n")
+                self.assertEqual(review.parse_sheet(path, {"a"})["a"][1], f"A\n{line}\nB")
+
     def test_closing_marker_with_trailing_whitespace_ends_the_prompt(self):
         for tail in ("  ", "\t", " \t "):
             with self.subTest(tail=repr(tail)), tempfile.TemporaryDirectory() as folder:

@@ -8,12 +8,12 @@ USAGE = ("Set Status to approved or rejected and edit the prompt between the mar
          "curate uses the edited prompt.")
 
 
-BLANKS = " \t"
+BLANKS = " \t\r"
 
 
 def _marker_like(line):
-    """The number of backslashes in front of a marker if the line, with surrounding spaces and tabs
-    removed, is backslashes (or none) followed by a prompt marker; otherwise None."""
+    """The number of backslashes in front of a marker if the line, with surrounding spaces, tabs and
+    carriage returns removed, is backslashes (or none) followed by a prompt marker; otherwise None."""
     bare = line.strip(BLANKS)
     for marker in (OPEN, CLOSE):
         if bare.endswith(marker):
