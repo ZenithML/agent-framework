@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from adapters import _common
-from bench import (clock, followups, ghcollect, gitrepo, mine, prsfmt, registry, retro, review,
+from bench import (clock, curate, followups, ghcollect, gitrepo, mine, prsfmt, registry, retro, review,
                    taskfmt, testfiles, validate)
 
 EXIT_OK = 0
@@ -335,6 +335,37 @@ def cmd_mine(args):
     return EXIT_OK
 
 
+def cmd_curate(args):
+    try:
+        try:
+            tasks, problems = taskfmt.check_lines(args.candidates)
+        except OSError as exc:
+            raise curate.CurateError(f"{args.candidates}: {exc.strerror or exc}") from None
+        except UnicodeError as exc:
+            raise curate.CurateError(f"{args.candidates}: {exc}") from None
+        problems = [p for p in problems if p.ref is not None]  # drop the file-level "no tasks"
+        if problems:
+            for problem in problems:
+                parts = [part for part in (problem.ref, problem.field, problem.reason) if part]
+                print(f"error: {args.candidates}: " + ": ".join(parts))
+            return EXIT_UNREADABLE
+        sheet = review.parse_sheet(args.review, {task["id"] for task in tasks})
+        report = curate.load_report(args.report)
+    except (review.ReviewError, curate.CurateError) as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    kept, lines = curate.curate(tasks, sheet, report)
+    try:
+        _write_all([(args.out, "".join(taskfmt.dumps(task) + "\n" for task in kept))])
+    except _OutputError as exc:
+        print(f"error: {exc.path}: {exc.reason}")
+        return EXIT_UNREADABLE
+    for line in lines:
+        print(line)
+    print(f"Curated {len(kept)} of {len(tasks)} candidates")
+    return EXIT_OK
+
+
 def _positive_int(text):
     if re.fullmatch(r"[0-9]+", text, re.ASCII) is None or int(text) < 1:
         raise argparse.ArgumentTypeError(f"must be a positive whole number of days: {text}")
@@ -406,6 +437,11 @@ def build_parser():
     mine_cmd.add_argument("--branch")
     mine_cmd.add_argument("--test-pattern", action="append", default=[])
     mine_cmd.add_argument("--p2p", choices=["others", "none"], default="others")
+    curate_cmd = commands.add_parser("curate", help="keep the approved, valid candidates")
+    curate_cmd.add_argument("candidates")
+    curate_cmd.add_argument("--review", required=True)
+    curate_cmd.add_argument("--report", required=True)
+    curate_cmd.add_argument("--out", required=True)
     return parser
 
 
@@ -421,6 +457,8 @@ def main(argv=None, adapters_dir=None):
         if (args.image is None) != (args.workdir is None):
             parser.error("--image and --workdir must be given together")
         return cmd_mine(args)
+    if args.command == "curate":
+        return cmd_curate(args)
     if args.command == "check":
         return cmd_check(args.file)
     if args.command == "adapters":
