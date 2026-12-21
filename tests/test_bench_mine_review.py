@@ -174,5 +174,39 @@ class NonCandidateTests(unittest.TestCase):
             self.assertEqual(review.parse_sheet(path, {"a"}), {})
 
 
+class ParsingDetailTests(unittest.TestCase):
+    def test_first_status_outside_markers_wins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", "## a\nStatus: approved\nStatus: rejected\n"
+                         "<!-- prompt -->\nP\n<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("approved", "P")})
+
+    def test_first_prompt_block_is_used(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", "## a\nStatus: approved\n<!-- prompt -->\nFirst\n"
+                         "<!-- /prompt -->\n<!-- prompt -->\nSecond\n<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("approved", "First")})
+
+    def test_heading_id_is_stripped_of_surrounding_spaces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = write(folder, "s.md", "##   a   \nStatus: approved\n<!-- prompt -->\nP\n"
+                         "<!-- /prompt -->\n")
+            self.assertEqual(review.parse_sheet(path, {"a"}), {"a": ("approved", "P")})
+
+    def test_crlf_sheet_parses_like_lf_sheet(self):
+        lf = ("# Review: org/repo\n\n## a\nStatus: approved\n<!-- prompt -->\nLine one\n\nLine two\n"
+              "<!-- /prompt -->\n")
+        expected = {"a": ("approved", "Line one\n\nLine two")}
+        with tempfile.TemporaryDirectory() as folder:
+            lf_path = os.path.join(folder, "lf.md")
+            crlf_path = os.path.join(folder, "crlf.md")
+            with open(lf_path, "wb") as handle:
+                handle.write(lf.encode("utf-8"))
+            with open(crlf_path, "wb") as handle:
+                handle.write(lf.replace("\n", "\r\n").encode("utf-8"))
+            self.assertEqual(review.parse_sheet(lf_path, {"a"}), expected)
+            self.assertEqual(review.parse_sheet(crlf_path, {"a"}), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

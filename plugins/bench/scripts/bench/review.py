@@ -60,7 +60,11 @@ def _sections(text):
 
 def parse_sheet(path, candidate_ids):
     """Return {id: (status, prompt)} for the candidate ids that have a section; other sections are
-    ignored whatever their format."""
+    ignored whatever their format.
+
+    The first Status line outside the markers and the first prompt block of a section are used.
+    An unclosed prompt marker in a section for another id hides every later section, so those
+    candidates are absent from the result (curate reports them as not in the review sheet)."""
     sections = _sections(_read(path))
     result = {}
     seen = set()
