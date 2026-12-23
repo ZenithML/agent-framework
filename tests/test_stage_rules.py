@@ -47,7 +47,7 @@ class StageRulesTests(unittest.TestCase):
         self.assertNotIn("<DOCS_ROOT>/standards/branching", init)
 
     def test_no_standards_folder_changes_nothing(self):
-        self.assertIn("no `<STANDARDS_DIR>` folder, or no Stage rules in it, changes nothing", text("agents/planner.md"))
+        self.assertIn("no `<STANDARDS_DIR>` folder, or no Stage rules in it, adds no rules", text("agents/planner.md"))
         self.assertIn("No standards folder, or no Stage rules in it: skip this step.", text("skills/prepare-docs/SKILL.md"))
 
 
