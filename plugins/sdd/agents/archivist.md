@@ -74,7 +74,7 @@ Report any unresolved decisions with domain and context.
 
 ### Check 5: Task / issue linkage
 
-Skip this check for a domain without a local tasks.md, and if the project does not use per-task GitHub issues (i.e., no tasks in any `tasks.md` reference `(#N)` style issue links — treat that as an opt-out signal).
+Skip this check for a domain without a local tasks.md, or if the project does not use per-task GitHub issues (i.e., no tasks in any `tasks.md` reference `(#N)` style issue links — treat that as an opt-out signal).
 
 Otherwise, for each `tasks.md`, verify every completed task (`- [x]`) references a GitHub issue number (`(#N)`).
 

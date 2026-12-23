@@ -54,7 +54,7 @@ default `<docs.root>/standards/`) and read the `## Stage rules` section of each 
 the change touches what it covers. Apply the **Spec** rules to requirements.md (a section a standard
 asks for is added there) and the **Plan** rules to tasks.md (a task a standard asks for is added, in
 the place it says). Name each standard you applied in requirements.md's References. A repository
-with no `<STANDARDS_DIR>` folder, or no Stage rules in it, changes nothing.
+with no `<STANDARDS_DIR>` folder, or no Stage rules in it, adds no rules: carry on with the stage.
 
 ---
 
