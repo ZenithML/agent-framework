@@ -19,6 +19,12 @@ sys.path.insert(0, str(BENCH_SCRIPTS))
 from bench import taskfmt  # noqa: E402
 
 COMMANDS = ("check", "adapters", "convert", "validate")
+PRS_FIELDS = ("schema", "repo", "since", "collected_at", "prs", "number", "title", "body", "created_at",
+              "merged_at", "commits", "additions", "deletions", "ci_failed_commits")
+RETRO_KEYS = ("schema", "repo", "since", "collected_at", "fix_window", "clone", "groups", "prs",
+              "group", "median_hours_to_merge", "prs_with_red_ci", "prs_with_red_ci_known",
+              "median_red_commits", "prs_with_followup_fix", "reverts", "median_lines_changed",
+              "hours_to_merge", "red_commits", "followup_fixes", "lines_changed", "title", "number")
 
 
 def read(relative):
@@ -43,6 +49,13 @@ class MarketplaceEntryTest(unittest.TestCase):
 
     def test_bench_is_listed_at_its_manifest_version(self):
         self.assertEqual(self.entry()["version"], bench_version())
+
+    def test_bench_is_at_0_2_0_in_manifest_and_marketplace(self):
+        self.assertEqual(bench_version(), "0.2.0")
+        self.assertEqual(self.entry()["version"], "0.2.0")
+
+    def test_marketplace_description_mentions_the_retro_report(self):
+        self.assertIn("retro report", flat(self.entry()["description"]))
 
     def test_source_points_at_the_plugin_folder(self):
         self.assertEqual(self.entry()["source"], "./plugins/bench")
@@ -69,12 +82,24 @@ class PluginsDocTest(unittest.TestCase):
         self.assertIn("plugins/bench", doc)
         self.assertIn("../plugins/bench/README.md", doc)
 
+    def test_bench_section_mentions_retro(self):
+        doc = read("docs/plugins.md")
+        self.assertIn("## bench: benchmarks for coding agents", doc)
+        section = doc.split("## bench: benchmarks for coding agents", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("retro", section)
+
 
 class IndexRowTest(unittest.TestCase):
-    def bench_row(self):
-        rows = [line for line in read("docs/INDEX.md").splitlines() if "bench" in line and line.startswith("|")]
-        self.assertEqual(len(rows), 1, "docs/INDEX.md needs exactly one bench row")
+    def row(self, name):
+        rows = [line for line in read("docs/INDEX.md").splitlines() if line.startswith(f"| {name}:")]
+        self.assertEqual(len(rows), 1, f"docs/INDEX.md needs exactly one {name} row")
         return rows[0]
+
+    def bench_row(self):
+        return self.row("bench")
+
+    def retro_row(self):
+        return self.row("bench-retro")
 
     def test_row_is_a_bench_spec_with_version_and_status(self):
         row = self.bench_row()
@@ -86,6 +111,21 @@ class IndexRowTest(unittest.TestCase):
         self.assertIn("specs/bench/requirements.md", row)
         self.assertIn("specs/bench/design.md", row)
         self.assertNotIn("tasks.md", row)
+
+    def test_retro_row_is_a_bench_retro_spec_at_0_2_0_and_approved(self):
+        row = self.retro_row()
+        self.assertIn("(bench 0.2.0)", row)
+        self.assertIn("Approved", row)
+
+    def test_retro_row_links_requirements_and_design_only(self):
+        row = self.retro_row()
+        self.assertIn("specs/bench-retro/requirements.md", row)
+        self.assertIn("specs/bench-retro/design.md", row)
+        self.assertNotIn("tasks.md", row)
+
+    def test_retro_row_sits_directly_below_the_bench_row(self):
+        lines = read("docs/INDEX.md").splitlines()
+        self.assertEqual(lines.index(self.retro_row()), lines.index(self.bench_row()) + 1)
 
 
 class ReadmeTest(unittest.TestCase):
@@ -195,6 +235,47 @@ class ReadmeTest(unittest.TestCase):
                 self.assertTrue(any(line.startswith("--- ") for line in lines))
                 self.assertTrue(any(line.startswith("+++ ") for line in lines))
                 self.assertTrue(any(line.startswith("@@") for line in lines))
+
+
+class RetroDocsTest(unittest.TestCase):
+    section = ReadmeTest.section
+
+    def setUp(self):
+        self.readme = read("plugins/bench/README.md")
+
+    def test_retro_commands_are_documented(self):
+        for command in ("collect", "report"):
+            with self.subTest(command=command):
+                self.assertIn(f"### sdd-bench retro {command}", self.readme.splitlines())
+
+    def test_readme_names_the_retro_formats_and_the_clock_override(self):
+        for text in ("retro collect", "retro report", "sdd-bench/prs@1", "sdd-bench/retro@1", "SDD_BENCH_NOW"):
+            with self.subTest(text=text):
+                self.assertIn(text, self.readme)
+
+    def test_every_prs_field_is_documented(self):
+        missing = [f for f in PRS_FIELDS if f"`{f}`" not in self.readme]
+        self.assertEqual(missing, [], "README must name every sdd-bench/prs@1 field in backticks")
+
+    def test_every_retro_json_key_is_documented(self):
+        missing = [k for k in RETRO_KEYS if f"`{k}`" not in self.readme]
+        self.assertEqual(missing, [], "README must name every sdd-bench/retro@1 key in backticks")
+
+    def test_both_retro_commands_state_exit_codes(self):
+        for heading in ("### sdd-bench retro collect", "### sdd-bench retro report"):
+            with self.subTest(heading=heading):
+                self.assertIn("Exit codes", flat(self.section(heading)))
+
+    def test_report_documents_the_observational_caveat_and_squash_limit(self):
+        report = flat(self.section("### sdd-bench retro report"))
+        self.assertIn("Observational", report)
+        self.assertIn("(#N)", report)
+
+    def test_report_documents_clone_and_the_escapes_lookup(self):
+        report = flat(self.section("### sdd-bench retro report"))
+        self.assertIn("--clone", report)
+        self.assertIn("escapes.py", report)
+        self.assertIn("--escapes", report)
 
 
 class CiWiringTest(unittest.TestCase):

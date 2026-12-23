@@ -1,14 +1,16 @@
 """sdd-bench command line: argparse, output lines and exit codes."""
 import argparse
+import datetime as dt
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 from adapters import _common
-from bench import registry, taskfmt, validate
+from bench import clock, followups, ghcollect, prsfmt, registry, retro, taskfmt, validate
 
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
@@ -180,6 +182,104 @@ def cmd_validate(args):
     return EXIT_OK if all_valid else EXIT_PROBLEMS
 
 
+def _followup_counts(clone, escapes, fix_window, prs, now):
+    """(fixes, reverts) per pull request number: escapes.py in the clone, then the first-parent subjects."""
+    followups.check_work_tree(clone)
+    script = followups.find_escapes_script(escapes)
+    oldest = min(clock.parse_datetime(pr["merged_at"]) for pr in prs)
+    days = followups.escape_days(oldest, now)
+    numbers = {pr["number"] for pr in prs}
+    fixes = followups.followup_fixes(clone, script, days, fix_window, numbers)
+    reverts = followups.reverts(clone, followups.branch_of(clone), numbers)
+    return fixes, reverts
+
+
+def cmd_retro_report(args):
+    try:
+        now = clock.now()
+    except ValueError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    try:
+        obj = prsfmt.load(args.file)
+    except prsfmt.PrsError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    prs = obj["prs"]
+    clone = args.clone is not None
+    fixes = reverts = None
+    try:
+        if prs and clone:
+            fixes, reverts = _followup_counts(args.clone, args.escapes, args.fix_window, prs, now)
+    except followups.RetroError as exc:
+        print(f"error: {exc.message}")
+        return EXIT_UNREADABLE
+
+    owner, name = obj["repo"].split("/")
+    out = args.out or os.path.join("bench-results", f"retro-{owner}-{name}.md")
+    meta = {"repo": obj["repo"], "since": obj["since"], "collected_at": obj["collected_at"],
+            "fix_window": args.fix_window}
+    rows = retro.rows(prs, fixes, reverts)
+    try:
+        prsfmt.write_text(out, retro.render_markdown(meta, rows, clone))
+    except OSError as exc:
+        print(f"error: {out}: {exc.strerror or exc}")
+        return EXIT_UNREADABLE
+    if args.json:
+        try:
+            prsfmt.dump(args.json, retro.render_json(meta, rows, clone))
+        except OSError as exc:
+            print(f"error: {args.json}: {exc.strerror or exc}")
+            return EXIT_UNREADABLE
+    print(f"Wrote {out}")
+    return EXIT_OK
+
+
+def cmd_retro_collect(args):
+    try:
+        now = clock.now()
+    except ValueError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    try:
+        since_dt = now - dt.timedelta(days=args.since)
+        since_text, collected_text = clock.format_utc(since_dt), clock.format_utc(now)
+    except OverflowError:
+        print(f"error: --since {args.since}: the window is outside the dates 0001 to 9999")
+        return EXIT_UNREADABLE
+    try:
+        prs = ghcollect.collect(args.repo, since_dt, ci=not args.no_ci)
+    except ghcollect.GhError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    obj = {
+        "schema": prsfmt.SCHEMA,
+        "repo": args.repo,
+        "since": since_text,
+        "collected_at": collected_text,
+        "prs": prs,
+    }
+    try:
+        prsfmt.dump(args.out, obj)
+    except OSError as exc:
+        print(f"error: {args.out}: {exc.strerror or exc}")
+        return EXIT_UNREADABLE
+    print(f"Collected {len(prs)} merged pull requests from {args.repo}")
+    return EXIT_OK
+
+
+def _positive_int(text):
+    if re.fullmatch(r"[0-9]+", text, re.ASCII) is None or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive whole number of days: {text}")
+    return int(text)
+
+
+def _repo_arg(text):
+    if re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", text, re.ASCII) is None:
+        raise argparse.ArgumentTypeError(f"must be owner/name: {text}")
+    return text
+
+
 def _timeout(text):
     try:
         value = float(text)
@@ -211,6 +311,20 @@ def build_parser():
     validate_cmd.add_argument("--keep", action="store_true")
     validate_cmd.add_argument("--timeout", type=_timeout, default=1800)
     validate_cmd.add_argument("--report")
+    retro = commands.add_parser("retro", help="merged-pull-request retro (slice 2)")
+    retro_commands = retro.add_subparsers(dest="retro_command", required=True)
+    retro_collect = retro_commands.add_parser("collect", help="read merged pull requests through gh")
+    retro_collect.add_argument("--repo", required=True, type=_repo_arg)
+    retro_collect.add_argument("--out", required=True)
+    retro_collect.add_argument("--since", type=_positive_int, default=90)
+    retro_collect.add_argument("--no-ci", action="store_true")
+    retro_report = retro_commands.add_parser("report", help="report on a sdd-bench/prs@1 file")
+    retro_report.add_argument("file")
+    retro_report.add_argument("--clone")
+    retro_report.add_argument("--escapes")
+    retro_report.add_argument("--fix-window", type=_positive_int, default=14)
+    retro_report.add_argument("--out")
+    retro_report.add_argument("--json")
     return parser
 
 
@@ -230,4 +344,8 @@ def main(argv=None, adapters_dir=None):
         return cmd_convert(args, adapters_dir)
     if args.command == "validate":
         return cmd_validate(args)
+    if args.command == "retro":
+        if args.retro_command == "collect":
+            return cmd_retro_collect(args)
+        return cmd_retro_report(args)
     parser.error(f"unknown command: {args.command}")

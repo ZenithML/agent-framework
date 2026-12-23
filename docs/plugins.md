@@ -213,11 +213,17 @@ task's hidden tests fail before and pass after its reference patch. Running agen
 come later. Opt-in: the flat installer does not copy it. See
 [`plugins/bench/README.md`](../plugins/bench/README.md).
 
+From 0.2.0, `sdd-bench retro` reads the merged pull requests of one GitHub repository and reports,
+per workflow recorded in their run-ledger line (`/sdd:ship` profile or none), the time to merge, red
+CI, follow-up fixes and reverts. It is observational: it shows where to look, not what caused what.
+
 ```
 plugins/bench/
   .claude-plugin/plugin.json   — plugin manifest
   README.md                     — the task format, every command, adapters, trust notes
   scripts/sdd-bench             — the command (python3 standard library)
-  scripts/bench/                — task format, CLI, adapter registry, validate
+  scripts/bench/                — task format, CLI, adapter registry, validate; retro: clock (SDD_BENCH_NOW),
+                                  prsfmt (prs@1 file), ledger_group, ghcollect (gh api), followups (escapes.py
+                                  and reverts), retro (report rows and Markdown/JSON)
   scripts/adapters/             — jsonl, swebench, featbench (one module per format)
 ```
