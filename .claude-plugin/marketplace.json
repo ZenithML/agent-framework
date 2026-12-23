@@ -4,13 +4,13 @@
     "name": "zenithml"
   },
   "description": "Agent harness \u2014 a stack-agnostic spec-driven pipeline (spec \u2192 plan \u2192 implement \u2192 QA \u2192 publish), plus a verification harness for perceptual work, packaged as reusable Claude Code plugins.",
-  "version": "0.26.1",
+  "version": "0.27.1",
   "plugins": [
     {
       "name": "sdd",
       "source": "./plugins/sdd",
       "description": "Spec-driven development pipeline: orchestrator + planner/executor/critic/tester/publisher/archivist agents, TDD implement loop, exploratory QA and bug hunts that fix what they find, production-readiness and migration runs with before/after evidence, codify-a-correction checks with proof, a verify kit with a feature map, doc-audit, and PR workflow. Stack-agnostic via .claude/sdd/config.json.",
-      "version": "0.26.1",
+      "version": "0.27.1",
       "author": {
         "name": "zenithml"
       },
@@ -80,6 +80,23 @@
         "siem",
         "sigma",
         "cybersecurity"
+      ]
+    },
+    {
+      "name": "bench",
+      "source": "./plugins/bench",
+      "description": "Benchmark coding agents on your own datasets and public ones: a sdd-bench/task@1 task format, adapters that convert SWE-bench-schema and FeatBench data, and a validate step that checks each task's hidden tests fail before and pass after its reference patch.",
+      "version": "0.1.0",
+      "author": {
+        "name": "zenithml"
+      },
+      "category": "workflow",
+      "keywords": [
+        "benchmark",
+        "evaluation",
+        "swe-bench",
+        "featbench",
+        "agents"
       ]
     }
   ]
