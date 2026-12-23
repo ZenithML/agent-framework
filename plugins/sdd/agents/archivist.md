@@ -34,9 +34,7 @@ Run all checks below. Collect every issue before reporting.
 
 ### Check 2: Spec file completeness
 
-For each domain directory, verify all three files exist: `requirements.md`, `design.md`, `tasks.md`.
-
-Report any missing files.
+For each domain directory, verify `requirements.md` and `design.md` exist. `tasks.md` is a local, untracked working file: it is ignored by git, so a fresh clone may not have it. A domain without tasks.md is not a gap. Report any missing files.
 
 ### Check 3: Template conformance
 
@@ -76,7 +74,7 @@ Report any unresolved decisions with domain and context.
 
 ### Check 5: Task / issue linkage
 
-Skip this check if the project does not use per-task GitHub issues (i.e., no tasks in any `tasks.md` reference `(#N)` style issue links — treat that as an opt-out signal).
+Skip this check for a domain without a local tasks.md, or if the project does not use per-task GitHub issues (i.e., no tasks in any `tasks.md` reference `(#N)` style issue links — treat that as an opt-out signal).
 
 Otherwise, for each `tasks.md`, verify every completed task (`- [x]`) references a GitHub issue number (`(#N)`).
 
@@ -84,7 +82,7 @@ Report completed tasks missing an issue link.
 
 ### Check 6: Status consistency
 
-For each domain:
+For each domain with a local `tasks.md` (skip the check for a domain without one):
 1. Count total and completed tasks in `tasks.md`
 2. Read domain status from `docs/INDEX.md`
 

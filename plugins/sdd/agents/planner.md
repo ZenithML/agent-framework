@@ -46,6 +46,18 @@ You are called with: `<domain> <feature-description> [--autonomous] [--spec-only
 
 ---
 
+## Repository standards
+
+Before writing any artifact, list `<STANDARDS_DIR>` (`docs.standardsDir` in `.claude/sdd/config.json`,
+default `<docs.root>/standards/`) and read the `## Stage rules` section of each standard there (see
+`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`); a standard without one is read in full only when
+the change touches what it covers. Apply the **Spec** rules to requirements.md (a section a standard
+asks for is added there) and the **Plan** rules to tasks.md (a task a standard asks for is added, in
+the place it says). Name each standard you applied in requirements.md's References. A repository
+with no `<STANDARDS_DIR>` folder, or no Stage rules in it, adds no rules: carry on with the stage.
+
+---
+
 ## Phase 1: Spec (`--spec-only` or default)
 
 ### 1. Check existing state
@@ -64,6 +76,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md` and `${CLAUDE_PLUGIN_ROO
 - Every user story has Given/When/Then acceptance criteria
 - Out of Scope is explicit
 - Constraints include accessibility (WCAG 2.1 AA) for UI changes
+- Every **Spec** rule in the repository's standards is met (see *Repository standards* above)
 
 ### 3. Critic review loop
 
@@ -110,13 +123,14 @@ On PASS: continue.
 
 ### 7. Write tasks.md
 
-Read `${CLAUDE_PLUGIN_ROOT}/templates/docs/tasks.md` for the canonical structure, then create or update `docs/specs/<domain>/tasks.md`.
+Read `${CLAUDE_PLUGIN_ROOT}/templates/docs/tasks.md` for the canonical structure, then create or update `docs/specs/<domain>/tasks.md`. `tasks.md` is an untracked working file: it stays local, the installer's managed `.gitignore` block ignores it, and it is never committed.
 
 **Task granularity rules:**
 - Each task is completable in a single commit
 - Each task is independently testable
 - Ordered by dependency: data model → utilities → hooks → components → integration
 - Preserve existing `[x]` items and their issue links when regenerating
+- Every **Plan** rule in the repository's standards has its task (see *Repository standards* above)
 
 ### 8. Create GitHub issues (if `--issues` flag)
 
@@ -127,7 +141,7 @@ For each unchecked task:
 ### 9. Update INDEX.md and set statuses
 
 1. Set document statuses to `Review` (interactive) or `Approved` (autonomous)
-2. Update `docs/INDEX.md` with the new domain entry
+2. Update `docs/INDEX.md` with the new domain entry, linking `requirements.md` and `design.md` only (`tasks.md` is untracked, so INDEX does not link it)
 
 ---
 

@@ -37,8 +37,11 @@ Copy the harness into your project and commit it:
 ```bash
 git clone https://github.com/zenithml/agent-framework.git
 ./agent-framework/scripts/install-skills.sh /path/to/your-project
-cd /path/to/your-project && git add AGENTS.md .claude/ .agents/ && git commit -m "chore: install sdd harness"
+cd /path/to/your-project && git add AGENTS.md .gitignore .claude/ .agents/ && git commit -m "chore: install sdd harness"
 ```
+
+The install also ignores the local task checklists, reviews and upstream copies; see
+[Short-lived files stay out of git](docs/installation.md#short-lived-files-stay-out-of-git).
 
 To also wire the project for Codex, add `--harness claude,codex`. Skills are exposed through a
 symlink, native subagents read the canonical Markdown roles, and MCP definitions are synced

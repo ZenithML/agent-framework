@@ -1,0 +1,47 @@
+[
+  {
+    "query": "PR 400 changes 90 files - which parts need a careful read and which can I skip?",
+    "should_trigger": true
+  },
+  {
+    "query": "This branch diff is too big to review. Give me a review path.",
+    "should_trigger": true
+  },
+  {
+    "query": "Where should I focus when reviewing PR 57? It has a lockfile and generated code in it.",
+    "should_trigger": true
+  },
+  {
+    "query": "Order the hunks of PR 12 into read closely, review normally and safe to skip",
+    "should_trigger": true
+  },
+  {
+    "query": "I only have 20 minutes for this huge pull request; tell me what to look at",
+    "should_trigger": true
+  },
+  {
+    "query": "Review PR 400 and leave comments on each problem",
+    "should_trigger": false,
+    "routes_to": "review-pr"
+  },
+  {
+    "query": "Approve PR 57",
+    "should_trigger": false,
+    "routes_to": "none"
+  },
+  {
+    "query": "Resolve the conflicts on PR 12 so it can merge",
+    "should_trigger": false,
+    "routes_to": "fix-pr"
+  },
+  {
+    "query": "Review the uncommitted changes in my working tree",
+    "should_trigger": false,
+    "routes_to": "review-diff"
+  },
+  {
+    "query": "Hunt the payments module for bugs and fix them",
+    "should_trigger": false,
+    "routes_to": "bug-hunt"
+  }
+]

@@ -30,7 +30,7 @@ Spawn the `planner` agent with `--tasks-only` and the domain name.
 
 The planner will:
 1. Read `docs/specs/<domain>/requirements.md` and `design.md`
-2. Generate or update `docs/specs/<domain>/tasks.md`
+2. Generate or update `docs/specs/<domain>/tasks.md` (a local, untracked working file: not committed)
 3. With `--issues`: create a GitHub issue per task and link them in tasks.md
 
 Use this to regenerate the task list after design changes, or to add issue links to an existing tasks.md. If `requirements.md` or `design.md` is missing, run `/spec` then `/plan` first.

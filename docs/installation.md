@@ -65,7 +65,7 @@ it installs alongside your own skills and leaves them untouched.
 
 ```bash
 cd /path/to/your-project
-git add AGENTS.md .claude/ .agents/   # plus .codex/config.toml if MCP is configured
+git add AGENTS.md .gitignore .claude/ .agents/   # plus .codex/config.toml if MCP is configured
 git commit -m "chore: install sdd harness"
 ```
 
@@ -129,6 +129,49 @@ private too.
 
 To adopt the harness later, delete the `--local` block from `.git/info/exclude`, move the hook
 into `.claude/settings.json` (or re-run without `--local`), and commit as in Step 3.
+
+### Short-lived files stay out of git
+
+The installer writes one managed block that ignores the pipeline's working files:
+
+```gitignore
+# >>> sdd harness: short-lived files (managed by install-skills.sh) >>>
+docs/specs/*/tasks.md
+.review/
+.claude/sdd/upstream/
+# <<< sdd harness: short-lived files <<<
+```
+
+- `docs/specs/*/tasks.md` is each domain's task checklist. It is a local working file, never
+  committed. `docs` is `docs.root` from `.claude/sdd/config.json` (see
+  [Configuration](configuration.md)), so a project that uses another root gets that root in the pattern.
+- `.review/` holds review findings from `/review-diff`.
+- `.claude/sdd/upstream/` holds incoming upstream copies waiting for a hand merge (see
+  under [Flat copy](#flat-copy-recommended), "To update later").
+
+A flat install writes the block to `.gitignore`. With `--local` it writes the same block to
+`.git/info/exclude` instead and leaves `.gitignore` alone.
+
+Re-running the installer keeps exactly one block: it replaces the block in place and leaves every
+other line of `.gitignore` as it was, including your own ignore rules. If the markers are broken
+(a start marker without its end, or two blocks), the installer prints a warning, names the file,
+and leaves it unchanged.
+
+The installer never untracks files. If any of these paths were committed before the block existed,
+it prints how many are still tracked and the command that would untrack them:
+
+```
+2 short-lived file(s) are still tracked; untrack them with:
+git rm -r --cached -- '.review/findings.json' 'docs/specs/a/tasks.md'
+```
+
+Running the command removes the files from git but keeps them on disk. Run it yourself, and only
+when you mean it. To untrack old checklists in one commit:
+
+```bash
+git rm -r --cached -- 'docs/specs/old-feature/tasks.md' 'docs/specs/other-feature/tasks.md'
+git commit -m "chore: stop tracking local task checklists"
+```
 
 ### Using Codex
 
