@@ -27,16 +27,22 @@ def main():
     root = repo_root()
     r = Report("evals_present")
     files = skill_files(root)
-    if not files:
-        print("  no skills found")
-        return 0
-
-    required_skills = set(config(root).get("evals_required", [s.parent.name for s in files]))
+    names = {skill_name(path) for path in files}
+    required = config(root).get("evals_required", sorted(names))
+    if (not isinstance(required, list)
+            or not all(isinstance(name, str) and name.strip() for name in required)):
+        r.fail("scripts/checks/harness-config.json",
+               "evals_required must be a list of nonempty skill names")
+        return r.finish()
+    required_skills = set(required)
+    for name in sorted(required_skills - names):
+        r.fail("scripts/checks/harness-config.json",
+               f"evals_required names '{name}', which is not a discovered skill")
     covered = [s for s in files if skill_name(s) in required_skills]
-    if not covered:
+    if not required_skills:
         print(f"  no skills listed in evals_required yet (of {len(files)}) - "
               "the list is a ratchet, add names as evals land")
-        return 0
+        return r.finish()
 
     for skill_md in covered:
         name = skill_md.parent.name
