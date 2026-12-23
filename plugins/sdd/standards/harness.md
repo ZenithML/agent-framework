@@ -260,6 +260,7 @@ repository and are not installed into consuming projects.
 | H15 | Script paths named in skills and agents exist | `script_refs` |
 | H16 | Always-on files stay under their size ceiling, which only ratchets down | `always_on_budget` |
 | H17 | Skills and agents that read others' output carry an evidence-boundary block | `judgment` |
+| H18 | A SKILL.md stays within the line ceiling (500); legacy allowances only shrink | `skill_size` |
 
 H1–H3 are `judgment` deliberately: mechanising them would reject the stage-dispatch skills,
 which are the interactive entry points this harness wants. H11 needs a reading of whether a

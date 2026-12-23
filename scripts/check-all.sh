@@ -32,6 +32,7 @@ GATES=(
   markdown_links
   agent_tools_declared
   agent_tool_seal
+  skill_size
   script_refs
   always_on_budget
   trigger_evals
