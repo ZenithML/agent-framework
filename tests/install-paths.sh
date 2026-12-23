@@ -93,6 +93,9 @@ test_flat() {
     fail "install-skills.sh exits 0"; sed 's/^/        /' "$WORK/flat.log"; return
   fi
   pass "install-skills.sh exits 0"
+  # The printed git add must stage the managed .gitignore block with the harness.
+  check "flat next steps: git add stages .gitignore with AGENTS.md and .claude/" \
+    grep -q '^  git add AGENTS.md .gitignore .claude/' "$WORK/flat.log"
   check "$SDD_SKILLS sdd skills"    test "$(find "$p/.claude/skills" -name SKILL.md | wc -l)" -eq "$SDD_SKILLS"
   check "$SDD_AGENTS agents"        test "$(ls "$p/.claude/agents" | wc -l)" -eq "$SDD_AGENTS"
   check "hook script copied"        test -f "$p/.claude/hooks/remote-session-start.sh"
@@ -261,6 +264,17 @@ PY
   "$install" --dry-run --harness codex "$d" >/dev/null 2>&1
   check "--dry-run writes nothing" bash -c "test ! -e '$d/.claude' && test ! -e '$d/.codex'"
 
+  # --dry-run plans the short-lived block: .gitignore for a flat install, and the
+  # untrack report in both modes. It writes nothing, not even the block.
+  local df; df="$(new_project dry-flat)"
+  "$install" --dry-run "$df" >"$WORK/dry-flat.log" 2>&1
+  check "flat --dry-run writes nothing, not even .gitignore" \
+    bash -c "test ! -e '$df/.claude' && test ! -e '$df/.gitignore'"
+  check "flat --dry-run plans the short-lived block in .gitignore" \
+    grep -qE 'write the short-lived files block to .*/\.gitignore \(and remove it from info/exclude\)$' "$WORK/dry-flat.log"
+  check "flat --dry-run plans the tracked short-lived report" \
+    grep -qxF '  - report tracked short-lived files with the command that untracks them' "$WORK/dry-flat.log"
+
   # Codex: shared Markdown roles, discovery link, and managed MCP configuration.
   local c; c="$(new_project codex)"
   printf '%s\n' '{"mcpServers":{"gh":{"type":"http","url":"https://x.test/mcp","headers":{"Authorization":"Bearer ${GH_TOKEN}"}},"pw":{"command":"npx","args":["pw"],"env":{"A":"b"}}}}' > "$c/.mcp.json"
@@ -310,6 +324,13 @@ PY
   "$install" --dry-run --local "$l" >/dev/null 2>&1
   check "--local --dry-run writes nothing" \
     bash -c "test ! -e '$l/.claude' && cmp -s '$exclude' '$WORK/exclude.before'"
+  "$install" --dry-run --local "$l" >"$WORK/dry-local.log" 2>&1
+  check "--local --dry-run plans the short-lived block in info/exclude" \
+    grep -qE 'write the short-lived files block to .*info/exclude$' "$WORK/dry-local.log"
+  check "--local --dry-run plans no .gitignore block" \
+    bash -c "! grep -q 'short-lived files block to .*\.gitignore' '$WORK/dry-local.log'"
+  check "--local --dry-run plans the tracked short-lived report" \
+    grep -qxF '  - report tracked short-lived files with the command that untracks them' "$WORK/dry-local.log"
   if "$install" --local "$l" >"$WORK/local.log" 2>&1; then pass "--local exits 0"
   else fail "--local exits 0"; sed 's/^/        /' "$WORK/local.log"; fi
   check "--local installs the skills" test -f "$l/.claude/skills/sdd-ship/SKILL.md"
@@ -478,9 +499,374 @@ PY
   "$install" "$r2" >/dev/null 2>"$WORK/r2.err"
   check "render upgrade without --with-render retires unedited render files" \
     bash -c "test ! -e '$r2/.claude/skills/frames' && test ! -e '$r2/.claude/skills/render-frames' && test ! -e '$r2/.claude/skills/dcg' && test -f '$r2/.claude/skills/sdd-ship/SKILL.md'"
+  flat_gitignore
+  exclude_block
+  line_one_block
+  tracked_report
 }
 
-# ── vendor ───────────────────────────────────────────────────────────────────
+# ── flat: managed .gitignore block ───────────────────────────────────────────
+# The block text is the contract: the same markers and patterns as this repo's
+# own .gitignore. gi_block <terminator> <pattern>...: the block exactly as written.
+GI_BEGIN='# >>> sdd harness: short-lived files (managed by install-skills.sh) >>>'
+GI_END='# <<< sdd harness: short-lived files <<<'
+gi_block() {
+  local t="$1" p; shift
+  printf '%s%s' "$GI_BEGIN" "$t"
+  for p in "$@"; do printf '%s%s' "$p" "$t"; done
+  printf '%s%s' "$GI_END" "$t"
+}
+
+flat_gitignore() {
+  local install="$ROOT/scripts/install-skills.sh" p rc LF=$'\n' CRLF=$'\r\n' kind
+  local -a docs=('docs/specs/*/tasks.md' '.review/' '.claude/sdd/upstream/')
+
+  echo "  -- managed .gitignore block"
+  # New repo: one block; tasks.md ignored, the spec documents still tracked.
+  p="$(new_project gi-new)"
+  "$install" "$p" >"$WORK/gi-new.log" 2>&1
+  gi_block "$LF" "${docs[@]}" > "$WORK/gi-new.exp"
+  check "gitignore: fresh repo gets exactly the block" cmp -s "$p/.gitignore" "$WORK/gi-new.exp"
+  mkdir -p "$p/docs/specs/x"; touch "$p/docs/specs/x/tasks.md" "$p/docs/specs/x/requirements.md" "$p/docs/specs/x/design.md"
+  check "gitignore: tasks.md under a spec is ignored" git -C "$p" check-ignore -q docs/specs/x/tasks.md
+  check "gitignore: requirements.md is not ignored" bash -c '! git -C "$1" check-ignore -q docs/specs/x/requirements.md' _ "$p"
+  check "gitignore: design.md is not ignored" bash -c '! git -C "$1" check-ignore -q docs/specs/x/design.md' _ "$p"
+
+  # Existing user lines (one a hand-written upstream line) stay in order; block appended once.
+  p="$(new_project gi-user)"
+  printf '%s\n' 'node_modules/' '.claude/sdd/upstream/' '*.log' > "$p/.gitignore"
+  { printf '%s\n' 'node_modules/' '.claude/sdd/upstream/' '*.log'; gi_block "$LF" "${docs[@]}"; } > "$WORK/gi-user.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: user lines kept in order, block appended once" cmp -s "$p/.gitignore" "$WORK/gi-user.exp"
+
+  # Second run is a byte-for-byte no-op and leaves no temp file behind.
+  p="$(new_project gi-rerun)"
+  "$install" "$p" >/dev/null 2>&1
+  cp "$p/.gitignore" "$WORK/gi-rerun.before"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: second run is byte-identical" cmp -s "$p/.gitignore" "$WORK/gi-rerun.before"
+  check "gitignore: no temp file left beside it" bash -c 'test -z "$(ls -A "$1" | grep -e "^\.gitignore.")"' _ "$p"
+
+  # docs.root from config.json feeds the first pattern; a trailing slash is stripped.
+  p="$(new_project gi-docs-root)"; mkdir -p "$p/.claude/sdd"
+  printf '%s\n' '{"docs":{"root":"documentation"}}' > "$p/.claude/sdd/config.json"
+  "$install" "$p" >/dev/null 2>&1
+  gi_block "$LF" 'documentation/specs/*/tasks.md' '.review/' '.claude/sdd/upstream/' > "$WORK/gi-docs.exp"
+  check "gitignore: docs.root=documentation gives documentation/specs/*/tasks.md once" cmp -s "$p/.gitignore" "$WORK/gi-docs.exp"
+  p="$(new_project gi-docs-slash)"; mkdir -p "$p/.claude/sdd"
+  printf '%s\n' '{"docs":{"root":"documentation/"}}' > "$p/.claude/sdd/config.json"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: docs.root with trailing slash is stripped" cmp -s "$p/.gitignore" "$WORK/gi-docs.exp"
+
+  # Invalid config JSON falls back to docs.
+  p="$(new_project gi-bad-config)"; mkdir -p "$p/.claude/sdd"
+  printf '%s\n' '{"docs": ' > "$p/.claude/sdd/config.json"
+  "$install" "$p" >/dev/null 2>&1; rc=$?
+  gi_block "$LF" "${docs[@]}" > "$WORK/gi-bad.exp"
+  check "gitignore: invalid config.json falls back to docs" cmp -s "$p/.gitignore" "$WORK/gi-bad.exp"
+  check "gitignore: invalid config.json still exits 0" test "$rc" -eq 0
+
+  # Missing final newline: one LF is added before the block.
+  p="$(new_project gi-no-eol)"; printf '%s' 'node_modules/' > "$p/.gitignore"
+  { printf 'node_modules/\n'; gi_block "$LF" "${docs[@]}"; } > "$WORK/gi-no-eol.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: no trailing newline gets one before the block" cmp -s "$p/.gitignore" "$WORK/gi-no-eol.exp"
+
+  # CRLF file: original bytes kept, block lines end CRLF.
+  p="$(new_project gi-crlf)"; printf 'node_modules/\r\n*.log\r\n' > "$p/.gitignore"
+  { printf 'node_modules/\r\n*.log\r\n'; gi_block "$CRLF" "${docs[@]}"; } > "$WORK/gi-crlf.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: CRLF file keeps its bytes and gets a CRLF block" cmp -s "$p/.gitignore" "$WORK/gi-crlf.exp"
+
+  # CRLF file without a final terminator: one CRLF is added first.
+  p="$(new_project gi-crlf-no-eol)"; printf 'node_modules/\r\n*.log' > "$p/.gitignore"
+  { printf 'node_modules/\r\n*.log\r\n'; gi_block "$CRLF" "${docs[@]}"; } > "$WORK/gi-crlf-no-eol.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: CRLF without final terminator gets one CRLF" cmp -s "$p/.gitignore" "$WORK/gi-crlf-no-eol.exp"
+
+  # Broken blocks are left alone: warning names the file, install exits 0.
+  for kind in start-only end-only two-starts; do
+    p="$(new_project "gi-bad-$kind")"
+    case "$kind" in
+      start-only) printf '%s\n' 'node_modules/' "$GI_BEGIN" 'docs/specs/*/tasks.md' > "$p/.gitignore" ;;
+      end-only)   printf '%s\n' 'node_modules/' 'docs/specs/*/tasks.md' "$GI_END" > "$p/.gitignore" ;;
+      two-starts) printf '%s\n' "$GI_BEGIN" 'docs/specs/*/tasks.md' "$GI_BEGIN" "$GI_END" > "$p/.gitignore" ;;
+    esac
+    cp "$p/.gitignore" "$WORK/gi-$kind.before"
+    "$install" "$p" >/dev/null 2>"$WORK/gi-$kind.err"; rc=$?
+    check "gitignore: $kind block left unchanged" cmp -s "$p/.gitignore" "$WORK/gi-$kind.before"
+    check "gitignore: $kind warning names .gitignore" grep -q 'warning:.*\.gitignore' "$WORK/gi-$kind.err"
+    check "gitignore: $kind install exits 0" test "$rc" -eq 0
+  done
+
+  # Old block for another docs.root between user lines: only the block changes.
+  p="$(new_project gi-replace-lf)"
+  { printf 'node_modules/\n'; gi_block "$LF" 'other/specs/*/tasks.md' '.review/' '.claude/sdd/upstream/'; printf '*.log\n'; } > "$p/.gitignore"
+  { printf 'node_modules/\n'; gi_block "$LF" "${docs[@]}"; printf '*.log\n'; } > "$WORK/gi-replace-lf.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: LF block replaced, surrounding lines identical" cmp -s "$p/.gitignore" "$WORK/gi-replace-lf.exp"
+  p="$(new_project gi-replace-crlf)"
+  { printf 'node_modules/\r\n'; gi_block "$CRLF" 'other/specs/*/tasks.md' '.review/' '.claude/sdd/upstream/'; printf '*.log\r\n'; } > "$p/.gitignore"
+  { printf 'node_modules/\r\n'; gi_block "$CRLF" "${docs[@]}"; printf '*.log\r\n'; } > "$WORK/gi-replace-crlf.exp"
+  "$install" "$p" >/dev/null 2>&1
+  check "gitignore: CRLF block replaced, surrounding bytes identical" cmp -s "$p/.gitignore" "$WORK/gi-replace-crlf.exp"
+
+  # Read-only target: the temp file cannot be created, so the old bytes stay and the install fails.
+  if [ "$(id -u)" -eq 0 ]; then
+    echo "  skip  gitignore: read-only target (running as root, chmod does not stop writes)"
+  else
+    p="$(new_project gi-ro)"; "$install" "$p" >/dev/null 2>&1
+    printf 'node_modules/\n' > "$p/.gitignore"; cp "$p/.gitignore" "$WORK/gi-ro.before"
+    chmod a-w "$p"
+    "$install" "$p" >/dev/null 2>&1; rc=$?
+    chmod u+w "$p"
+    check "gitignore: read-only target keeps .gitignore bytes" cmp -s "$p/.gitignore" "$WORK/gi-ro.before"
+    check "gitignore: read-only target makes the install exit non-zero" test "$rc" -ne 0
+  fi
+
+  # Not a git repository: the block is still written, exit 0.
+  p="$WORK/gi-plain"; mkdir -p "$p"
+  "$install" "$p" >/dev/null 2>&1; rc=$?
+  gi_block "$LF" "${docs[@]}" > "$WORK/gi-plain.exp"
+  check "gitignore: plain directory gets the block" cmp -s "$p/.gitignore" "$WORK/gi-plain.exp"
+  check "gitignore: plain directory install exits 0" test "$rc" -eq 0
+}
+
+# ── flat and --local: managed info/exclude block ─────────────────────────────
+# --local writes the block to the repository's info/exclude; a flat install moves
+# it to .gitignore and removes it from info/exclude.
+exclude_block() {
+  local install="$ROOT/scripts/install-skills.sh" p ex before exp rc LF=$'\n'
+  local -a docs=('docs/specs/*/tasks.md' '.review/' '.claude/sdd/upstream/')
+
+  echo "  -- managed info/exclude block"
+  # --local twice: no .gitignore, one block in info/exclude, tasks.md ignored, no temp file.
+  p="$(new_project ex-local-twice)"; ex="$p/.git/info/exclude"
+  "$install" --local "$p" >/dev/null 2>&1
+  "$install" --local "$p" >/dev/null 2>&1; rc=$?
+  gi_block "$LF" "${docs[@]}" > "$WORK/ex-local.exp"
+  awk -v b="$GI_BEGIN" -v x="$GI_END" '$0 == b { f = 1 } f { print } $0 == x { f = 0 }' "$ex" > "$WORK/ex-local.got"
+  check "exclude: --local twice leaves no .gitignore" test ! -e "$p/.gitignore"
+  check "exclude: --local twice keeps exactly one block in info/exclude" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$ex")" -eq 1
+  check "exclude: --local block lists the three patterns" cmp -s "$WORK/ex-local.got" "$WORK/ex-local.exp"
+  mkdir -p "$p/docs/specs/x"; touch "$p/docs/specs/x/tasks.md"
+  check "exclude: --local ignores docs/specs/x/tasks.md" git -C "$p" check-ignore -q docs/specs/x/tasks.md
+  check "exclude: --local exits 0" test "$rc" -eq 0
+  check "exclude: --local leaves no temp file beside info/exclude" \
+    bash -c 'test -z "$(ls -A "$1" | grep -e "^\.exclude\.")"' _ "$(dirname "$ex")"
+
+  # --local creates the info/ directory when it is missing.
+  p="$(new_project ex-local-noinfo)"; rm -rf "$p/.git/info"
+  "$install" --local "$p" >/dev/null 2>&1
+  check "exclude: --local creates a missing info/ directory with one block" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$p/.git/info/exclude" 2>/dev/null)" -eq 1
+
+  # --local then flat: block moves to .gitignore; info/exclude keeps its other lines.
+  p="$(new_project ex-local-flat)"; ex="$p/.git/info/exclude"
+  printf '%s\n' '# my own note' 'scratch/' >> "$ex"
+  "$install" --local "$p" >/dev/null 2>&1
+  check "exclude: precondition, --local wrote the block" test "$(grep -cxF -- "$GI_BEGIN" "$ex")" -eq 1
+  cp "$ex" "$WORK/ex-lf.before"
+  "$install" "$p" >/dev/null 2>&1
+  grep -vxF -e "$GI_BEGIN" -e "$GI_END" -e 'docs/specs/*/tasks.md' -e '.review/' -e '.claude/sdd/upstream/' \
+    "$WORK/ex-lf.before" > "$WORK/ex-lf.exp"
+  gi_block "$LF" "${docs[@]}" > "$WORK/ex-lf-gi.exp"
+  check "exclude: flat install removes the --local block from info/exclude" cmp -s "$ex" "$WORK/ex-lf.exp"
+  check "exclude: other info/exclude lines unchanged after flat install" \
+    bash -c 'grep -qxF "# my own note" "$1" && grep -qxF "scratch/" "$1"' _ "$ex"
+  check "exclude: flat install writes the block to .gitignore" cmp -s "$p/.gitignore" "$WORK/ex-lf-gi.exp"
+
+  # flat then --local: .gitignore is byte-identical; info/exclude gets one block.
+  p="$(new_project ex-flat-local)"
+  "$install" "$p" >/dev/null 2>&1
+  cp "$p/.gitignore" "$WORK/ex-fl.before"
+  "$install" --local "$p" >/dev/null 2>&1
+  check "exclude: --local after flat leaves .gitignore byte-identical" cmp -s "$p/.gitignore" "$WORK/ex-fl.before"
+  check "exclude: --local after flat puts one block in info/exclude" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$p/.git/info/exclude")" -eq 1
+
+  # Flat install leaves a plain info/exclude alone: missing, or only user lines.
+  p="$(new_project ex-flat-none)"; rm -f "$p/.git/info/exclude"
+  "$install" "$p" >/dev/null 2>&1
+  check "exclude: flat install does not create a missing info/exclude" test ! -e "$p/.git/info/exclude"
+
+  p="$(new_project ex-flat-plain)"; printf '%s\n' '# mine' 'scratch/' > "$p/.git/info/exclude"
+  cp "$p/.git/info/exclude" "$WORK/ex-plain.before"
+  "$install" "$p" >/dev/null 2>&1
+  check "exclude: flat install leaves a plain info/exclude unchanged" \
+    cmp -s "$p/.git/info/exclude" "$WORK/ex-plain.before"
+
+  # Flat install in a subdirectory of a repository removes the block from the repository's exclude.
+  p="$(new_project ex-flat-subdir)"
+  "$install" --local "$p" >/dev/null 2>&1
+  check "exclude: precondition, --local wrote the block (subdirectory case)" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$p/.git/info/exclude")" -eq 1
+  mkdir -p "$p/pkg"
+  "$install" "$p/pkg" >/dev/null 2>&1
+  check "exclude: flat install in a subdirectory removes the block from the repository exclude" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$p/.git/info/exclude")" -eq 0
+  check "exclude: flat install in a subdirectory writes pkg/.gitignore" cmp -s "$p/pkg/.gitignore" "$WORK/ex-lf-gi.exp"
+
+  # Malformed block in info/exclude: flat install leaves it, warns naming it, exits 0.
+  p="$(new_project ex-bad)"; ex="$p/.git/info/exclude"
+  printf '%s\n' '# mine' "$GI_BEGIN" 'docs/specs/*/tasks.md' > "$ex"
+  cp "$ex" "$WORK/ex-bad.before"
+  "$install" "$p" >/dev/null 2>"$WORK/ex-bad.err"; rc=$?
+  check "exclude: malformed block in info/exclude left unchanged" cmp -s "$ex" "$WORK/ex-bad.before"
+  check "exclude: malformed info/exclude warning names the file" grep -q 'warning:.*info/exclude' "$WORK/ex-bad.err"
+  check "exclude: malformed info/exclude install exits 0" test "$rc" -eq 0
+  check "exclude: no temp file beside info/exclude after a flat install" \
+    bash -c 'test -z "$(ls -A "$1" | grep -e "^\.exclude\.")"' _ "$(dirname "$ex")"
+}
+
+# ── flat: managed block on line 1, under a head that rejects -n 0 ────────────
+# BSD/macOS head exits 1 for a zero line count. A block on line 1 makes the installer
+# ask for head -n 0; a shim first on PATH reproduces that on any platform.
+line_one_block() {
+  local install="$ROOT/scripts/install-skills.sh" p ex rc shim real
+  shim="$WORK/head-shim"; real="$(command -v head)"; mkdir -p "$shim"
+  cat > "$shim/head" <<EOF
+#!/usr/bin/env bash
+# Like BSD head: a zero line count is an error.
+prev=
+for a in "\$@"; do
+  if [ "\$prev" = -n ] && [ "\$a" = 0 ]; then echo "head: illegal line count -- 0" >&2; exit 1; fi
+  prev="\$a"
+done
+exec "$real" "\$@"
+EOF
+  chmod +x "$shim/head"
+
+  echo "  -- managed block on line 1 with a head that rejects -n 0"
+  check "line 1 shim: head -n 0 fails as on BSD" bash -c '! "$1" -n 0 /dev/null 2>/dev/null' _ "$shim/head"
+
+  # (1) Fresh repo, no .gitignore: the first install writes the block on line 1; a second
+  # flat install must exit 0 and leave .gitignore byte-identical.
+  p="$(new_project gi-line1)"
+  PATH="$shim:$PATH" "$install" "$p" >/dev/null 2>&1
+  check "line 1 gitignore: precondition, block starts on line 1" \
+    test "$(sed -n 1p "$p/.gitignore")" = "$GI_BEGIN"
+  cp "$p/.gitignore" "$WORK/gi-line1.before"
+  PATH="$shim:$PATH" "$install" "$p" >"$WORK/gi-line1.out" 2>"$WORK/gi-line1.err"; rc=$?
+  check "line 1 gitignore: second flat install exits 0" test "$rc" -eq 0
+  check "line 1 gitignore: .gitignore byte-identical after second install" \
+    cmp -s "$p/.gitignore" "$WORK/gi-line1.before"
+  # The shim's error must never reach the installer: a clean re-run is silent on stderr.
+  check "line 1 gitignore: second flat install prints no head error" \
+    bash -c '! grep -q "illegal line count" "$1"' _ "$WORK/gi-line1.err"
+
+  # (2) --local block alone in info/exclude (line 1); a flat install must exit 0 and
+  # remove the block from info/exclude.
+  p="$(new_project ex-line1)"; ex="$p/.git/info/exclude"
+  "$install" --local "$p" >/dev/null 2>&1
+  awk -v b="$GI_BEGIN" -v x="$GI_END" '$0 == b { f = 1 } f { print } $0 == x { f = 0 }' "$ex" > "$WORK/ex-line1.block"
+  cp "$WORK/ex-line1.block" "$ex"
+  check "line 1 exclude: precondition, info/exclude is only the block on line 1" \
+    test "$(sed -n 1p "$ex")" = "$GI_BEGIN"
+  PATH="$shim:$PATH" "$install" "$p" >"$WORK/ex-line1.out" 2>"$WORK/ex-line1.err"; rc=$?
+  check "line 1 exclude: flat install exits 0" test "$rc" -eq 0
+  check "line 1 exclude: flat install removes the block from info/exclude" \
+    test "$(grep -cxF -- "$GI_BEGIN" "$ex")" -eq 0
+  check "line 1 exclude: flat install prints no head error" \
+    bash -c '! grep -q "illegal line count" "$1"' _ "$WORK/ex-line1.err"
+}
+
+# ── flat and --local: tracked short-lived files report ───────────────────────
+# After the block is written, each install lists the short-lived files git still
+# tracks and prints one command that untracks them. It never runs git rm itself.
+commit_fixture() {
+  git -C "$1" add -A && git -C "$1" -c user.name=test -c user.email=test@example.invalid commit -q -m fixture
+}
+
+# report_lines <log>: the count line and the command line that follow it.
+report_lines() {
+  awk '/ short-lived file\(s\) are still tracked; untrack them with:$/ { print; if ((getline l) > 0) print l }' "$1"
+}
+
+tracked_report() {
+  local install="$ROOT/scripts/install-skills.sh" p mode rc n
+
+  echo "  -- tracked short-lived files report"
+  # Three tracked short-lived files; a flat install and a --local install both report them.
+  for mode in flat local; do
+    p="$(new_project "rep-$mode")"
+    mkdir -p "$p/docs/specs/a" "$p/docs/specs/b c" "$p/.review"
+    printf 'x\n' > "$p/docs/specs/a/tasks.md"
+    printf 'x\n' > "$p/docs/specs/b c/tasks.md"
+    printf '{}\n' > "$p/.review/findings.json"
+    commit_fixture "$p"
+    if [ "$mode" = local ]; then "$install" --local "$p" > "$WORK/rep-$mode.log" 2>&1
+    else "$install" "$p" > "$WORK/rep-$mode.log" 2>&1; fi
+    cat > "$WORK/rep-$mode.exp" <<'EOF2'
+3 short-lived file(s) are still tracked; untrack them with:
+git rm -r --cached -- '.review/findings.json' 'docs/specs/a/tasks.md' 'docs/specs/b c/tasks.md'
+EOF2
+    report_lines "$WORK/rep-$mode.log" > "$WORK/rep-$mode.got"
+    check "tracked report ($mode): exactly the count line and the command" cmp -s "$WORK/rep-$mode.got" "$WORK/rep-$mode.exp"
+    check "tracked report ($mode): git rm line printed once" test "$(grep -c '^git rm ' "$WORK/rep-$mode.log")" -eq 1
+    check "tracked report ($mode): the three files stay tracked and on disk" \
+      bash -c 'test "$(git -C "$1" ls-files | wc -l | tr -d " ")" -eq 3 && test -f "$1/docs/specs/a/tasks.md" && test -f "$1/docs/specs/b c/tasks.md" && test -f "$1/.review/findings.json"' _ "$p"
+    (cd "$p" && eval "$(sed -n 2p "$WORK/rep-$mode.got")") >/dev/null 2>&1; rc=$?
+    check "tracked report ($mode): running the printed command exits 0" bash -c 'test "$1" -eq 0 && test -s "$2"' _ "$rc" "$WORK/rep-$mode.got"
+    check "tracked report ($mode): running it untracks exactly those three, files stay on disk" \
+      bash -c 'test -z "$(git -C "$1" ls-files)" && test -f "$1/docs/specs/a/tasks.md" && test -f "$1/docs/specs/b c/tasks.md" && test -f "$1/.review/findings.json"' _ "$p"
+  done
+
+  # Quotes: a ' in a path is written as '\'' ; a nested .review/ is matched at any depth.
+  p="$(new_project rep-quote)"; mkdir -p "$p/docs/specs/it's" "$p/sub/.review"
+  printf 'x\n' > "$p/docs/specs/it's/tasks.md"; printf '{}\n' > "$p/sub/.review/x.json"
+  commit_fixture "$p"
+  "$install" "$p" > "$WORK/rep-quote.log" 2>&1
+  cat > "$WORK/rep-quote.exp" <<'EOF2'
+2 short-lived file(s) are still tracked; untrack them with:
+git rm -r --cached -- 'docs/specs/it'\''s/tasks.md' 'sub/.review/x.json'
+EOF2
+  report_lines "$WORK/rep-quote.log" > "$WORK/rep-quote.got"
+  check "tracked report: quoted path and nested .review/ named, ' escaped" cmp -s "$WORK/rep-quote.got" "$WORK/rep-quote.exp"
+  (cd "$p" && eval "$(sed -n 2p "$WORK/rep-quote.got")") >/dev/null 2>&1; rc=$?
+  check "tracked report: quoted command exits 0" bash -c 'test "$1" -eq 0 && test -s "$2"' _ "$rc" "$WORK/rep-quote.got"
+  check "tracked report: quoted command untracks both, files stay on disk" \
+    bash -c 'test -z "$(git -C "$1" ls-files)" && test -f "$1/docs/specs/it'\''s/tasks.md" && test -f "$1/sub/.review/x.json"' _ "$p"
+
+  # Nothing tracked: no count line, no command.
+  p="$(new_project rep-none)"; mkdir -p "$p/docs/specs/a"; printf 'x\n' > "$p/docs/specs/a/tasks.md"
+  "$install" "$p" > "$WORK/rep-none.log" 2>&1
+  check "tracked report: nothing tracked prints no still-tracked line" \
+    bash -c '! grep -q "still tracked" "$1" && ! grep -q "^git rm" "$1"' _ "$WORK/rep-none.log"
+
+  # Directory pattern .claude/sdd/upstream/ is anchored at the target: root match only.
+  p="$(new_project rep-upstream)"; mkdir -p "$p/.claude/sdd/upstream" "$p/sub/.claude/sdd/upstream"
+  printf 'x\n' > "$p/.claude/sdd/upstream/x.md"; printf 'x\n' > "$p/sub/.claude/sdd/upstream/y.md"
+  commit_fixture "$p"
+  "$install" "$p" > "$WORK/rep-upstream.log" 2>&1
+  report_lines "$WORK/rep-upstream.log" > "$WORK/rep-upstream.got"
+  printf '%s\n' "1 short-lived file(s) are still tracked; untrack them with:" \
+    "git rm -r --cached -- '.claude/sdd/upstream/x.md'" > "$WORK/rep-upstream.exp"
+  check "tracked report: .claude/sdd/upstream/ is anchored at the target" cmp -s "$WORK/rep-upstream.got" "$WORK/rep-upstream.exp"
+
+  # Subdirectory target: paths are relative to pkg/, files outside pkg/ are not named.
+  p="$(new_project rep-sub)"; mkdir -p "$p/pkg/docs/specs/a" "$p/docs/specs/root"
+  printf 'x\n' > "$p/pkg/docs/specs/a/tasks.md"; printf 'x\n' > "$p/docs/specs/root/tasks.md"
+  commit_fixture "$p"
+  "$install" "$p/pkg" > "$WORK/rep-sub.log" 2>&1
+  report_lines "$WORK/rep-sub.log" > "$WORK/rep-sub.got"
+  printf '%s\n' "1 short-lived file(s) are still tracked; untrack them with:" \
+    "git rm -r --cached -- 'docs/specs/a/tasks.md'" > "$WORK/rep-sub.exp"
+  check "tracked report: subdirectory target names paths relative to pkg/" cmp -s "$WORK/rep-sub.got" "$WORK/rep-sub.exp"
+  (cd "$p/pkg" && eval "$(sed -n 2p "$WORK/rep-sub.got")") >/dev/null 2>&1
+  check "tracked report: subdirectory command untracks only pkg's file" \
+    bash -c 'test -z "$(git -C "$1/pkg" ls-files)" && test "$(git -C "$1" ls-files)" = docs/specs/root/tasks.md' _ "$p"
+
+  # Not a git repository: no tracked output, exit 0.
+  p="$WORK/rep-plain"; mkdir -p "$p/docs/specs/a"; printf 'x\n' > "$p/docs/specs/a/tasks.md"
+  "$install" "$p" > "$WORK/rep-plain.log" 2>&1; rc=$?
+  check "tracked report: non-git target prints no tracked output" \
+    bash -c '! grep -q "still tracked" "$1"' _ "$WORK/rep-plain.log"
+  check "tracked report: non-git target exits 0" test "$rc" -eq 0
+}
+
+# ── vendor───────────────────────────────────────────────────────────────────
 test_vendor() {
   echo "== vendor"
   local p; p="$(new_project demo)"

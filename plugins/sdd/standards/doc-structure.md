@@ -16,13 +16,15 @@ docs/
   specs/<domain>/             — one directory per feature domain
     requirements.md           — what and why (source of truth for intended behavior)
     design.md                 — how (architecture, decisions, test scenarios)
-    tasks.md                  — implementation checklist
+    tasks.md                  — implementation checklist: local and untracked, never committed
 
   decisions/                  — architectural decision records
     ADR-NNN-short-name.md     — numbered sequentially, kebab-case
 ```
 
 The ADR directory is configurable: `docs.adrDir` in `.claude/sdd/config.json` (written as `<ADR_DIR>` in skills and agents) points at a repo's existing folder, such as `docs/adr/`. Everything below that says `docs/decisions/` means that directory.
+
+The standards directory is configurable the same way: `docs.standardsDir` (written as `<STANDARDS_DIR>`) points at the folder where a repo already keeps its conventions, such as `engineering/guidelines/`. Everything below that says `docs/standards/` means that directory.
 
 > Canonical templates for `requirements.md`, `design.md`, `tasks.md`, and ADRs ship with the plugin at `${CLAUDE_PLUGIN_ROOT}/templates/docs/`. Agents read those when creating new docs.
 
@@ -32,7 +34,16 @@ The ADR directory is configurable: `docs.adrDir` in `.claude/sdd/config.json` (w
 - Lists every standard in `docs/standards/`
 - Lists every domain in `docs/specs/` with its current status
 - Lists every file in `docs/decisions/` (or `docs.adrDir`)
+- Links each domain's `requirements.md` and `design.md` only; `tasks.md` is local and untracked, so INDEX does not link it
 - **Must be updated** whenever a standard, domain, ADR, or reference guide is added or its status changes
+
+### `docs/standards/` (or `docs.standardsDir`)
+- One standard per topic: `docs/standards/<domain>/design.md`, or a single `docs/standards/<name>.md` in a repo that already keeps them flat
+- A standard that every change must follow (a user-guide update, a migration note, a security review) ends with a `## Stage rules` section, one paragraph per stage it touches:
+  - **Spec**: what `requirements.md` must contain, such as a section
+  - **Plan**: a task `tasks.md` must have, and where in the list
+  - **Publish**: what must be done, which checks must pass, and which lines the pull request description needs before a pull request is opened
+- The pipeline reads these rules from the repository at each stage. They stay in the repository's standards directory; a repository does not edit the plugin to add one
 
 ### `docs/specs/<domain>/`
 Create a domain directory when a change introduces any of:
@@ -65,6 +76,7 @@ Each domain has up to three files: `requirements.md`, `design.md`, `tasks.md`. N
 - QA scenarios must be executable without reading source code
 
 #### `tasks.md`
+- **Local and untracked:** a working checklist that is never committed. The installer's managed `.gitignore` block ignores `<docs.root>/specs/*/tasks.md`, and INDEX does not link it
 - **Required sections:** `## Tasks` with a Source header linking to requirements.md and design.md
 - Tasks ordered by dependency: data model → utilities → services/modules → UI → integration
 - Each task completable in a single commit
@@ -88,7 +100,7 @@ Each domain has up to three files: `requirements.md`, `design.md`, `tasks.md`. N
 |---|---|
 | Feature behavior and acceptance criteria | `docs/specs/<domain>/requirements.md` |
 | Implementation design and decisions | `docs/specs/<domain>/design.md` |
-| Implementation checklist | `docs/specs/<domain>/tasks.md` |
+| Implementation checklist (untracked) | `docs/specs/<domain>/tasks.md` |
 | Cross-cutting architectural decisions | `docs/decisions/ADR-NNN-short-name.md` |
 | Domain-specific decisions | `docs/specs/<domain>/design.md` Decisions table |
 | Project-specific process rules (release flow, incident response, etc.) | `docs/standards/<domain>/design.md` |

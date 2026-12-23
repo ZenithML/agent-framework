@@ -46,7 +46,7 @@ You are called with:
 
 ### 1. Run `/prepare-docs <domain>`
 
-Run `/prepare-docs <domain>` to verify tasks.md, update INDEX.md status, run the archivist audit, and commit the docs checkpoint.
+Run `/prepare-docs <domain>` to verify tasks.md, update INDEX.md status, run the archivist audit, and commit the docs checkpoint (tasks.md is not committed).
 
 Do not proceed to step 2 if `/prepare-docs` surfaces blocking issues. Escalate to the user.
 
@@ -54,10 +54,10 @@ Do not proceed to step 2 if `/prepare-docs` surfaces blocking issues. Escalate t
 
 Read the following to prepare the PR description:
 - `<domain_path>/requirements.md` — the *why*: goals, user stories
-- `<domain_path>/tasks.md` — the *what*: completed tasks and linked issues
+- `<domain_path>/tasks.md` — the *what*: completed tasks and linked issues (a local, untracked working file)
 - `<domain_path>/design.md` — the *how*: decisions a reviewer should check and the QA Scenarios
 
-Collect all issue numbers from tasks.md (`#N`) to include as `Closes #N` in the PR body.
+Collect all issue numbers from tasks.md (`#N`) to include as `Closes #N` in the PR body. `tasks.md` is untracked, so a fresh clone may not have it: without it, draft Changes from the commits and add no `Closes #N` lines.
 
 ### 3. Draft PR description
 
@@ -126,7 +126,7 @@ If a template is found, its headings are the description's headings, in its orde
 | Section | Source |
 |---|---|
 | Summary, Before / After | `requirements.md` goals and user stories |
-| Changes | completed tasks in `tasks.md`, grouped by area with their task ids |
+| Changes | completed tasks in `tasks.md`, grouped by area with their task ids; with no local file, use the commits |
 | Not in this PR | tasks in `tasks.md` that are not complete, if this PR delivers only part of the domain |
 | Testing | filled by `/create-pr` from the pre-PR evidence; the publisher supplies the QA Scenarios in `design.md` that were exercised and the exploratory QA report |
 | Risk | `design.md` decisions, the diff and `review.sensitivePaths` in `.claude/sdd/config.json`; the tier rule is in `/create-pr` Step 5 |
@@ -135,6 +135,7 @@ If a template is found, its headings are the description's headings, in its orde
 | Verification | the readiness `--md` table from Stage 0, then the `ledger.py render` output; the rule is below |
 | Proof | the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md`, pasted unchanged; it prints the skip reason when proof was skipped |
 | Deploy notes | migrations, config or env changes, and breaking changes in the diff |
+| Lines the repository's standards ask for | the **Publish** rules in the `## Stage rules` section of each standard in `<STANDARDS_DIR>` (`docs.standardsDir`, default `<docs.root>/standards/`); under the `fast` profile, judged from the diff |
 | Related | `Closes #N` for each issue in `tasks.md`, the spec path, and overlapping open PRs |
 
 Rules for filling it, whichever source the sections came from:
