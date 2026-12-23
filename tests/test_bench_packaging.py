@@ -1,0 +1,245 @@
+"""Tests for bench packaging: marketplace entry, plugin docs, the README, CI wiring and the opt-in installer."""
+import hashlib
+import json
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BENCH_DIR = ROOT / "plugins/bench"
+BENCH_SCRIPTS = BENCH_DIR / "scripts"
+SDD_BENCH = BENCH_SCRIPTS / "sdd-bench"
+sys.path.insert(0, str(BENCH_SCRIPTS))
+
+from bench import taskfmt  # noqa: E402
+
+COMMANDS = ("check", "adapters", "convert", "validate")
+
+
+def read(relative):
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def bench_version():
+    return json.loads(read("plugins/bench/.claude-plugin/plugin.json"))["version"]
+
+
+def flat(text):
+    """Collapse all whitespace (including line wraps) so a sentence can be matched as written."""
+    return " ".join(text.split())
+
+
+class MarketplaceEntryTest(unittest.TestCase):
+    def entry(self):
+        market = json.loads(read(".claude-plugin/marketplace.json"))
+        matches = [p for p in market["plugins"] if p["name"] == "bench"]
+        self.assertEqual(len(matches), 1, "marketplace.json must list bench exactly once")
+        return matches[0]
+
+    def test_bench_is_listed_at_its_manifest_version(self):
+        self.assertEqual(self.entry()["version"], bench_version())
+
+    def test_source_points_at_the_plugin_folder(self):
+        self.assertEqual(self.entry()["source"], "./plugins/bench")
+
+    def test_entry_has_category_description_and_keywords(self):
+        entry = self.entry()
+        self.assertEqual(entry["category"], "workflow")
+        self.assertTrue(entry["description"].strip())
+        self.assertTrue(entry["keywords"])
+
+    def test_bench_is_listed_alongside_learn(self):
+        names = [p["name"] for p in json.loads(read(".claude-plugin/marketplace.json"))["plugins"]]
+        self.assertIn("learn", names)
+        self.assertIn("bench", names)
+
+
+class PluginsDocTest(unittest.TestCase):
+    def test_intro_says_five_plugins(self):
+        self.assertIn("ships five Claude Code plugins", read("docs/plugins.md"))
+
+    def test_has_a_bench_section_linking_the_readme(self):
+        doc = read("docs/plugins.md")
+        self.assertRegex(doc, r"(?m)^## bench\b")
+        self.assertIn("plugins/bench", doc)
+        self.assertIn("../plugins/bench/README.md", doc)
+
+
+class IndexRowTest(unittest.TestCase):
+    def bench_row(self):
+        rows = [line for line in read("docs/INDEX.md").splitlines() if "bench" in line and line.startswith("|")]
+        self.assertEqual(len(rows), 1, "docs/INDEX.md needs exactly one bench row")
+        return rows[0]
+
+    def test_row_is_a_bench_spec_with_version_and_status(self):
+        row = self.bench_row()
+        self.assertIn("(bench 0.1.0)", row)
+        self.assertIn("Approved", row)
+
+    def test_row_links_requirements_and_design_only(self):
+        row = self.bench_row()
+        self.assertIn("specs/bench/requirements.md", row)
+        self.assertIn("specs/bench/design.md", row)
+        self.assertNotIn("tasks.md", row)
+
+
+class ReadmeTest(unittest.TestCase):
+    def setUp(self):
+        self.readme = read("plugins/bench/README.md")
+
+    def section(self, heading):
+        """The text under an exact heading line, up to the next heading of the same or a higher level."""
+        level = len(heading) - len(heading.lstrip("#"))
+        lines = self.readme.splitlines()
+        self.assertIn(heading, lines, f"README must have the heading {heading!r}")
+        start = lines.index(heading)
+        body = []
+        for line in lines[start + 1:]:
+            if re.match(rf"#{{1,{level}}} ", line):
+                break
+            body.append(line)
+        return "\n".join(body)
+
+    def test_every_task_field_is_documented(self):
+        missing = [f for f in taskfmt.FIELDS if f"`{f}`" not in self.readme]
+        self.assertEqual(missing, [], "README must name every task@1 field in backticks")
+
+    def test_every_command_is_documented(self):
+        for command in COMMANDS:
+            with self.subTest(command=command):
+                self.assertIn(f"### sdd-bench {command}", self.readme.splitlines())
+
+    def test_trust_section_warns_that_validate_runs_shell_commands(self):
+        trust = flat(self.section("## Trust"))
+        self.assertIn("untrusted", trust.lower())
+        self.assertIn(
+            "`validate` runs `env.setup`, `test_cmd` and the `sh -c` commands the task names. "
+            "These are shell commands",
+            trust,
+        )
+
+    def test_env_map_section_states_the_precedence(self):
+        env = flat(self.section("## Environment and the env map"))
+        self.assertIn("The first one that gives a value wins.", env)
+        self.assertIn("Its keys are `owner/name` or `owner/name@<version>`", env)
+
+    def test_documents_the_env_map_and_adapter_contract(self):
+        self.assertIn("--env-map", self.readme)
+        self.assertIn("convert(path", self.readme)
+        self.assertIn("NAME", self.readme)
+
+    def test_worked_examples_for_both_public_formats(self):
+        self.assertIn("swebench", self.readme)
+        self.assertIn("featbench", self.readme)
+
+    def test_validate_documents_unwritable_report_exit_code(self):
+        validate = flat(self.section("### sdd-bench validate"))
+        self.assertIn(
+            "An unwritable `--report` file exits 2 after the verdicts and the summary are printed.",
+            validate,
+        )
+
+    def test_validate_workdir_default_is_removed_unless_keep(self):
+        validate = flat(self.section("### sdd-bench validate"))
+        self.assertIn(
+            "Without it, a temporary directory is made and removed at the end unless `--keep` is given.",
+            validate,
+        )
+
+    def test_check_documents_the_empty_file_output(self):
+        check = flat(self.section("### sdd-bench check"))
+        self.assertIn("An empty file prints `FAIL: no tasks`, then `1 problems in 0 lines`.", check)
+
+    def test_swebench_example_produces_the_documented_output(self):
+        example = self.section("### SWE-bench-schema data (`swebench`)")
+        blocks = re.findall(r"```(\w*)\n(.*?)```", example, re.S)
+        json_blocks = [body for lang, body in blocks if lang == "json"]
+        shell_blocks = [body for lang, body in blocks if lang == "sh"]
+        output_blocks = [body for lang, body in blocks if lang == "text"]
+        self.assertGreaterEqual(len(json_blocks), 2, "the example needs the instance and the env map")
+        self.assertEqual(len(shell_blocks), 1, "the example needs one sh block of commands")
+        self.assertEqual(len(output_blocks), 1, "the example needs one text block of output")
+
+        instance = json.loads(json_blocks[0])
+        env_map = json.loads(json_blocks[1])
+        commands = [line for line in shell_blocks[0].splitlines()
+                    if line.startswith("sdd-bench convert") or line.startswith("sdd-bench check")]
+        self.assertEqual(len(commands), 2, "the example runs convert and check")
+
+        with tempfile.TemporaryDirectory(prefix="bench-readme-") as tmp:
+            Path(tmp, "swe.jsonl").write_text(json.dumps(instance) + "\n", encoding="utf-8")
+            Path(tmp, "env-map.json").write_text(json.dumps(env_map), encoding="utf-8")
+            outputs = []
+            for command in commands:
+                argv = shlex.split(command)[1:]
+                result = subprocess.run(
+                    [sys.executable, str(SDD_BENCH), *argv],
+                    cwd=tmp, capture_output=True, text=True, timeout=120,
+                )
+                self.assertEqual(result.returncode, 0, f"{command!r} failed: {result.stdout}{result.stderr}")
+                outputs.append(result.stdout)
+
+        self.assertEqual("".join(outputs).strip(), output_blocks[0].strip())
+
+    def test_swebench_example_instance_has_real_unified_diffs(self):
+        example = self.section("### SWE-bench-schema data (`swebench`)")
+        instance = json.loads(re.findall(r"```json\n(.*?)```", example, re.S)[0])
+        for field in ("patch", "test_patch"):
+            with self.subTest(field=field):
+                lines = instance[field].split("\n")
+                self.assertTrue(any(line.startswith("--- ") for line in lines))
+                self.assertTrue(any(line.startswith("+++ ") for line in lines))
+                self.assertTrue(any(line.startswith("@@") for line in lines))
+
+
+class CiWiringTest(unittest.TestCase):
+    def test_validate_workflow_runs_the_bench_tests(self):
+        self.assertIn("python3 -m unittest discover -s tests -p 'test_bench*.py'", read(".github/workflows/validate.yml"))
+
+
+def _digests(folder):
+    digests = set()
+    for path in folder.rglob("*"):
+        if path.is_file() and "__pycache__" not in path.parts:
+            digests.add(hashlib.sha256(path.read_bytes()).hexdigest())
+    return digests
+
+
+class InstallerOptInTest(unittest.TestCase):
+    def test_flat_install_copies_nothing_from_bench(self):
+        if not (shutil.which("git") and shutil.which("bash")):
+            self.fail("git and bash are required for the installer opt-in check")
+        installer = ROOT / "scripts/install-skills.sh"
+        with tempfile.TemporaryDirectory(prefix="bench-install-") as tmp:
+            target = Path(tmp) / "project"
+            target.mkdir()
+            subprocess.run(["git", "-C", str(target), "init", "-q"], check=True)
+            result = subprocess.run(
+                ["bash", str(installer), str(target)],
+                capture_output=True, text=True, timeout=300,
+            )
+            output = (result.stdout + result.stderr).strip()[-1000:]
+            self.assertEqual(result.returncode, 0,
+                             f"the flat installer must run; it exited {result.returncode}:\n{output}")
+
+            installed = [p for p in target.rglob("*") if p.is_file() and ".git" not in p.relative_to(target).parts]
+            self.assertTrue(installed, "the installer should have copied the sdd harness")
+
+            names = {p.name for p in installed} | {p.parent.name for p in installed}
+            self.assertNotIn("sdd-bench", names)
+            self.assertFalse(any("bench" in p.relative_to(target).as_posix() for p in installed),
+                             "no installed path may come from plugins/bench")
+
+            bench_digests = _digests(BENCH_DIR)
+            installed_digests = {hashlib.sha256(p.read_bytes()).hexdigest() for p in installed}
+            self.assertEqual(bench_digests & installed_digests, set(),
+                             "no installed file may have the content of a plugins/bench file")
+
+
+if __name__ == "__main__":
+    unittest.main()

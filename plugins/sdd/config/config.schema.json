@@ -187,6 +187,10 @@
         "adrDir": {
           "type": "string",
           "description": "<ADR_DIR> \u2014 directory, relative to the repo root, that holds architectural decision records. Defaults to <root>/decisions (docs/decisions). Set it when a repo already keeps ADRs elsewhere, e.g. docs/adr or doc/architecture/decisions."
+        },
+        "standardsDir": {
+          "type": "string",
+          "description": "<STANDARDS_DIR> \u2014 directory, relative to the repo root, that holds the repository's own standards (conventions and process rules, some ending with a `## Stage rules` section the pipeline applies). Defaults to <root>/standards (docs/standards). Set it when a repo already keeps them elsewhere, e.g. engineering/guidelines."
         }
       },
       "additionalProperties": false
