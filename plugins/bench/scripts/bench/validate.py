@@ -7,6 +7,7 @@ already sits at env.workdir; patches and commands go through docker exec, test c
 a WARN line). Every subprocess runs in its own session so that a timeout or Ctrl-C kills its whole
 process group, grandchildren included.
 """
+import codecs
 import os
 import re
 import secrets
@@ -79,6 +80,28 @@ def _kill_group(proc):
         proc.stdout.close()
 
 
+def _escape_or_pass(exc):
+    """Encode error handler: U+DC80..U+DCFF go back to their original byte (surrogateescape, which
+    is how bench mine decodes git output); any other lone surrogate is written as surrogatepass."""
+    if not isinstance(exc, UnicodeEncodeError):
+        raise exc
+    out = bytearray()
+    for ch in exc.object[exc.start:exc.end]:
+        if "\udc80" <= ch <= "\udcff":
+            out.append(ord(ch) - 0xDC00)
+        else:
+            out += ch.encode("utf-8", "surrogatepass")
+    return bytes(out), exc.end
+
+
+codecs.register_error("bench-surrogates", _escape_or_pass)
+
+
+def patch_bytes(text):
+    """The bytes git should receive for task text: original non-utf-8 bytes are restored."""
+    return text.encode("utf-8", "bench-surrogates")
+
+
 def run_process(argv, *, cwd, timeout, stdin_text=None):
     """Run argv in its own session. Return (exit code, combined output).
 
@@ -94,7 +117,7 @@ def run_process(argv, *, cwd, timeout, stdin_text=None):
     except OSError as exc:
         raise WorkspaceError(f"cannot start {argv[0]}: {exc.strerror or exc}")
     try:
-        data = None if stdin_text is None else stdin_text.encode("utf-8", "surrogatepass")
+        data = None if stdin_text is None else patch_bytes(stdin_text)
         out, _ = proc.communicate(data, timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_group(proc)

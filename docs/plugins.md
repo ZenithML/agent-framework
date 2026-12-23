@@ -217,6 +217,12 @@ From 0.2.0, `sdd-bench retro` reads the merged pull requests of one GitHub repos
 per workflow recorded in their run-ledger line (`/sdd:ship` profile or none), the time to merge, red
 CI, follow-up fixes and reverts. It is observational: it shows where to look, not what caused what.
 
+From 0.3.0, `sdd-bench mine` turns the merged pull requests of one repository into candidate tasks: each
+gets a base commit, its hidden tests, its reference patch and a drafted prompt, and a Markdown review sheet
+lets a person approve, reject and edit each prompt. `sdd-bench curate` then keeps the approved candidates
+that `validate` found valid. Neither command makes a network request; see the org dataset section of the
+README.
+
 ```
 plugins/bench/
   .claude-plugin/plugin.json   — plugin manifest
@@ -224,6 +230,8 @@ plugins/bench/
   scripts/sdd-bench             — the command (python3 standard library)
   scripts/bench/                — task format, CLI, adapter registry, validate; retro: clock (SDD_BENCH_NOW),
                                   prsfmt (prs@1 file), ledger_group, ghcollect (gh api), followups (escapes.py
-                                  and reverts), retro (report rows and Markdown/JSON)
+                                  and reverts), retro (report rows and Markdown/JSON); mine.py (candidate tasks),
+                                  prompt.py (drafted prompts), testfiles.py (test and doc files), gitrepo.py
+                                  (read-only git), review.py (the review sheet), curate.py (the final task file)
   scripts/adapters/             — jsonl, swebench, featbench (one module per format)
 ```

@@ -10,7 +10,8 @@ import tempfile
 from pathlib import Path
 
 from adapters import _common
-from bench import clock, followups, ghcollect, prsfmt, registry, retro, taskfmt, validate
+from bench import (clock, curate, followups, ghcollect, gitrepo, mine, prsfmt, registry, retro, review,
+                   taskfmt, testfiles, validate)
 
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
@@ -268,6 +269,104 @@ def cmd_retro_collect(args):
     return EXIT_OK
 
 
+class _OutputError(Exception):
+    def __init__(self, path, exc):
+        super().__init__(path)
+        self.path = path
+        self.reason = exc.strerror or str(exc)
+
+
+def _write_all(outputs):
+    """Write every (path, text) or none: each text goes to a temp file next to its target first, and
+    only when all of those succeeded are they moved into place. Errors name the path as given."""
+    for path, _ in outputs:
+        if os.path.isdir(path):
+            raise _OutputError(path, IsADirectoryError(21, "Is a directory"))
+    staged = []
+    try:
+        for path, text in outputs:
+            try:
+                staged.append((prsfmt.stage_text(path, text), path))
+            except OSError as exc:
+                raise _OutputError(path, exc) from None
+        for index, (temp, path) in enumerate(staged):
+            try:
+                os.replace(temp, path)
+            except OSError as exc:
+                raise _OutputError(path, exc) from None
+            staged[index] = (None, path)
+    finally:
+        for temp, _ in staged:
+            if temp is not None and os.path.exists(temp):
+                os.unlink(temp)
+
+
+def cmd_mine(args):
+    try:
+        obj = prsfmt.load(args.file)
+        env_map = _common.load_env_map(args.env_map) if args.env_map else {}
+        env, test_cmd = mine.resolve_env(args, env_map, obj["repo"])
+        followups.check_work_tree(args.clone)
+        root = followups.work_tree_root(args.clone)  # --clone may be a subfolder of the work tree
+        branch = args.branch or followups.branch_of(root)
+        git = gitrepo.Git(root)
+        if not git.branch_exists(branch):
+            raise mine.MineError(f"branch {branch} not found")
+        patterns = testfiles.patterns(root, args.test_pattern)
+        tasks, skipped, sources = mine.mine(obj["prs"], git, branch, patterns, obj["repo"],
+                                            env, test_cmd, args.p2p)
+    except (prsfmt.PrsError, _common.InputError) as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    except (mine.MineError, followups.RetroError, gitrepo.GitError) as exc:
+        print(f"error: {exc.message}")
+        return EXIT_UNREADABLE
+    outputs = [(args.out, "".join(taskfmt.dumps(task) + "\n" for task in tasks))]
+    if args.review:
+        outputs.append((args.review, review.render_sheet(obj["repo"], tasks, sources)))
+    try:
+        _write_all(outputs)
+    except _OutputError as exc:
+        print(f"error: {exc.path}: {exc.reason}")
+        return EXIT_UNREADABLE
+    for number, reason in skipped:
+        print(f"SKIPPED: #{number}: {reason}")
+    print(f"Mined {len(tasks)} candidate tasks ({len(skipped)} skipped)")
+    return EXIT_OK
+
+
+def cmd_curate(args):
+    try:
+        try:
+            tasks, problems = taskfmt.check_lines(args.candidates)
+        except OSError as exc:
+            raise curate.CurateError(f"{args.candidates}: {exc.strerror or exc}") from None
+        except UnicodeError as exc:
+            raise curate.CurateError(f"{args.candidates}: {exc}") from None
+        problems = [p for p in problems if p.ref is not None]  # drop the file-level "no tasks"
+        if problems:
+            for problem in problems:
+                field = None if problem.field == "line" else problem.field  # "line N: line:" repeats itself
+                parts = [part for part in (problem.ref, field, problem.reason) if part]
+                print(f"error: {args.candidates}: " + ": ".join(parts))
+            return EXIT_UNREADABLE
+        sheet = review.parse_sheet(args.review, {task["id"] for task in tasks})
+        report = curate.load_report(args.report)
+    except (review.ReviewError, curate.CurateError) as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    kept, lines = curate.curate(tasks, sheet, report)
+    try:
+        _write_all([(args.out, "".join(taskfmt.dumps(task) + "\n" for task in kept))])
+    except _OutputError as exc:
+        print(f"error: {exc.path}: {exc.reason}")
+        return EXIT_UNREADABLE
+    for line in lines:
+        print(line)
+    print(f"Curated {len(kept)} of {len(tasks)} candidates")
+    return EXIT_OK
+
+
 def _positive_int(text):
     if re.fullmatch(r"[0-9]+", text, re.ASCII) is None or int(text) < 1:
         raise argparse.ArgumentTypeError(f"must be a positive whole number of days: {text}")
@@ -325,6 +424,25 @@ def build_parser():
     retro_report.add_argument("--fix-window", type=_positive_int, default=14)
     retro_report.add_argument("--out")
     retro_report.add_argument("--json")
+    mine_cmd = commands.add_parser("mine", help="turn merged pull requests into candidate tasks")
+    mine_cmd.add_argument("file")
+    mine_cmd.add_argument("--clone", required=True)
+    mine_cmd.add_argument("--out", required=True)
+    mine_cmd.add_argument("--review")
+    mine_cmd.add_argument("--test-cmd")
+    mine_cmd.add_argument("--env-map")
+    env_group = mine_cmd.add_mutually_exclusive_group()
+    env_group.add_argument("--setup")
+    env_group.add_argument("--image")
+    mine_cmd.add_argument("--workdir")
+    mine_cmd.add_argument("--branch")
+    mine_cmd.add_argument("--test-pattern", action="append", default=[])
+    mine_cmd.add_argument("--p2p", choices=["others", "none"], default="others")
+    curate_cmd = commands.add_parser("curate", help="keep the approved, valid candidates")
+    curate_cmd.add_argument("candidates")
+    curate_cmd.add_argument("--review", required=True)
+    curate_cmd.add_argument("--report", required=True)
+    curate_cmd.add_argument("--out", required=True)
     return parser
 
 
@@ -336,6 +454,12 @@ def main(argv=None, adapters_dir=None):
             stream.reconfigure(errors="backslashreplace")
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "mine":
+        if (args.image is None) != (args.workdir is None):
+            parser.error("--image and --workdir must be given together")
+        return cmd_mine(args)
+    if args.command == "curate":
+        return cmd_curate(args)
     if args.command == "check":
         return cmd_check(args.file)
     if args.command == "adapters":

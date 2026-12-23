@@ -35,6 +35,7 @@
 | short-lived-docs: `tasks.md` and run scratch stay out of git; the flat installer writes a managed ignore block (0.26.0) | [`requirements.md`](specs/short-lived-docs/requirements.md), [`design.md`](specs/short-lived-docs/design.md) | Approved |
 | bench: benchmark task format, SWE-bench and FeatBench converters, validate (bench 0.1.0) | [`requirements.md`](specs/bench/requirements.md), [`design.md`](specs/bench/design.md) | Approved |
 | bench-retro: retro report over merged PRs grouped by run-ledger profile (bench 0.2.0) | [requirements.md](specs/bench-retro/requirements.md), [design.md](specs/bench-retro/design.md) | Approved |
+| bench-mine: mine merged PRs into candidate tasks, review sheet, curate (bench 0.3.0) | [requirements.md](specs/bench-mine/requirements.md), [design.md](specs/bench-mine/design.md) | Approved |
 
 ## Research
 

@@ -6,9 +6,10 @@ You can compare a plain agent with an agent that runs `/sdd:ship`. You can run b
 organization's own tasks, and on public datasets so the results can be compared with other
 projects. Every dataset goes into one task format, `sdd-bench/task@1`.
 
-This release covers the task format, the converters, `validate`, and a retro report over the
-merged pull requests of a GitHub repository. Running agents and scoring them come in later
-releases.
+This release covers the task format, the converters, `validate`, a retro report over the
+merged pull requests of a GitHub repository, and `mine` and `curate`, which turn your organization's
+merged pull requests into candidate tasks, reviewed and curated. Running agents and scoring them come
+in later releases.
 
 ## Install
 
@@ -387,6 +388,256 @@ window and for `collected_at`. `report` uses it to work out the days it passes t
 that is not such a date-time is refused in both commands, before any other work: it prints
 `error: SDD_BENCH_NOW: must be an ISO 8601 date-time with seconds and an offset: <value>` and exits 2.
 Set it in tests to make the output the same every run.
+
+## Org dataset: mine and curate
+
+`mine` turns your organization's merged pull requests into candidate tasks, so the benchmark has
+tasks from your own work next to the public datasets. A merged pull request that changed test files
+already holds most of a task: the commit before its squash commit is the base, its test changes are
+the hidden tests, the rest of the change is the reference solution, and its description says what
+was wanted. `mine` writes these as `sdd-bench/task@1` candidates with a drafted prompt, and a review
+sheet that a person edits. `curate` keeps the candidates that were approved and that `validate`
+found valid.
+
+Neither command makes a network request. `mine` reads the `sdd-bench/prs@1` file from `retro collect`
+and a local clone, and runs only read-only git commands on the clone. `curate` reads files only.
+
+### sdd-bench mine
+
+```
+sdd-bench mine <file> --clone <path> --out <candidates.jsonl> [--review <sheet.md>] [--test-cmd <cmd>] [--env-map <file>] [--setup <cmd> | --image <img> --workdir <dir>] [--branch <b>] [--test-pattern <glob>]... [--p2p others|none]
+```
+
+| Option | Does |
+|---|---|
+| `<file>` | the `sdd-bench/prs@1` file that `retro collect` wrote (required) |
+| `--clone` | a local clone of the repository (required). A folder inside the work tree also works |
+| `--out` | the candidates file to write, `sdd-bench/task@1` JSON Lines (required). Parent folders are created. An existing file is replaced |
+| `--review` | also write the review sheet (see [The review sheet](#the-review-sheet)) |
+| `--test-cmd` | the test command. It must contain `{tests}`, which is replaced by the test file paths. It wins over the env map |
+| `--env-map` | an env map file (see [Environment and the env map](#environment-and-the-env-map)). The entry for the file's repository is used |
+| `--setup` | the environment as `{"setup": <cmd>}`. It cannot be combined with `--image` |
+| `--image`, `--workdir` | the environment as `{"image": ..., "workdir": ...}`. Give both or neither |
+| `--branch` | the branch whose history is read. Default: `branching.mainBranch` from the clone's `.claude/sdd/config.json`, else `main` |
+| `--test-pattern` | a test file glob. Repeat it for more than one. It wins over `test.filePattern` in the clone's config |
+| `--p2p` | `others` (default): the other test files in the base tree are the pass-to-pass tests. `none`: `pass_to_pass` is empty |
+
+A test file is a path that matches `--test-pattern` when given, else `test.filePattern` from the
+clone's config (comma-separated), else `**/*.test.*`, `**/*.spec.*`, `**/*_test.*` and `**/test_*.py`.
+A path under a `__pycache__` folder is never a test file.
+
+For a pull request N, the squash commit is the newest commit on the branch's first-parent history
+whose subject ends `(#N)`. The candidate's fields come from it:
+
+- `id` is `org/<name>#<N>`. `source` is `{"adapter": "org", "dataset": "<owner>/<name>"}`, and `repo`
+  is `https://github.com/<owner>/<name>.git`.
+- `base_commit` is the first parent of the squash commit, as a full sha. A merge commit uses its first parent.
+- `prompt` is drafted as described below. `prompt_kind` is `feature` when the title starts with
+  `feat:`, `feat(scope):` or `feat!:` (case-sensitive), else `issue`.
+- `hidden_tests` is the diff of the changed test files. `reference_patch` is the diff of every other changed file.
+- `fail_to_pass` is the changed test files that exist in the squash commit (added or modified), sorted.
+  Deleted files are left out.
+- `pass_to_pass` follows `--p2p` (see the table).
+- `tags` is `["org"]`, plus the workflow group from the run-ledger line in the body when there is one:
+  `sdd-strict`, `sdd-standard`, `sdd-fast`, `sdd`, or `ledger-unreadable` for a line that does not decode.
+  These are the groups `retro report` uses.
+- `size` is the lines added plus removed in the reference patch: `small` below 50, `medium` below 300, else `large`.
+- `created_at` is the pull request's `merged_at`, and `review` is `pending`.
+
+**The prompt.** It comes from one of two sources:
+
+- When exactly one changed file is added or modified and is named `requirements.md`, the prompt is that
+  file's text at the squash commit, without its `**Status:**` and `**Last Updated:**` lines.
+- Otherwise it is drafted from the pull request. The title loses its Conventional Commits prefix, then a
+  blank line, then the body with these removed: HTML comments (the run-ledger line too), fenced code blocks,
+  everything from a `## Verification` line to the end, attribution and "Generated with" lines, bare URLs
+  and table lines. Inline code spans are removed, and so is each word that has a `/` and a `.` (a file
+  path or a URL). Runs of blank lines become one.
+
+The drafted text is a fixed transformation, not a model's writing, so it can read awkwardly. The review
+sheet is where a person fixes it. An empty result falls back to the title without its prefix, and then
+to the full title.
+
+**Skipped pull requests.** A pull request that is not eligible is skipped with the first reason that
+applies, checked in this order:
+
+1. `no squash commit`: no commit on the branch's first-parent history ends `(#N)`.
+2. `revert`: the squash commit's subject starts `Revert "`.
+3. `root commit`: the squash commit has no parent.
+4. `no test change`: no changed file is a test file.
+5. `tests only`: every changed file is a test file or a Markdown file.
+6. `no test file left`: every changed test file was deleted.
+7. `test patch has no text diff`: the hidden tests have no text diff, for example only binary files.
+8. `reference patch has no text diff`: the reference patch has no text diff, for example only a mode change.
+
+**Environment.** Flags win over the env map, and the env map wins over the default:
+
+- `env`: `--setup` gives `{"setup": <cmd>}`. Otherwise `--image` and `--workdir` give
+  `{"image": ..., "workdir": ...}`. Otherwise the map entry's `env` for the file's repository. Otherwise
+  `{"setup": "true"}`.
+- `test_cmd`: `--test-cmd`, else the map entry's `test_cmd`. With neither, mine stops.
+
+An empty `--setup`, `--image` or `--workdir` value is refused.
+
+**Output.** Candidates are written in number order, one line each, and every line passes
+`sdd-bench check`. For each skipped pull request mine prints `SKIPPED: #<N>: <reason>`, in number order,
+then `Mined <k> candidate tasks (<s> skipped)`. With no candidates the file is empty.
+
+**Errors.** These are checked in this order, before anything is written. Each prints its message and exits 2.
+
+1. A usage error: a missing `--clone` or `--out`, a `--p2p` that is not `others` or `none`, `--setup`
+   with `--image`, or `--image` without `--workdir` (or the reverse).
+2. The prs file is not valid: `error: <file>: ...`, the same texts as `retro report`.
+3. The env map cannot be read or is not valid: `error: <file>: ...`.
+4. `error: no test command: give --test-cmd or an --env-map entry with test_cmd`
+5. `error: test command must contain {tests}`
+6. An env that is not one of the two forms. From the map: `error: env map entry for <owner/name>: env must be {"setup"} or {"image", "workdir"}`. From a flag: `error: env setup must be a non-empty string` or `error: env image and workdir must be non-empty strings`.
+7. `error: --clone <path>: not a git work tree`
+8. `error: branch <branch> not found`
+9. A git command fails while mining, for example a commit missing from a shallow clone:
+   `error: git <subcommand> failed (exit <code>): <first line of its error output>`
+
+On any error the output file and the review sheet are left unchanged.
+
+Exit codes: 0 when the candidates are written. 2 for a usage error, an unreadable or invalid input, or a
+git command that fails.
+
+### The review sheet
+
+`mine --review <sheet.md>` writes one section per candidate, in file order:
+
+```markdown
+# Review: <owner>/<name>
+
+Set Status to approved or rejected and edit the prompt between the markers; curate uses the edited prompt.
+
+## <id>
+Status: pending
+Source: #<N> <title>
+<!-- prompt -->
+<prompt text>
+<!-- /prompt -->
+```
+
+`<id>` is the candidate's id, `org/<name>#<N>`. To review a candidate:
+
+- Change the `Status:` line to `Status: approved` or `Status: rejected`. The value is not case-sensitive,
+  so `Approved` works. Only the first `Status:` line of a section counts.
+- Edit the prompt between the two markers. Curate writes the edited text, with surrounding whitespace
+  removed. Inside the markers a line that looks like a heading is prompt text, so a spec
+  prompt can keep its own `## Goals` headings. The two marker lines are matched with surrounding
+  spaces and tabs removed, so a trailing space after `<!-- /prompt -->` does not matter. To let a prompt
+  quote the markers, mine writes a prompt line that is a marker (optionally already backslashed) with one
+  extra backslash before its first non-blank character, and curate removes one; leave those backslashes
+  in place when you edit.
+- Keep one section for each candidate, with both markers and a `Status:` line. Sections for ids that are
+  not candidates are ignored, whatever they contain. Text before the first section is ignored.
+- An opening `<!-- prompt -->` with no closing marker hides every later section, so those candidates
+  are dropped as `not in the review sheet`.
+
+### sdd-bench curate
+
+```
+sdd-bench curate <candidates.jsonl> --review <sheet.md> --report <report.json> --out <tasks.jsonl>
+```
+
+| Option | Does |
+|---|---|
+| `<candidates.jsonl>` | the candidates file that `mine` wrote (required) |
+| `--review` | the edited review sheet (required) |
+| `--report` | the `sdd-bench/validate-report@1` file from `sdd-bench validate --report` (required) |
+| `--out` | the final task file to write (required). Parent folders are created. An existing file is replaced |
+
+For each candidate, in file order, curate keeps it when its sheet status is `approved` and its validate
+verdict is `valid`. A kept task gets the sheet's prompt and loses its `review` field. Each candidate prints
+one line, `KEPT: <id>` or `DROPPED: <id>: <reason>`. The reason is the first of these that applies:
+
+1. `not in the review sheet`
+2. `status <status>` for any status other than `approved`, for example `status pending`
+3. `not in the report`
+4. `verdict <verdict>` for any verdict other than `valid`, for example `verdict invalid`
+5. `empty prompt`
+
+Then it prints `Curated <k> of <n> candidates`. A candidates file with no tasks gives
+`Curated 0 of 0 candidates` and an empty output file.
+
+Errors, each printed as `error: <file>: <reason>` (naming the id where there is one), with nothing written
+and exit 2:
+
+- a candidates line that breaks the `sdd-bench/task@1` rules;
+- a sheet section for a candidate that has no prompt markers, no `Status:` line, or a second section for
+  the same id;
+- a report that is not a JSON object with the schema `sdd-bench/validate-report@1` and a `tasks` list, an
+  entry without a string `id` and `verdict`, or two entries for one id.
+
+Exit codes: 0 when the file is written. 2 for any error above.
+
+### The org workflow
+
+1. Collect the merged pull requests with `sdd-bench retro collect --repo <owner/name> --out prs.json` (needs `gh`).
+2. Mine the candidates: `sdd-bench mine prs.json --clone <path> --out candidates.jsonl --review review.md --test-cmd '<command with {tests}>'`.
+   This also writes the review sheet.
+3. Edit the review sheet: approve or reject each candidate, and fix its prompt.
+4. Validate: `sdd-bench validate candidates.jsonl --report report.json`. Validate clones each task's
+   `repo` and runs its tests, so it needs git access to the repository.
+5. Curate: `sdd-bench curate candidates.jsonl --review review.md --report report.json --out tasks.jsonl`,
+   then `sdd-bench check tasks.jsonl`.
+
+A worked example, with placeholder names. `example-org/example-repo` is cloned at `~/src/example-repo`.
+Its pull request #1, `feat: add x`, changes `src/x.py` and adds `tests/test_x.py`. Pull request #2
+changes only `README.md`, and #3 has no squash commit.
+
+```sh
+sdd-bench mine prs.json --clone ~/src/example-repo --out candidates.jsonl --review review.md --test-cmd 'python3 -B -m pytest -q {tests}'
+# edit review.md: approve #1 and fix its prompt (see below)
+sdd-bench validate candidates.jsonl --report report.json
+sdd-bench curate candidates.jsonl --review review.md --report report.json --out tasks.jsonl
+sdd-bench check tasks.jsonl
+```
+
+```text
+SKIPPED: #2: no test change
+SKIPPED: #3: no squash commit
+Mined 1 candidate tasks (2 skipped)
+VALID: org/example-repo#1
+1 valid, 0 invalid, 0 errors
+KEPT: org/example-repo#1
+Curated 1 of 1 candidates
+OK: 1 tasks
+```
+
+`-B` stops pytest from writing bytecode, so an edit made within a second of an earlier run is not
+missed by `validate`.
+
+The drafted section for #1 leaves out `` `x()` `` and `src/x.py`:
+
+```markdown
+## org/example-repo#1
+Status: pending
+Source: #1 feat: add x
+<!-- prompt -->
+add x
+
+Adds so callers get 2.
+
+The old code returned 1, see
+<!-- /prompt -->
+```
+
+The reviewer adds the missing words and approves it:
+
+```markdown
+## org/example-repo#1
+Status: approved
+Source: #1 feat: add x
+<!-- prompt -->
+add x
+
+Adds x so callers get 2.
+
+The old code returned 1.
+<!-- /prompt -->
+```
 
 ## Environment and the env map
 

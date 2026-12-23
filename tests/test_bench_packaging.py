@@ -50,12 +50,26 @@ class MarketplaceEntryTest(unittest.TestCase):
     def test_bench_is_listed_at_its_manifest_version(self):
         self.assertEqual(self.entry()["version"], bench_version())
 
-    def test_bench_is_at_0_2_0_in_manifest_and_marketplace(self):
-        self.assertEqual(bench_version(), "0.2.0")
-        self.assertEqual(self.entry()["version"], "0.2.0")
+    def test_bench_is_at_0_3_0_in_manifest_and_marketplace(self):
+        self.assertEqual(bench_version(), "0.3.0")
+        self.assertEqual(self.entry()["version"], "0.3.0")
 
     def test_marketplace_description_mentions_the_retro_report(self):
         self.assertIn("retro report", flat(self.entry()["description"]))
+
+    def test_marketplace_description_mentions_mining_and_curation(self):
+        description = flat(self.entry()["description"])
+        self.assertIn("mining", description)
+        self.assertIn("curat", description)
+
+    def test_manifest_description_mentions_mining_and_curation(self):
+        description = flat(json.loads(read("plugins/bench/.claude-plugin/plugin.json"))["description"])
+        self.assertIn("mining", description)
+        self.assertIn("curat", description)
+
+    def test_mining_is_a_keyword_in_both_manifests(self):
+        self.assertIn("mining", self.entry()["keywords"])
+        self.assertIn("mining", json.loads(read("plugins/bench/.claude-plugin/plugin.json"))["keywords"])
 
     def test_source_points_at_the_plugin_folder(self):
         self.assertEqual(self.entry()["source"], "./plugins/bench")
@@ -88,6 +102,23 @@ class PluginsDocTest(unittest.TestCase):
         section = doc.split("## bench: benchmarks for coding agents", 1)[1].split("\n## ", 1)[0]
         self.assertIn("retro", section)
 
+    def bench_section(self):
+        doc = read("docs/plugins.md")
+        self.assertIn("## bench: benchmarks for coding agents", doc)
+        return doc.split("## bench: benchmarks for coding agents", 1)[1].split("\n## ", 1)[0]
+
+    def test_bench_section_has_a_from_0_3_0_paragraph_about_mining(self):
+        section = flat(self.bench_section())
+        self.assertIn("From 0.3.0,", section)
+        self.assertIn("sdd-bench mine", section)
+        self.assertIn("sdd-bench curate", section)
+
+    def test_bench_layout_lists_the_mining_modules(self):
+        section = self.bench_section()
+        for module in ("mine.py", "prompt.py", "review.py", "curate.py", "testfiles.py", "gitrepo.py"):
+            with self.subTest(module=module):
+                self.assertIn(module, section)
+
 
 class IndexRowTest(unittest.TestCase):
     def row(self, name):
@@ -100,6 +131,9 @@ class IndexRowTest(unittest.TestCase):
 
     def retro_row(self):
         return self.row("bench-retro")
+
+    def mine_row(self):
+        return self.row("bench-mine")
 
     def test_row_is_a_bench_spec_with_version_and_status(self):
         row = self.bench_row()
@@ -126,6 +160,24 @@ class IndexRowTest(unittest.TestCase):
     def test_retro_row_sits_directly_below_the_bench_row(self):
         lines = read("docs/INDEX.md").splitlines()
         self.assertEqual(lines.index(self.retro_row()), lines.index(self.bench_row()) + 1)
+
+    def test_mine_row_is_the_exact_bench_mine_entry(self):
+        self.assertEqual(
+            self.mine_row(),
+            "| bench-mine: mine merged PRs into candidate tasks, review sheet, curate (bench 0.3.0) | "
+            "[requirements.md](specs/bench-mine/requirements.md), [design.md](specs/bench-mine/design.md) "
+            "| Approved |",
+        )
+
+    def test_mine_row_links_requirements_and_design_only(self):
+        row = self.mine_row()
+        self.assertIn("specs/bench-mine/requirements.md", row)
+        self.assertIn("specs/bench-mine/design.md", row)
+        self.assertNotIn("tasks.md", row)
+
+    def test_mine_row_sits_directly_below_the_retro_row(self):
+        lines = read("docs/INDEX.md").splitlines()
+        self.assertEqual(lines.index(self.mine_row()), lines.index(self.retro_row()) + 1)
 
 
 class ReadmeTest(unittest.TestCase):
@@ -276,6 +328,113 @@ class RetroDocsTest(unittest.TestCase):
         self.assertIn("--clone", report)
         self.assertIn("escapes.py", report)
         self.assertIn("--escapes", report)
+
+
+class OrgDocsTest(unittest.TestCase):
+    """The org dataset section: mine, the review sheet, curate and the workflow (bench-mine T6)."""
+
+    def setUp(self):
+        self.readme = read("plugins/bench/README.md")
+
+    def section(self, heading):
+        """The text under an exact heading, up to the next heading of the same or a higher level.
+        Lines inside a fenced block (the sheet examples) are never headings."""
+        level = len(heading) - len(heading.lstrip("#"))
+        lines = self.readme.splitlines()
+        self.assertIn(heading, lines, f"README must have the heading {heading!r}")
+        body, fenced = [], False
+        for line in lines[lines.index(heading) + 1:]:
+            if line.startswith("```"):
+                fenced = not fenced
+            elif not fenced and re.match(rf"#{{1,{level}}} ", line):
+                break
+            body.append(line)
+        return "\n".join(body)
+
+    def test_org_section_sits_after_retro_and_before_environment(self):
+        lines = self.readme.splitlines()
+        retro = lines.index("## Retro: merged pull requests")
+        org = lines.index("## Org dataset: mine and curate")
+        environment = lines.index("## Environment and the env map")
+        self.assertTrue(retro < org < environment)
+
+    def test_org_subsections_are_headed(self):
+        for heading in ("### sdd-bench mine", "### The review sheet", "### sdd-bench curate", "### The org workflow"):
+            with self.subTest(heading=heading):
+                self.assertIn(heading, self.readme.splitlines())
+
+    def test_mine_documents_every_flag(self):
+        mine = flat(self.section("### sdd-bench mine"))
+        flags = ("--clone", "--out", "--review", "--test-cmd", "--env-map", "--setup", "--image",
+                 "--workdir", "--branch", "--test-pattern", "--p2p")
+        for flag in flags:
+            with self.subTest(flag=flag):
+                self.assertIn(f"`{flag}", mine)
+
+    def test_curate_documents_every_flag(self):
+        curate = flat(self.section("### sdd-bench curate"))
+        for flag in ("--review", "--report", "--out"):
+            with self.subTest(flag=flag):
+                self.assertIn(f"`{flag}", curate)
+
+    def test_mine_skip_reasons_are_listed_in_order(self):
+        mine = self.section("### sdd-bench mine")
+        reasons = ["no squash commit", "revert", "root commit", "no test change", "tests only",
+                   "no test file left", "test patch has no text diff", "reference patch has no text diff"]
+        positions = [mine.find(f"`{reason}`") for reason in reasons]
+        self.assertTrue(all(p >= 0 for p in positions), f"missing skip reason in {positions}")
+        self.assertEqual(positions, sorted(positions), "skip reasons must be in Story 2 order")
+
+    def test_mine_states_the_output_and_summary_lines(self):
+        mine = flat(self.section("### sdd-bench mine"))
+        self.assertIn("SKIPPED: #<N>: <reason>", mine)
+        self.assertIn("Mined <k> candidate tasks (<s> skipped)", mine)
+        self.assertIn("left unchanged", mine)
+
+    def test_mine_states_the_environment_precedence(self):
+        mine = flat(self.section("### sdd-bench mine"))
+        self.assertIn("`--setup`", mine)
+        self.assertIn('{"setup": "true"}', mine)
+        self.assertIn("Flags win over the env map", mine)
+
+    def test_mine_names_the_error_texts(self):
+        mine = flat(self.section("### sdd-bench mine"))
+        for text in (
+            "error: no test command: give --test-cmd or an --env-map entry with test_cmd",
+            "error: test command must contain {tests}",
+            "error: --clone <path>: not a git work tree",
+            "error: branch <branch> not found",
+            "error: git <subcommand> failed (exit <code>):",
+        ):
+            with self.subTest(text=text):
+                self.assertIn(text, mine)
+
+    def test_review_sheet_shows_the_format(self):
+        sheet = flat(self.section("### The review sheet"))
+        for text in ("# Review: <owner>/<name>", "## <id>", "Status: pending", "Source: #<N> <title>",
+                     "<!-- prompt -->", "<!-- /prompt -->", "Status: approved", "Status: rejected"):
+            with self.subTest(text=text):
+                self.assertIn(text, sheet)
+
+    def test_curate_drop_reasons_are_listed_in_order(self):
+        curate = self.section("### sdd-bench curate")
+        reasons = ["not in the review sheet", "status <status>", "not in the report",
+                   "verdict <verdict>", "empty prompt", "Curated <k> of <n> candidates"]
+        positions = [curate.find(reason) for reason in reasons]
+        self.assertTrue(all(p >= 0 for p in positions), f"missing curate reason in {positions}")
+        self.assertEqual(positions, sorted(positions), "curate reasons must be in Story 5 order")
+
+    def test_org_workflow_runs_collect_mine_review_validate_curate_in_order(self):
+        workflow = self.section("### The org workflow")
+        positions = [workflow.find(step) for step in
+                     ("retro collect", "sdd-bench mine", "review sheet", "sdd-bench validate", "sdd-bench curate")]
+        self.assertTrue(all(p >= 0 for p in positions), f"missing workflow step in {positions}")
+        self.assertEqual(positions, sorted(positions))
+
+    def test_worked_example_uses_placeholder_names(self):
+        org = self.section("## Org dataset: mine and curate")
+        self.assertIn("example-org/example-repo", org)
+        self.assertNotIn("zenithml", org)
 
 
 class CiWiringTest(unittest.TestCase):

@@ -115,9 +115,9 @@ def _umask():
     return mask
 
 
-def write_text(path, text):
-    """Write text to path through a temporary file in the same folder, so a failure leaves an existing
-    file unchanged; parent folders are created."""
+def stage_text(path, text):
+    """Write text to a temporary file in path's folder (created when missing) and return its name;
+    os.replace(temp, path) then publishes it. The caller removes the temp file when not publishing."""
     folder = os.path.dirname(os.path.abspath(path))
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)  # as typed: "a/b/.." needs a/b to exist
     fd, temp = tempfile.mkstemp(dir=folder, prefix=".sdd-bench-", suffix=".tmp")
@@ -126,6 +126,18 @@ def write_text(path, text):
             handle.write(text)
         # mkstemp creates 0600; give the file the mode a plain open() would have.
         os.chmod(temp, 0o666 & ~_umask())
+    except BaseException:
+        if os.path.exists(temp):
+            os.unlink(temp)
+        raise
+    return temp
+
+
+def write_text(path, text):
+    """Write text to path through a temporary file in the same folder, so a failure leaves an existing
+    file unchanged; parent folders are created."""
+    temp = stage_text(path, text)
+    try:
         os.replace(temp, path)
     except BaseException:
         if os.path.exists(temp):
