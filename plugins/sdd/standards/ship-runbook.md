@@ -11,7 +11,7 @@ The orchestrator coordinates and writes no product code or tests itself. Impleme
 only from the executor, verdicts only from the critic and tester. It may spawn stage agents, run
 git, the configured commands and the gate scripts, edit spec status lines and `tasks.md`
 checkboxes, and talk to the user. It also does the authoring stages below: writes requirements.md,
-design.md and tasks.md, creates issues, and opens the PR.
+design.md and the local tasks.md (never committed), creates issues, and opens the PR.
 
 **Who does the authoring stages.** Planning (Stages 1 and 2) and publishing (Stage 5) need
 continuity with the user, not independence, so the orchestrator does them itself: it reads the
@@ -227,8 +227,8 @@ placeholders; under `strict`, the three required categories) and that every row'
 maps to a scenario in the design's Test Scenarios, and that at least one BDD scenario exists.
 Exit 0 passes; exit 1 prints one `FAIL:` line per problem. On a failure, revise design.md yourself
 by following planner.md Phase 2, re-run the critic loop and the gate (max 2 cycles); if it still
-fails, escalate. Never edit the script or relax the profile to get past it. Commit design.md and
-tasks.md once the gate passes. Then record the design gate at that commit with
+fails, escalate. Never edit the script or relax the profile to get past it. Commit design.md once the gate passes; tasks.md is not committed (it stays a local, ignored working file).
+Then record the design gate at that commit with
 `ledger.py record --stage design --status ran --exit 0`. After the retry budget, when the gate still
 fails or exits 2, record `--status failed --exit <code> --reason "<first FAIL line or message>"` and
 escalate.
@@ -726,6 +726,33 @@ PUBLISHING       → SUCCESS           → DONE
                  → CI_FAIL (code, round = 3) → ESCALATION
                  → CI_FAIL (infrastructure) → re-run once → DONE | ESCALATION
 ```
+
+---
+
+## Post-run reflection
+
+After Stage 5 (and after `/sdd:fix-pr` when it finishes a PR), run one lightweight retro. It
+looks at what the run changed or struggled with and proposes a rule or gate change; it never
+edits the harness itself.
+
+1. List the notable harness-relevant events (a gate that fired, a critic loop that needed a
+   second round, a skipped stage, a rule the run worked around). Give each a verdict:
+   `helped | hurt | no observed effect | confounded`. Prefer `confounded` whenever several things
+   changed at once or a single run is all that stands behind the difference. A PASS verdict or a
+   merged PR does not establish that a change helped.
+2. Emit at most one entry, or the single line `NO_ENTRY`:
+
+   ```
+   cue: <the shape of situation, not this task's facts>
+   lesson: <a proposed rule or gate change naming the component: skill, script, hook, standard>
+   evidence: <the events above it rests on>
+   confidence: low | medium | high
+   ```
+3. A lesson names its component, so it is one step from a `Gate`-column row in
+   [harness.md](harness.md#rules-in-this-document). Report it in the final summary as a
+   proposal; do not write it into rules, memory or config unprompted.
+
+`NO_ENTRY` is the expected answer for an uneventful run.
 
 ---
 

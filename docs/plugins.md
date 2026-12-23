@@ -1,6 +1,6 @@
 # Plugins
 
-This repository ships four Claude Code plugins. `.claude-plugin/marketplace.json` at the repo
+This repository ships five Claude Code plugins. `.claude-plugin/marketplace.json` at the repo
 root lists them all, so **the repository is itself the marketplace** (`sdd-harness`).
 
 ## sdd: the spec-driven pipeline
@@ -203,3 +203,35 @@ plugins/learn/
 The first pack, `soc-foundations`, teaches cyber resilience (SOC, SIEM, NDR) on synthetic,
 labelled logs. Detections are graded by running them: SQL directly in SQLite, Sigma rules
 after conversion with pySigma's SQLite backend.
+
+## bench: benchmarks for coding agents
+
+Benchmark a plain agent against `/sdd:ship` profiles on your organization's own tasks and on
+public datasets, with one task format for all of them. This release covers the format, the
+converters from SWE-bench-schema and FeatBench data, and `validate`, which checks that each
+task's hidden tests fail before and pass after its reference patch. Running agents and scoring
+come later. Opt-in: the flat installer does not copy it. See
+[`plugins/bench/README.md`](../plugins/bench/README.md).
+
+From 0.2.0, `sdd-bench retro` reads the merged pull requests of one GitHub repository and reports,
+per workflow recorded in their run-ledger line (`/sdd:ship` profile or none), the time to merge, red
+CI, follow-up fixes and reverts. It is observational: it shows where to look, not what caused what.
+
+From 0.3.0, `sdd-bench mine` turns the merged pull requests of one repository into candidate tasks: each
+gets a base commit, its hidden tests, its reference patch and a drafted prompt, and a Markdown review sheet
+lets a person approve, reject and edit each prompt. `sdd-bench curate` then keeps the approved candidates
+that `validate` found valid. Neither command makes a network request; see the org dataset section of the
+README.
+
+```
+plugins/bench/
+  .claude-plugin/plugin.json   — plugin manifest
+  README.md                     — the task format, every command, adapters, trust notes
+  scripts/sdd-bench             — the command (python3 standard library)
+  scripts/bench/                — task format, CLI, adapter registry, validate; retro: clock (SDD_BENCH_NOW),
+                                  prsfmt (prs@1 file), ledger_group, ghcollect (gh api), followups (escapes.py
+                                  and reverts), retro (report rows and Markdown/JSON); mine.py (candidate tasks),
+                                  prompt.py (drafted prompts), testfiles.py (test and doc files), gitrepo.py
+                                  (read-only git), review.py (the review sheet), curate.py (the final task file)
+  scripts/adapters/             — jsonl, swebench, featbench (one module per format)
+```

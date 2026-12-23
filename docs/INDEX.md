@@ -32,6 +32,10 @@
 | proof-and-checks: proof record and gate, boundary gate, `/sdd:codify` with recall, `/sdd:verify-kit` (0.22.0) | [`requirements.md`](specs/proof-and-checks/requirements.md), [`design.md`](specs/proof-and-checks/design.md), [`tasks.md`](specs/proof-and-checks/tasks.md) | Review |
 | pre-pr-verification: `create-pr` verifies before push, Risk section, fix and CI-failure caps (0.23.0) | [`requirements.md`](specs/pre-pr-verification/requirements.md), [`design.md`](specs/pre-pr-verification/design.md), [`tasks.md`](specs/pre-pr-verification/tasks.md) | Approved |
 | verification-integrity: gate readiness, test gates, run ledger checked by CI, read-only tests and second-opinion review, escape tracing (0.24.0) | [`requirements.md`](specs/verification-integrity/requirements.md), [`design.md`](specs/verification-integrity/design.md), [`tasks.md`](specs/verification-integrity/tasks.md) | Approved |
+| short-lived-docs: `tasks.md` and run scratch stay out of git; the flat installer writes a managed ignore block (0.26.0) | [`requirements.md`](specs/short-lived-docs/requirements.md), [`design.md`](specs/short-lived-docs/design.md) | Approved |
+| bench: benchmark task format, SWE-bench and FeatBench converters, validate (bench 0.1.0) | [`requirements.md`](specs/bench/requirements.md), [`design.md`](specs/bench/design.md) | Approved |
+| bench-retro: retro report over merged PRs grouped by run-ledger profile (bench 0.2.0) | [requirements.md](specs/bench-retro/requirements.md), [design.md](specs/bench-retro/design.md) | Approved |
+| bench-mine: mine merged PRs into candidate tasks, review sheet, curate (bench 0.3.0) | [requirements.md](specs/bench-mine/requirements.md), [design.md](specs/bench-mine/design.md) | Approved |
 
 ## Research
 
@@ -43,6 +47,7 @@
 | Pre-PR verification: what `create-pr` checks before it pushes, sources and later work | [`research/pre-pr-verification.md`](research/pre-pr-verification.md) |
 | Ranked harness improvements and research evidence | [`research/improvement-backlog.md`](research/improvement-backlog.md) |
 | Rejecting blank and malformed baseline evaluations | [`research/evaluation-content-validation.md`](research/evaluation-content-validation.md) |
+| Required evaluation coverage must resolve to skills | [`research/evaluation-coverage-validation.md`](research/evaluation-coverage-validation.md) |
 
 ## Decisions
 

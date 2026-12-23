@@ -30,8 +30,16 @@
 # .claude/settings.local.json instead of settings.json, and no AGENTS.md is
 # seeded. It refuses to run if git already tracks any of those paths.
 #
+# Pass --status to check an existing install against this checkout without
+# writing anything: installed vs source version, files a re-run would add,
+# update or remove, an out-of-date ignore block, local edits, conflicts and
+# pending upstream merges, and Codex MCP drift. Exit 0 when a re-run would change
+# nothing, 3 when it would (or a merge is pending), 2 when the target has no
+# harness install.
+#
 # Usage:
 #   scripts/install-skills.sh [--dry-run] [--force] [--with-render] [--overwrite-local] [--local] [--harness LIST] <target-project-dir>
+#   scripts/install-skills.sh --status [--with-render] <target-project-dir>
 
 set -euo pipefail
 
@@ -43,11 +51,15 @@ FORCE=false
 WITH_RENDER=false
 OVERWRITE_LOCAL=false
 LOCAL=false
+STATUS=false
 HARNESSES="claude,agy"
 
 usage() {
   cat <<'USAGE' >&2
 Usage: scripts/install-skills.sh [--dry-run] [--force] [--with-render] [--overwrite-local] [--local] [--harness LIST] <target-project-dir>
+       scripts/install-skills.sh --status [--with-render] <target-project-dir>
+  --status          Report drift between the target's install and this checkout; writes nothing
+                    (exit 0 in sync, 3 update available or merge pending, 2 no install found)
   --dry-run, -d     Show actions without copying or writing files
   --force, -f       Install even if the target .claude/ has non-harness skills/agents
   --with-render     Also install the render plugin (perceptual verification)
@@ -65,6 +77,7 @@ while [[ $# -gt 0 ]]; do
     --with-render) WITH_RENDER=true; shift ;;
     --overwrite-local) OVERWRITE_LOCAL=true; shift ;;
     --local) LOCAL=true; shift ;;
+    --status) STATUS=true; shift ;;
     --harness) HARNESSES="${2:-}"; [ -n "$HARNESSES" ] || usage; shift 2 ;;
     --help|-h) usage ;;
     --) shift; break ;;
@@ -99,6 +112,166 @@ CLAUDE_DIR="$TARGET/.claude"
 SETTINGS="$CLAUDE_DIR/settings.json"
 HARNESS_VERSION="$(python3 -c "import json;print(json.load(open('$PLUGIN_DIR/.claude-plugin/plugin.json'))['version'])" 2>/dev/null || echo unknown)"
 
+# Managed block for short-lived files (checklists, review output, upstream copies).
+# Same markers and patterns as this repository's own .gitignore.
+GI_BEGIN='# >>> sdd harness: short-lived files (managed by install-skills.sh) >>>'
+GI_END='# <<< sdd harness: short-lived files <<<'
+
+# short_lived_paths <target>: the short-lived patterns, one per line. docs.root comes
+# from <target>/.claude/sdd/config.json; any failure or a bad value falls back to docs.
+short_lived_paths() {
+  local root=docs cfg="$1/.claude/sdd/config.json" got
+  if [ -f "$cfg" ]; then
+    got="$(python3 -I -c '
+import json, sys
+try:
+    root = json.load(open(sys.argv[1], encoding="utf-8"))["docs"]["root"]
+except Exception:
+    sys.exit(1)
+if not isinstance(root, str) or any(c in root for c in "\r\n"):
+    sys.exit(1)
+root = root.rstrip("/")
+if not root:
+    sys.exit(1)
+print(root)
+' "$cfg" 2>/dev/null)" || got=""
+    [ -n "$got" ] && root="$got"
+  fi
+  printf '%s/specs/*/tasks.md\n.review/\n.claude/sdd/upstream/\n' "$root"
+}
+
+# emit_block <terminator> <pattern>...: the managed block, every line ending in <terminator>.
+emit_block() {
+  local t="$1" p; shift
+  printf '%s%s' "$GI_BEGIN" "$t"
+  for p in "$@"; do printf '%s%s' "$p" "$t"; done
+  printf '%s%s' "$GI_END" "$t"
+}
+
+# block_state <file>: "none" (no marker line), "ok <start> <end>" (one start before one
+# end, well-formed) or "bad". Marker lines may end in a \r.
+block_state() {
+  awk -v b="$GI_BEGIN" -v x="$GI_END" '
+    { t = $0; if (substr(t, length(t)) == "\r") t = substr(t, 1, length(t) - 1) }
+    t == b { if (!ns) s = NR; ns++ }
+    t == x { if (!ne) e = NR; ne++ }
+    END {
+      if (ns == 0 && ne == 0) print "none"
+      else if (ns == 1 && ne == 1 && s < e) print "ok", s, e
+      else print "bad"
+    }' "$1"
+}
+
+# exclude_file <target>: the repository's info/exclude for <target>, made absolute
+# against <target> (git prints it relative to <target> from a subdirectory).
+exclude_file() {
+  local p
+  p="$(git -C "$1" rev-parse --git-path info/exclude)" || return 1
+  case "$p" in /*) ;; *) p="$1/$p" ;; esac
+  printf '%s\n' "$p"
+}
+
+# write_managed_block <file> <pattern>...: leave <file> with exactly one managed block.
+# A well-formed block is replaced in place; with no block one is appended (after a
+# line ending if the file lacks one). A broken block: warn, leave the file, return 0.
+# The new content goes to a temp file beside <file>, moved over it only when it differs.
+write_managed_block() {
+  local file="$1" dir base tmp eol=$'\n' cls state s e
+  shift
+  dir="$(dirname "$file")"; base="$(basename "$file")"
+  if [ -f "$file" ] && [ "$(awk 'NR == 1 { print (substr($0, length($0)) == "\r") }' "$file")" = 1 ]; then
+    eol=$'\r\n'
+  fi
+  state=none
+  if [ -f "$file" ]; then
+    cls="$(block_state "$file")" || return 1
+    read -r state s e <<< "$cls"
+  fi
+  case "$state" in
+    none|ok) ;;
+    bad)
+      echo "warning: $file has a broken sdd harness block; left unchanged" >&2
+      return 0 ;;
+    *) return 1 ;;
+  esac
+  tmp="$dir/.$base.tmp.$$"
+  {
+    if [ "$state" = ok ]; then
+      # head -n 0 is an error on BSD/macOS; a block on line 1 has no lines before it.
+      if [ "$s" -gt 1 ]; then head -n $((s - 1)) "$file"; fi
+      emit_block "$eol" "$@"
+      tail -n +$((e + 1)) "$file"
+    else
+      if [ -f "$file" ]; then
+        cat "$file"
+        if [ -s "$file" ] && [ "$(tail -c 1 "$file" | od -An -tx1 | tr -d ' ')" != 0a ]; then
+          printf '%s' "$eol"
+        fi
+      fi
+      emit_block "$eol" "$@"
+    fi
+  } > "$tmp" || { rm -f "$tmp"; return 1; }
+  if cmp -s "$file" "$tmp"; then
+    rm -f "$tmp"
+  else
+    mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
+  fi
+}
+
+# remove_managed_block <file>: delete the well-formed managed block, keeping every other
+# byte. A missing file or no block: no-op. A broken block: warn, leave the file, return 0.
+remove_managed_block() {
+  local file="$1" dir base tmp cls state s e
+  [ -f "$file" ] || return 0
+  cls="$(block_state "$file")" || return 1
+  read -r state s e <<< "$cls"
+  case "$state" in
+    none) return 0 ;;
+    bad)
+      echo "warning: $file has a broken sdd harness block; left unchanged" >&2
+      return 0 ;;
+    ok) ;;
+    *) return 1 ;;
+  esac
+  dir="$(dirname "$file")"; base="$(basename "$file")"
+  tmp="$dir/.$base.tmp.$$"
+  {
+    if [ "$s" -gt 1 ]; then head -n $((s - 1)) "$file"; fi
+    tail -n +$((e + 1)) "$file"
+  } > "$tmp" || { rm -f "$tmp"; return 1; }
+  mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
+}
+
+# report_tracked <target> <pattern>...: when <target> is in a work tree, list the files git
+# still tracks under it that match the short-lived patterns, then print the count and the
+# git rm command that untracks them. Patterns match as .gitignore matches them: a slash
+# before the last one anchors a pattern at <target>, otherwise it matches at any depth; a
+# trailing slash means a directory. Only reads the index: nothing is removed or changed.
+report_tracked() {
+  local target="$1" p q n line
+  local -a specs=() found=()
+  shift
+  git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  for p in "$@"; do
+    q="${p%/}"
+    case "$q" in */*) ;; *) q="**/$q" ;; esac
+    case "$p" in */) q="$q/**" ;; esac
+    specs+=(":(glob)$q")
+  done
+  [ "${#specs[@]}" -gt 0 ] || return 0
+  while IFS= read -r -d '' p; do found+=("$p"); done \
+    < <(git -C "$target" ls-files -z -- "${specs[@]}" 2>/dev/null)
+  n="${#found[@]}"
+  [ "$n" -gt 0 ] || return 0
+  echo "$n short-lived file(s) are still tracked; untrack them with:"
+  line="git rm -r --cached --"
+  for p in "${found[@]}"; do
+    q="$(printf '%s' "$p" | sed "s/'/'\\\\''/g")"
+    line="$line '$q'"
+  done
+  echo "$line"
+}
+
 # --local: every path this install writes, relative to the project root. They
 # go into .git/info/exclude, so they must not already be tracked.
 LOCAL_PATHS=()
@@ -109,7 +282,7 @@ if [ "$LOCAL" = true ]; then
     exit 1
   fi
   SETTINGS="$CLAUDE_DIR/settings.local.json"
-  EXCLUDE_FILE="$(git -C "$TARGET" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+  EXCLUDE_FILE="$(exclude_file "$TARGET")"
   LOCAL_PATHS=(.claude/skills .claude/agents .claude/standards .claude/scripts .claude/templates
                .claude/sdd .claude/hooks .claude/settings.local.json)
   [ "$WANT_AGY" = true ] && LOCAL_PATHS+=(.agents/skills)
@@ -126,9 +299,21 @@ if [ "$LOCAL" = true ]; then
   [ -z "$(git -C "$TARGET" ls-files -- .claude)" ] && LOCAL_PATHS+=(.claude)
 fi
 
-echo "Installing sdd harness v${HARNESS_VERSION} into $TARGET/.claude/ (flat copy)..."
+# --status: read-only. Needs an earlier install; picks up the render plugin when
+# that install has it, so render files are not reported as retired.
+if [ "$STATUS" = true ]; then
+  if [ ! -f "$CLAUDE_DIR/sdd/.harness-version" ] && [ ! -f "$CLAUDE_DIR/sdd/.harness-manifest" ]; then
+    echo "No sdd harness install found in $TARGET/.claude/ (no .harness-version or .harness-manifest)." >&2
+    exit 2
+  fi
+  if [ -f "$CLAUDE_DIR/sdd/.harness-manifest" ] && grep -q '"skills/render-' "$CLAUDE_DIR/sdd/.harness-manifest"; then
+    WITH_RENDER=true
+  fi
+fi
 
-if [ "$DRY_RUN" = true ]; then
+[ "$STATUS" = true ] || echo "Installing sdd harness v${HARNESS_VERSION} into $TARGET/.claude/ (flat copy)..."
+
+if [ "$DRY_RUN" = true ] && [ "$STATUS" = false ]; then
   echo "DRY-RUN: no changes will be made."
   echo "Planned actions:"
   echo "  - copy plugins/sdd/{skills,agents,standards,scripts,templates/docs,config,hooks} into $CLAUDE_DIR/"
@@ -143,6 +328,12 @@ if [ "$DRY_RUN" = true ]; then
   else
     echo "  - seed AGENTS.md routing only if absent; preserve existing project guidance"
   fi
+  if [ "$LOCAL" = true ]; then
+    echo "  - write the short-lived files block to $EXCLUDE_FILE"
+  else
+    echo "  - write the short-lived files block to $TARGET/.gitignore (and remove it from info/exclude)"
+  fi
+  echo "  - report tracked short-lived files with the command that untracks them"
   echo "  - write $CLAUDE_DIR/sdd/.harness-version ($HARNESS_VERSION)"
   echo "Re-run without --dry-run to apply."
   exit 0
@@ -152,7 +343,7 @@ fi
 # harness install leaves a version stamp, so re-running over it is a normal
 # update and proceeds. Without that stamp, an existing skills/ or agents/ dir
 # means a foreign .claude/ — abort unless the caller passes --force.
-if [ "$FORCE" = false ] && [ ! -f "$CLAUDE_DIR/sdd/.harness-version" ] \
+if [ "$STATUS" = false ] && [ "$FORCE" = false ] && [ ! -f "$CLAUDE_DIR/sdd/.harness-version" ] \
    && { [ -d "$CLAUDE_DIR/skills" ] || [ -d "$CLAUDE_DIR/agents" ]; }; then
   echo "Error: $CLAUDE_DIR already has skills/ or agents/ but no harness version" >&2
   echo "stamp — this looks like a non-harness .claude/ directory. Re-run with" >&2
@@ -161,7 +352,7 @@ if [ "$FORCE" = false ] && [ ! -f "$CLAUDE_DIR/sdd/.harness-version" ] \
 fi
 
 # Validate shared MCP input before writing any consumer files.
-if [ "$WANT_CODEX" = true ]; then
+if [ "$STATUS" = false ] && [ "$WANT_CODEX" = true ]; then
   python3 - "$HARNESS_DIR/scripts" "$TARGET" <<'PYMCP'
 import sys
 from pathlib import Path
@@ -307,6 +498,119 @@ for path in targets:
         with open(path, 'w', encoding='utf-8') as fh:
             fh.write(new)
 PYEOF
+
+# 1d. --status: compare the staged release with the target and stop. Classifies
+#     every file the way step 2 would treat it, so "in sync" means a re-run
+#     changes nothing. Writes nothing to the target.
+if [ "$STATUS" = true ]; then
+  # The ignore block step 4d would write: to info/exclude for a --local install, else
+  # to .gitignore. Rewrite a staged copy and compare, so the target stays untouched.
+  ignore_file="$TARGET/.gitignore"
+  if ex="$(exclude_file "$TARGET" 2>/dev/null)" && grep -qF '# sdd harness --local install' "$ex" 2>/dev/null; then
+    ignore_file="$ex"
+  fi
+  SHORT_LIVED=()
+  while IFS= read -r sl_pattern; do SHORT_LIVED+=("$sl_pattern"); done < <(short_lived_paths "$TARGET")
+  if [ -f "$ignore_file" ]; then cp "$ignore_file" "$STAGE/ignore-check"; fi
+  write_managed_block "$STAGE/ignore-check" "${SHORT_LIVED[@]}" 2>/dev/null
+  ignore_stale=""
+  cmp -s "$ignore_file" "$STAGE/ignore-check" || ignore_stale="${ignore_file#"$TARGET"/}"
+  rc=0
+  python3 - "$S" "$CLAUDE_DIR" "$HARNESS_VERSION" "$WITH_RENDER" "$TARGET" "$ignore_stale" <<'PYEOF' || rc=$?
+import hashlib, json, os, sys
+stage, dest, source_version, with_render, target, ignore_stale = sys.argv[1:7]
+manifest_path = os.path.join(dest, 'sdd', '.harness-manifest')
+upstream_dir = os.path.join(dest, 'sdd', 'upstream')
+stamp = os.path.join(dest, 'sdd', '.harness-version')
+
+def sha(path):
+    with open(path, 'rb') as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+installed = open(stamp, encoding='utf-8').read().strip() if os.path.isfile(stamp) else 'unknown'
+old = None
+if os.path.isfile(manifest_path):
+    with open(manifest_path, encoding='utf-8') as fh:
+        old = json.load(fh).get('files', {})
+
+add, update, edited, conflict, remove = [], [], [], [], []
+staged = set()
+for dirpath, _dirs, files in os.walk(stage):
+    for name in files:
+        src = os.path.join(dirpath, name)
+        rel = os.path.relpath(src, stage).replace(os.sep, '/')
+        staged.add(rel)
+        dst = os.path.join(dest, rel)
+        if not os.path.exists(dst):
+            add.append(rel)
+            continue
+        current, incoming = sha(dst), sha(src)
+        if current == incoming:
+            continue
+        if old is not None and rel in old and current != old[rel]:
+            (conflict if incoming != old[rel] else edited).append(rel)
+        else:
+            update.append(rel)
+for rel, digest in (old or {}).items():
+    dst = os.path.join(dest, rel)
+    if rel in staged or not os.path.exists(dst):
+        continue
+    (edited if sha(dst) != digest else remove).append(rel)
+pending = []
+if os.path.isdir(upstream_dir):
+    for dirpath, _dirs, files in os.walk(upstream_dir):
+        pending += [os.path.relpath(os.path.join(dirpath, n), upstream_dir).replace(os.sep, '/') for n in files]
+
+if installed == source_version:
+    relation = 'same version'
+else:
+    def ver(v):
+        try:
+            return tuple(int(p) for p in v.split('.'))
+        except ValueError:
+            return None
+    a, b = ver(installed), ver(source_version)
+    relation = 'behind' if a and b and a < b else 'ahead of this checkout' if a and b else 'differs'
+print(f'sdd harness status: {target}')
+print(f'  installed: {installed}   this checkout: {source_version}   ({relation})')
+if with_render == 'true':
+    print('  includes the render plugin')
+if old is None:
+    print('  no .harness-manifest: a re-run cannot tell local edits from upstream changes and overwrites them')
+
+def show(label, items, note=''):
+    if not items:
+        return
+    print(f'  {label}: {len(items)}{note}')
+    for rel in sorted(items):
+        print(f'    {rel}')
+show('would add', add)
+show('would update', update, ' (unedited, changed upstream)')
+show('would remove', remove, ' (no longer shipped)')
+show('conflicts', conflict, ' (edited locally and changed upstream; a re-run keeps yours and saves upstream to .claude/sdd/upstream/)')
+show('pending merges', pending, ' in .claude/sdd/upstream/ (merge by hand, then delete)')
+show('local edits kept', edited, ' (a re-run leaves these alone)')
+if ignore_stale:
+    print(f'  ignore block out of date: {ignore_stale} (a re-run rewrites the managed block)')
+
+stale = installed != source_version or add or update or remove or conflict or pending or ignore_stale
+if stale:
+    flag = ' --with-render' if with_render == 'true' else ''
+    print(f'Update: scripts/install-skills.sh{flag} {target}   (then review git diff and commit)')
+    sys.exit(3)
+print('In sync: a re-run would change no harness file.')
+PYEOF
+  # Codex MCP drift, when the project carries a generated Codex block.
+  if [ -f "$TARGET/.codex/config.toml" ] && [ -f "$TARGET/.mcp.json" ]; then
+    if python3 "$HARNESS_DIR/scripts/sync_mcp.py" --check --target "$TARGET"; then
+      echo "  Codex MCP block matches .mcp.json"
+    else
+      echo "  Codex MCP block drifted from .mcp.json: run python3 .claude/sdd/sync_mcp.py"
+      [ "$rc" -eq 0 ] && rc=3
+    fi
+  fi
+  exit "$rc"
+fi
 
 # 2. Sync the staged tree into the target. .claude/sdd/.harness-manifest records
 #    the sha256 of every file as this script installed it, so a re-run can tell
@@ -562,6 +866,22 @@ print(f'  Excluded the installed paths from git in {path}')
 PYEOF
 fi
 
+# 4d. Keep short-lived files out of git. Flat: the managed block goes to .gitignore, and
+#     any block left in the repository's info/exclude by a --local install is removed.
+#     --local: the block goes to info/exclude only; .gitignore is never touched.
+SHORT_LIVED=()
+while IFS= read -r sl_pattern; do SHORT_LIVED+=("$sl_pattern"); done < <(short_lived_paths "$TARGET")
+if [ "$LOCAL" = true ]; then
+  mkdir -p "$(dirname "$EXCLUDE_FILE")"
+  write_managed_block "$EXCLUDE_FILE" "${SHORT_LIVED[@]}"
+else
+  write_managed_block "$TARGET/.gitignore" "${SHORT_LIVED[@]}"
+  if git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    remove_managed_block "$(exclude_file "$TARGET")"
+  fi
+fi
+report_tracked "$TARGET" "${SHORT_LIVED[@]}"
+
 # 5. Write a version stamp so consumers can detect when an update is available.
 printf '%s\n' "$HARNESS_VERSION" > "$CLAUDE_DIR/sdd/.harness-version"
 
@@ -579,7 +899,7 @@ if [ "$LOCAL" = true ]; then
   echo "    ln -s \"$(realpath "$TARGET")/.claude\" <worktree>/.claude"
 else
   echo "  cd \"$(realpath "$TARGET")\""
-  echo "  git add AGENTS.md .claude/ $([ "$WANT_AGY" = true ] && echo .agents/) $([ "$WANT_CODEX" = true ] && echo .codex/)"
+  echo "  git add AGENTS.md .gitignore .claude/ $([ "$WANT_AGY" = true ] && echo .agents/) $([ "$WANT_CODEX" = true ] && echo .codex/)"
   echo "  git commit -m 'chore: install sdd harness (flat) v${HARNESS_VERSION}'"
 fi
 echo ""
