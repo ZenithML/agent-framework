@@ -81,6 +81,23 @@
         "sigma",
         "cybersecurity"
       ]
+    },
+    {
+      "name": "bench",
+      "source": "./plugins/bench",
+      "description": "Benchmark coding agents on your own datasets and public ones: a sdd-bench/task@1 task format, adapters that convert SWE-bench-schema and FeatBench data, and a validate step that checks each task's hidden tests fail before and pass after its reference patch.",
+      "version": "0.1.0",
+      "author": {
+        "name": "zenithml"
+      },
+      "category": "workflow",
+      "keywords": [
+        "benchmark",
+        "evaluation",
+        "swe-bench",
+        "featbench",
+        "agents"
+      ]
     }
   ]
 }
