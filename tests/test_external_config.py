@@ -277,9 +277,44 @@ class ProseHooks(unittest.TestCase):
                     "agents/archivist.md", "skills/create-pr/SKILL.md",
                     "skills/prepare-docs/SKILL.md", "skills/spec/SKILL.md", "skills/plan/SKILL.md",
                     "skills/tasks/SKILL.md", "skills/implement/SKILL.md", "skills/qa/SKILL.md",
-                    "skills/publish/SKILL.md", "skills/audit/SKILL.md"):
+                    "skills/publish/SKILL.md", "skills/audit/SKILL.md", "skills/critique/SKILL.md"):
             with self.subTest(rel):
                 self.assertIn("SDD_SPECS_DIR", read(rel))
+
+    def test_every_skill_that_spawns_an_agent_passes_the_paths(self):
+        spawning = [f for f in sorted(PLUGIN.glob("skills/*/SKILL.md"))
+                    if re.search(r"agents/[a-z-]+\.md|Spawn ", f.read_text(encoding="utf-8"))]
+        self.assertGreater(len(spawning), 10)
+        for f in spawning:
+            with self.subTest(f.parent.name):
+                text = f.read_text(encoding="utf-8")
+                for phrase in ("SDD_CONFIG", "SDD_SPECS_DIR", "pass the resolved paths"):
+                    self.assertIn(phrase, text)
+
+    def test_skill_lines_that_list_spec_domains_name_the_variable(self):
+        listing = re.compile(r"domains? under `docs/specs/|spec domain (?:when|under)|project specs")
+        lines = [(f.parent.name, line) for f in sorted(PLUGIN.glob("skills/*/SKILL.md"))
+                 for line in f.read_text(encoding="utf-8").splitlines() if listing.search(line)]
+        self.assertGreaterEqual(len(lines), 5)
+        for name, line in lines:
+            with self.subTest(name, line=line):
+                self.assertIn("$SDD_SPECS_DIR", line)
+
+    def test_only_spec_entries_stay_out_of_the_index(self):
+        for rel in ("standards/doc-structure.md", "agents/planner.md", "agents/publisher.md",
+                    "skills/prepare-docs/SKILL.md"):
+            with self.subTest(rel):
+                text = " ".join(read(rel).split())
+                self.assertIn("ADR and standards rows are still added", text)
+                self.assertNotRegex(text, r"leave (`docs/)?INDEX\.md`? alone")
+        self.assertNotIn("unless the specs are outside the repository", read("agents/planner.md"))
+
+    def test_escapes_states_that_it_ignores_the_specs_dir(self):
+        docstring = read("scripts/escapes.py").split('"""')[1]
+        docs = (ROOT / "docs/configuration.md").read_text(encoding="utf-8")
+        self.assertIn("SDD_SPECS_DIR", docstring)
+        self.assertIn("escapes.py", docs.split("## Config and specs outside the repository")[1]
+                      .split("\n## ")[0])
 
     def test_every_configuration_preamble_names_sdd_config(self):
         files = [*PLUGIN.glob("skills/*/SKILL.md"), *PLUGIN.glob("agents/*.md"),

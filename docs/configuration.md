@@ -135,6 +135,10 @@ Unset or empty, nothing changes. When `SDD_SPECS_DIR` is outside the repository,
 not commit specs, does not add them to `docs/INDEX.md`, and describes the change in the pull request
 without linking to them. `docs.root` keeps its meaning.
 
+One limit: `scripts/escapes.py` ignores `SDD_SPECS_DIR` and looks only under `<docs.root>/specs/`.
+With specs outside the repository they are never in a commit, so an origin's `spec` flag is always
+"no".
+
 Review findings and the run ledger are still written to `.review/` in the working tree. Add
 `.review/` to `.git/info/exclude` so they stay out of git and the ledger sees a clean tree. Two
 optional files are still read from the repository only: `.claude/sdd/known-failures.json` and

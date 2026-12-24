@@ -36,7 +36,7 @@ A host can run the pipeline on a repository without writing its config or specs 
 When `SDD_SPECS_DIR` is outside the repository:
 
 - do not commit specs;
-- do not create or edit `docs/INDEX.md` for them;
+- add no spec entries to `docs/INDEX.md` (ADR and standards rows are still added);
 - a domain exists when its folder is there;
 - write the pull request description by summarising the requirements, with no link or path to the specs.
 

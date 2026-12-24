@@ -34,6 +34,10 @@ model and any fallback reason. Never translate Claude model labels across provid
 Read and apply the Cross-harness delegation
 contract in `${CLAUDE_PLUGIN_ROOT}/standards/agent-pipeline.md`.
 
+When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the agent; they replace
+`docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
+*Config and specs outside the repository*).
+
 **Usage:** `/sdd:qa-explore <feature-or-flow> [--report-only]`
 
 Go play with the running app like a human tester, find bugs and UX friction, and fix the bugs.
@@ -59,7 +63,7 @@ and a fix behind for every bug it confirms.
    (`devServer.url`, default `http://localhost:3000`), `commands.devHost`, `commands.test`, and
    `devServer.credentialEnv`. Collect any credential variable *names* the user gave; never ask
    for or pass credential values.
-3. **Optional context.** If the flow clearly maps to a spec domain under `docs/specs/<domain>/`,
+3. **Optional context.** If the flow clearly maps to a spec domain under `docs/specs/<domain>/` (`$SDD_SPECS_DIR/<domain>/` when set),
    read the QA Scenarios section of its `design.md`. It is context, not a boundary; skip this
    step when no domain is inferable.
 4. **Record the start.** Run `git rev-parse HEAD` and keep it as the starting commit.

@@ -37,6 +37,10 @@ Read and apply the Cross-harness delegation
 contract in `${CLAUDE_PLUGIN_ROOT}/standards/agent-pipeline.md`. The script `${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py` is plain python3 (standard library),
 so it runs the same in every host.
 
+When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the agent; they replace
+`docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
+*Config and specs outside the repository*).
+
 **Usage:** `/sdd:migrate <from> <to> [--area <path>] [--report-only] [--autonomous]`
 
 Examples: `/sdd:migrate jest vitest`, `/sdd:migrate enzyme "react testing library"`,

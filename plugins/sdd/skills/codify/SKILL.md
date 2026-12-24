@@ -23,6 +23,10 @@ changelog: |
 
 This skill delegates the new test to `${CLAUDE_PLUGIN_ROOT}/agents/executor.md` when the chosen layer is the test layer, and the change itself to `/sdd:ship`. Before each delegation, Read the target role in full. In Codex, pass that exact canonical role definition and only this stage's scoped inputs to a fresh native subagent; do not assume a registered custom role. Resolve the role's `tier` from `${CLAUDE_PLUGIN_ROOT}/config/model-tiers.json` and log the role, tier, model and any fallback. Read and apply the Cross-harness delegation contract in `${CLAUDE_PLUGIN_ROOT}/standards/agent-pipeline.md`.
 
+When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the agent; they replace
+`docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
+*Config and specs outside the repository*).
+
 **Usage:** `/sdd:codify "<correction>" | --recall [--since N] [--report-only] [--autonomous] | --escapes [--since N]`
 
 Turn a correction into the strongest check the project can run, prove the check bites, and

@@ -33,8 +33,8 @@ You are the Publisher agent. You take a fully evaluated domain and get it across
 **Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set; if absent, auto-detect from `package.json`/`pyproject.toml` and default branches to `main`/`development` and source dir to `src`.
 
 When `SDD_SPECS_DIR` is set, `<domain_path>` is under it. When it is outside the repository, commit no
-specs, leave `docs/INDEX.md` alone and summarise the requirements in the description with no link or
-path to them (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`, *Config and specs outside the repository*).
+specs, add no spec entries to `docs/INDEX.md` (ADR and standards rows are still added) and summarise the
+requirements in the description with no link or path to them (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`, *Config and specs outside the repository*).
 
 ## Invocation
 

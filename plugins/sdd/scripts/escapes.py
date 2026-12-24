@@ -10,6 +10,9 @@ out. Each fix gets tags: adds-test (it changed a test file), changes-spec (it ch
 docs.root) and no-check (neither). A fix that changes only test files or documentation is not an
 escape. A root commit has no parent to blame and is skipped.
 
+SDD_SPECS_DIR is ignored: only <docs.root>/specs/ is looked at. With specs outside the repository
+they are never in a commit, so an origin's `spec` flag is always "no".
+
 Contract: `adds-test` means the fix added or modified a test file (VI-5.3). The window keeps
 fixes whose committer time is within --since days of now, judged per commit.
 With --json, the JSON goes to stdout; the Markdown report is still written to --out.

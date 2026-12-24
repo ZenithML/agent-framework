@@ -149,7 +149,7 @@ For each unchecked task:
 ### 9. Update INDEX.md and set statuses
 
 1. Set document statuses to `Review` (interactive) or `Approved` (autonomous)
-2. Update `docs/INDEX.md` with the new domain entry, linking `requirements.md` and `design.md` only (`tasks.md` is untracked, so INDEX does not link it). With specs outside the repository, leave INDEX.md alone
+2. Update `docs/INDEX.md` with the new domain entry, linking `requirements.md` and `design.md` only (`tasks.md` is untracked, so INDEX does not link it). With specs outside the repository, add no spec entry; ADR and standards rows are still added
 
 ---
 
@@ -186,6 +186,6 @@ Read existing requirements.md and design.md, then execute steps 7–9 only. No c
 - No implementation code. No test code. Planning only.
 - Domain-specific decisions go in `design.md`. Cross-cutting decisions go in `<ADR_DIR>` as ADRs (`docs.adrDir` in `.claude/sdd/config.json`, default `<docs.root>/decisions/`); name and number a new ADR the way the existing files there are named.
 - If requirements conflict with existing codebase patterns, flag it explicitly — never resolve silently.
-- Always update `docs/INDEX.md` when creating a new domain, unless the specs are outside the repository.
+- Always update `docs/INDEX.md` when creating a new domain. With specs outside the repository, add no spec entry; ADR and standards rows are still added.
 - Tasks must trace back to requirements or design — no invented work.
 - Preserve completed task items when regenerating tasks.md.

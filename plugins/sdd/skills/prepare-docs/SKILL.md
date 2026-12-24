@@ -21,7 +21,8 @@ Brings documentation to a verified, committed state on the feature branch so the
 ## Steps
 
 `docs/specs/` below is `$SDD_SPECS_DIR` when set. When that is outside the repository, skip step 2 and
-commit no specs (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`, *Config and specs outside the
+commit no specs. Only spec entries stay out of `docs/INDEX.md`: ADR and standards rows are still added
+(`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`, *Config and specs outside the
 repository*); step 4 commits only other docs, and nothing when there are none.
 
 ### 1. Check tasks.md

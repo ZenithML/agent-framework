@@ -36,6 +36,10 @@ model and any fallback reason. Never translate Claude model labels across provid
 Read and apply the Cross-harness delegation
 contract in `${CLAUDE_PLUGIN_ROOT}/standards/agent-pipeline.md`.
 
+When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the agent; they replace
+`docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
+*Config and specs outside the repository*).
+
 **Usage:** `/sdd:bug-hunt <area | --all> [--report-only] [--autonomous]`
 
 A deep bug hunt over one area: read all of its code for bugs, use it in the running app, merge
@@ -51,7 +55,7 @@ static audit (critic, bugs) + runtime pass (qa-engineer, report-only)
 | (none) | Full run, with a Human gate between the report and the fixes |
 | `--report-only` | Stop after the report; change nothing |
 | `--autonomous` | No Human gate: fix and open the PR unattended (for scheduled runs) |
-| `--all` | Every area: each domain under `docs/specs/`, or `<SOURCE_DIR>` as one area if there are none |
+| `--all` | Every area: each domain under `docs/specs/` (`$SDD_SPECS_DIR` when set), or `<SOURCE_DIR>` as one area if there are none |
 
 ## Not the same as `/sdd:qa-explore`
 
@@ -69,7 +73,7 @@ everything into one report you can approve before anything changes, and ends wit
    area's name under `<SOURCE_DIR>`), its tests, and the routes, pages or commands a user reaches
    it through. If the source is more than about 60 files, split it into chunks of related files
    and run Step 2 once per chunk.
-3. **`--all`:** the areas are the domains under `docs/specs/`, in alphabetical order. If there
+3. **`--all`:** the areas are the domains under `docs/specs/` (`$SDD_SPECS_DIR` when set), in alphabetical order. If there
    are none, take the top-level directories under `<SOURCE_DIR>` as areas (never the whole tree
    as one). Run Steps 2 to 4 per area, then Steps 5 to 7 once, with the slug `all`.
 
