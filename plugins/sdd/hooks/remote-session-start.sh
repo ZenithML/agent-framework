@@ -25,7 +25,7 @@ esac
 #   3. skip with a warning
 read_cfg() {
   # $1 = dotted key e.g. commands.install
-  node -e "try{const c=require(process.argv[1]);const v='$1'.split('.').reduce((o,k)=>o&&o[k],c);if(v)console.log(v)}catch(e){}" "$CONFIG" 2>/dev/null || true
+  node -e "try{const c=require(process.argv[1]);const v=process.argv[2].split('.').reduce((o,k)=>o&&o[k],c);if(v)console.log(v)}catch(e){}" "$CONFIG" "$1" 2>/dev/null || true
 }
 
 INSTALL_CMD=""
