@@ -26,6 +26,22 @@ The ADR directory is configurable: `docs.adrDir` in `.claude/sdd/config.json` (w
 
 The standards directory is configurable the same way: `docs.standardsDir` (written as `<STANDARDS_DIR>`) points at the folder where a repo already keeps its conventions, such as `engineering/guidelines/`. Everything below that says `docs/standards/` means that directory.
 
+## Config and specs outside the repository
+
+A host can run the pipeline on a repository without writing its config or specs there. Read the two variables (`echo "$SDD_CONFIG" "$SDD_SPECS_DIR"`) before resolving configuration or touching specs. An agent with no shell takes the resolved paths from its caller, so a caller passes them to every agent it spawns. Unset or empty changes nothing.
+
+- **`SDD_CONFIG`** is the config file, for reading and writing, wherever skills, agents and standards name `.claude/sdd/config.json`. An explicit `--config` still wins. `gate-boundaries.py` keeps `boundaries-baseline.json` beside it.
+- **`SDD_SPECS_DIR`** is the specs folder in place of `<docs.root>/specs`: `docs/specs/<domain>/` anywhere means `$SDD_SPECS_DIR/<domain>/`. A relative value starts at the repository root.
+
+When `SDD_SPECS_DIR` is outside the repository:
+
+- do not commit specs;
+- do not create or edit `docs/INDEX.md` for them;
+- a domain exists when its folder is there;
+- write the pull request description by summarising the requirements, with no link or path to the specs.
+
+The pipeline's working files stay in the working tree: list `.review/` in `.git/info/exclude` when nothing else ignores it, or the run ledger sees a dirty tree.
+
 > Canonical templates for `requirements.md`, `design.md`, `tasks.md`, and ADRs ship with the plugin at `${CLAUDE_PLUGIN_ROOT}/templates/docs/`. Agents read those when creating new docs.
 
 ## File Rules

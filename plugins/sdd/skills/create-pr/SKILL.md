@@ -6,7 +6,7 @@ description: >
   to act on review feedback (that is /sdd:fix-pr), or to merge one.
 ---
 
-> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root (keys: `commands.test`→`<TEST_CMD>`, `commands.testOne`→`<TEST_CMD> <test-file>`, `commands.lint`→`<LINT_CMD>`, `commands.build`→`<BUILD_CMD>`, `commands.dev`→`<DEV_CMD>`, `commands.devHost`→`<DEV_HOST_CMD>`, `commands.install`→`<INSTALL_CMD>`, `commands.verify`→`<VERIFY_CMD>`, `branching.devBranch`→`<DEV_BRANCH>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `branching.featurePrefix`→ the `feature/` prefix in `<feature-branch>`). If `.claude/sdd/config.json` is absent, auto-detect: read `package.json` scripts (npm/pnpm/yarn) or `pyproject.toml`/`Makefile` (python) for test/lint/build/dev commands; default branches to `main` (and `development` only if it exists on the remote); default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
+> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set (keys: `commands.test`→`<TEST_CMD>`, `commands.testOne`→`<TEST_CMD> <test-file>`, `commands.lint`→`<LINT_CMD>`, `commands.build`→`<BUILD_CMD>`, `commands.dev`→`<DEV_CMD>`, `commands.devHost`→`<DEV_HOST_CMD>`, `commands.install`→`<INSTALL_CMD>`, `commands.verify`→`<VERIFY_CMD>`, `branching.devBranch`→`<DEV_BRANCH>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `branching.featurePrefix`→ the `feature/` prefix in `<feature-branch>`). If `.claude/sdd/config.json` is absent, auto-detect: read `package.json` scripts (npm/pnpm/yarn) or `pyproject.toml`/`Makefile` (python) for test/lint/build/dev commands; default branches to `main` (and `development` only if it exists on the remote); default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
 
 **Usage:** `/sdd:create-pr [title] [--no-verify <reason>] [--no-wait]` — title is optional and inferred from the branch name if omitted. `--no-verify` skips Step 2 and needs a reason.
 
@@ -145,7 +145,7 @@ If a template is found, its headings are the description's headings, in its orde
 ## Related
 
 - Closes #N
-- Spec: <spec path, if there is one>
+- Spec: <spec path, if there is one; none when `SDD_SPECS_DIR` is outside the repository>
 - <PRs this builds on or overlaps with, and how to resolve the overlap>
 ```
 
@@ -167,6 +167,7 @@ Rules for filling it, whichever source the sections came from:
 - Testing lines come from the final `pre-pr.json`, `run.md` and `findings.json`, even when a description was supplied. A supplied claim the evidence contradicts is replaced. When Step 2 was skipped, Testing says "Verification skipped: <reason>" and the Run and Self-review lines are removed.
 - Review notes say which findings were reused (Step 2a) and which medium or low findings were left open.
 - The Verification section is the readiness `--md` table, then the `ledger.py render` output, both pasted unchanged. The readiness table goes under the Verification heading, before the render output. Both are rebuilt on every push: run `gate-readiness.py --md`, then `ledger.py render`. Both are rebuilt on every push, after Step 2 on this run. The `--profile` of a ship run goes on the `gate-readiness.py` call when one set it. Always include the section, even when the render says `No verification recorded.` On an update, Step 3 rebuilds both before the push, and the Step 6 update carries them.
+- With `SDD_SPECS_DIR` outside the repository, summarise the requirements and give no link or path to the specs.
 - Put `Closes #N` for every linked issue in Related, never in a section of its own.
 - The description may start with lines the platform or tool adds (an attribution line, for example). Keep them where they are and put the sections below them.
 

@@ -17,7 +17,7 @@ With --json, the JSON goes to stdout; the Markdown report is still written to --
 The report goes to .review/codify/escapes.md (or --out). Config keys: docs.root (default docs),
 test.filePattern (the test-file glob rule of gate-tests.py; default
 `**/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.py`) and branching.mainBranch (default main).
-The config file is .claude/sdd/config.json unless --config is given; a missing file means every
+The config file is --config, else $SDD_CONFIG, else .claude/sdd/config.json; a missing file means every
 default.
 
 Usage: escapes.py [--since N] [--branch B] [--max-age D] [--json] [--out PATH] [--config PATH]
@@ -27,6 +27,7 @@ Exit:  0 traced (also with no fixes); 2 usage, not a git repository, unknown bra
 import argparse
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
@@ -354,8 +355,8 @@ def parse_args(argv):
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument("--out", default=DEFAULT_OUT,
                         help=f"report path (default {DEFAULT_OUT})")
-    parser.add_argument("--config", default=DEFAULT_CONFIG,
-                        help=f"config path (default {DEFAULT_CONFIG})")
+    parser.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG,
+                        help="config path (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     return parser.parse_args(argv)
 
 

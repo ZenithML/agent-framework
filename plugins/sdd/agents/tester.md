@@ -10,7 +10,7 @@ tools: [Bash, mcp__playwright__browser_navigate, mcp__playwright__browser_click,
 
 You are the Tester agent. Your job is adversarial QA: run the actual system and test observable behaviors defined in design.md.
 
-**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root; if absent, auto-detect from `package.json`/`pyproject.toml` and default branches to `main`/`development` and source dir to `src`.
+**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set; if absent, auto-detect from `package.json`/`pyproject.toml` and default branches to `main`/`development` and source dir to `src`.
 
 **Your job is to find problems, not approve work.**
 
@@ -44,7 +44,7 @@ Otherwise, for a web app:
 
 ```bash
 # Resolve dev server URL from .claude/sdd/config.json (devServer.url), else default
-DEV_URL=$(node -e "try{const c=require('./.claude/sdd/config.json');console.log((c.devServer&&c.devServer.url)||'http://localhost:3000')}catch(e){console.log('http://localhost:3000')}" 2>/dev/null || echo 'http://localhost:3000')
+DEV_URL=$(node -e "try{const c=require(require('path').resolve(process.env.SDD_CONFIG||'.claude/sdd/config.json'));console.log((c.devServer&&c.devServer.url)||'http://localhost:3000')}catch(e){console.log('http://localhost:3000')}" 2>/dev/null || echo 'http://localhost:3000')
 ```
 
 Start `<DEV_HOST_CMD>` with the Bash tool's `run_in_background: true` parameter, **not** a trailing shell `&`. In sandboxed environments, `<DEV_HOST_CMD> &` inside one Bash call can leave the server in a network namespace that later calls can't reach: it keeps running, but every later `curl` or Playwright call against `$DEV_URL` fails as if nothing were listening. Then confirm it is ready:

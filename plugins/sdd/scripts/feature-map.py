@@ -11,7 +11,7 @@ Harness-agnostic (python3 standard library only). One subcommand:
 Usage:
   feature-map.py check [PATH] [--root DIR]
 
-PATH defaults to `verify.featureMap` from <root>/.claude/sdd/config.json, else
+PATH defaults to `verify.featureMap` from $SDD_CONFIG (relative to <root>), else <root>/.claude/sdd/config.json, else
 .claude/verify/feature-map.md. <root> defaults to the current directory.
 
 Output: one `FAIL: ...` line per problem and exit 1. Otherwise `OK: <n> features` and exit 0.
@@ -19,6 +19,7 @@ Exit:   0 pass, 1 problems found, 2 usage.
 """
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -35,7 +36,8 @@ def resolve_map(root, arg):
     if arg:
         return arg
     try:
-        data = json.loads((root / ".claude/sdd/config.json").read_text(encoding="utf-8"))
+        config = os.environ.get("SDD_CONFIG") or ".claude/sdd/config.json"
+        data = json.loads((root / config).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
     verify = data.get("verify") if isinstance(data, dict) else None

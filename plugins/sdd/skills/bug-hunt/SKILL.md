@@ -16,7 +16,7 @@ changelog: |
   1.0.0 — Initial release.
 ---
 
-> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root (keys: `commands.test`→`<TEST_CMD>`, `commands.testOne`→`<TEST_CMD> <test-file>`, `commands.lint`→`<LINT_CMD>`, `commands.build`→`<BUILD_CMD>`, `commands.dev`→`<DEV_CMD>`, `commands.devHost`→`<DEV_HOST_CMD>`, `commands.install`→`<INSTALL_CMD>`, `branching.devBranch`→`<DEV_BRANCH>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `devServer.url`→ the dev URL, `devServer.credentialEnv`→ credential variable names, `branching.featurePrefix`→`<FEATURE_PREFIX>`, default `feature/`). If `.claude/sdd/config.json` is absent, auto-detect: read `package.json` scripts (npm/pnpm/yarn) or `pyproject.toml`/`Makefile` (python) for test/lint/build/dev commands; default the dev URL to `http://localhost:3000`; default branches to `main` (and `development` only if it exists on the remote); default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
+> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set (keys: `commands.test`→`<TEST_CMD>`, `commands.testOne`→`<TEST_CMD> <test-file>`, `commands.lint`→`<LINT_CMD>`, `commands.build`→`<BUILD_CMD>`, `commands.dev`→`<DEV_CMD>`, `commands.devHost`→`<DEV_HOST_CMD>`, `commands.install`→`<INSTALL_CMD>`, `branching.devBranch`→`<DEV_BRANCH>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `devServer.url`→ the dev URL, `devServer.credentialEnv`→ credential variable names, `branching.featurePrefix`→`<FEATURE_PREFIX>`, default `feature/`). If `.claude/sdd/config.json` is absent, auto-detect: read `package.json` scripts (npm/pnpm/yarn) or `pyproject.toml`/`Makefile` (python) for test/lint/build/dev commands; default the dev URL to `http://localhost:3000`; default branches to `main` (and `development` only if it exists on the remote); default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
 
 This skill delegates to two roles: `${CLAUDE_PLUGIN_ROOT}/agents/critic.md` (static audit and fix
 review) and `${CLAUDE_PLUGIN_ROOT}/agents/qa-engineer.md` (runtime pass and fixes). Before each
@@ -61,7 +61,7 @@ everything into one report you can approve before anything changes, and ends wit
 
 ## Step 1: Resolve the area
 
-1. `<area>` is a spec domain when `docs/specs/<area>/` exists, otherwise a path or a short
+1. `<area>` is a spec domain when `docs/specs/<area>/` (under `$SDD_SPECS_DIR` when set) exists, otherwise a path or a short
    description of a part of the code. Give it a slug (lowercase, `a-z0-9-`, at most 40
    characters; the domain name when there is one) for file and branch names.
 2. List the area's surface: its spec files if any (`requirements.md`, `design.md`), the source

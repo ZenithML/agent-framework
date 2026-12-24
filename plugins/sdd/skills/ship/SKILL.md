@@ -46,7 +46,7 @@ agent-anywhere); each one runs `/sdd:ship` for its own change.
 ## Profiles: scale the pipeline to the risk
 
 Resolve the profile: `--profile` when given, otherwise `pipeline.profile` from
-`.claude/sdd/config.json`, otherwise `standard`. An unknown value stops the run and asks the user.
+`.claude/sdd/config.json` (`$SDD_CONFIG` when set), otherwise `standard`. An unknown value stops the run and asks the user.
 Log `[Ship] Profile: <profile> (<flag | config | default>)`.
 
 | Profile | Runs | Use for |

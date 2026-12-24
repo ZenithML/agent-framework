@@ -21,7 +21,7 @@ and stop, take that handoff as the stage's result and go on with this runbook. T
 critic loop spawns the critic straight from this session. Stages that need independence (critic,
 tester, qa-engineer) and the per-task executor are always separate agents.
 
-**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root; if absent, auto-detect from `package.json`/`pyproject.toml` and default branches to `main`/`development` and source dir to `src`.
+**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set; if absent, auto-detect from `package.json`/`pyproject.toml` and default branches to `main`/`development` and source dir to `src`. Read `$SDD_CONFIG` and `$SDD_SPECS_DIR` once, at the start, and pass the resolved paths to every agent you spawn ([doc-structure.md](doc-structure.md), *Config and specs outside the repository*).
 
 **Working directory:** the calling session's checkout.
 
@@ -182,7 +182,7 @@ spec stage ends with SUCCESS.
 
 After this stage (once the spec is approved, or at once in autonomous mode): unless the session
 is already on a feature branch for this change, create `<feature-branch>` from `<DEV_BRANCH>` and
-commit the spec to it.
+commit the spec to it (no spec commit when `SDD_SPECS_DIR` is outside the repository).
 
 ---
 
@@ -227,7 +227,7 @@ placeholders; under `strict`, the three required categories) and that every row'
 maps to a scenario in the design's Test Scenarios, and that at least one BDD scenario exists.
 Exit 0 passes; exit 1 prints one `FAIL:` line per problem. On a failure, revise design.md yourself
 by following planner.md Phase 2, re-run the critic loop and the gate (max 2 cycles); if it still
-fails, escalate. Never edit the script or relax the profile to get past it. Commit design.md once the gate passes; tasks.md is not committed (it stays a local, ignored working file).
+fails, escalate. Never edit the script or relax the profile to get past it. With `SDD_SPECS_DIR` outside the repository, skip the next sentence's commit. Commit design.md once the gate passes; tasks.md is not committed (it stays a local, ignored working file).
 Then record the design gate at that commit with
 `ledger.py record --stage design --status ran --exit 0`. After the retry budget, when the gate still
 fails or exits 2, record `--status failed --exit <code> --reason "<first FAIL line or message>"` and

@@ -3,7 +3,7 @@
 
 Harness-agnostic (python3 standard library only). Two subcommands:
 
-  snapshot  run the project's configured commands from .claude/sdd/config.json and record, for
+  snapshot  run the project's configured commands from $SDD_CONFIG, else .claude/sdd/config.json, and record, for
             each, whether it passed and how long it took, plus the numbers a script can read
             from its output: test counts, line coverage, mutation score, benchmark timings,
             any `METRIC name=value` lines, and the size of the given paths.
@@ -35,6 +35,7 @@ import argparse
 import datetime
 import json
 import math
+import os
 import re
 import shlex
 import statistics
@@ -458,7 +459,8 @@ def main(argv=None):
     s.add_argument("--label", required=True, help="e.g. baseline, wave-1, after")
     s.add_argument("--out", default=".review/evidence", help="directory, relative to --root")
     s.add_argument("--root", default=".", help="repository root (default: current directory)")
-    s.add_argument("--config", default=".claude/sdd/config.json", help="relative to --root")
+    s.add_argument("--config", default=os.environ.get("SDD_CONFIG") or ".claude/sdd/config.json",
+                   help="relative to --root (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     s.add_argument("--only", help="comma-separated subset of: " + ",".join(CHECKS))
     s.add_argument("--paths", nargs="*", default=[], help="area paths: fills {changed_files}, measures size")
     s.add_argument("--metric-cmd", action="append", default=[], metavar="CMD",
