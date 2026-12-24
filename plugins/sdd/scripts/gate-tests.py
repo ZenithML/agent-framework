@@ -10,9 +10,13 @@ Harness-agnostic (python3 standard library only). Subcommands:
   known   every failing test named with --failing has a valid entry in
           .claude/sdd/known-failures.json, and every entry is well formed and not expired
           (an entry is still valid on its `expires` day, in UTC).
-  readonly  the Prosecutor's test files are unchanged since --tests-commit C: no file C added
-          or modified is modified, deleted or renamed (old path) after C, and no line added
+  readonly  committed tests are not weakened after --tests-commit C: no file C added or modified
+          loses or changes a line, is deleted or is renamed (old path) after C, and no line added
           after C to a test file is a skip marker (it.skip(, xit(, @pytest.mark.skip, ...).
+          Lines added to a test file pass. --all-tests protects every test file that exists at C,
+          not only the files of C. When several commits are given, a file that a later one of them
+          changes is checked from that later commit on. A change such a commit itself makes to
+          tests that were already there prints a NOTE line for a reviewer and does not fail.
 
 Test file: a repo-relative path matching a glob of test.filePattern (comma-separated; default
 `**/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.py`; a path under a `__pycache__/` directory is
@@ -24,7 +28,7 @@ Usage: gate-tests.py ran --before B.json --after A.json [--added FILE ...]
        gate-tests.py listed [--config PATH]        (default config: $SDD_CONFIG, else .claude/sdd/config.json)
        gate-tests.py known [--failing NAME ...] [--file PATH]
                                                    (default file: .claude/sdd/known-failures.json)
-       gate-tests.py readonly --tests-commit C [--config PATH]
+       gate-tests.py readonly --tests-commit C [--tests-commit C2 ...] [--all-tests] [--config PATH]
 Exit:  0 pass, skipped or unknown; 1 gate failed; 2 usage or unreadable input.
 """
 import argparse
@@ -320,9 +324,9 @@ def short_sha(commit):
     return git("rev-parse", "--verify", "--short", f"{commit}^{{commit}}").strip()
 
 
-def is_ancestor(commit):
+def is_ancestor(commit, of="HEAD"):
     try:
-        r = subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], capture_output=True)
+        r = subprocess.run(["git", "merge-base", "--is-ancestor", commit, of], capture_output=True)
     except OSError as e:
         raise UsageError(f"cannot run git: {e}")
     return r.returncode == 0
@@ -414,26 +418,55 @@ def scan_patch(patch, is_test):
     return markers, removed
 
 
-def readonly_problems(commit, short, settings):
-    """The violations of one Prosecutor commit, and the test files it added or modified."""
-    c_files = [norm(p) for p in git("diff-tree", "--no-commit-id", "-r", "--root", "-z",
-                                    "--name-only", "--diff-filter=AM", commit).split("\0") if p]
-    c_set = set(c_files)
+def commit_paths(commit, *options):
+    """The paths a commit changed against its first parent (a merge commit lists none)."""
+    return {norm(p) for p in git("diff-tree", "--no-commit-id", "-r", "--root", "--no-renames",
+                                 "-z", "--name-only", *options, commit).split("\0") if p}
+
+
+def readonly_problems(commit, short, settings, all_tests, superseded):
+    """The violations after one tests commit, and the test files it protects. Files in
+    `superseded` belong to a later tests commit, which is checked on its own."""
+    def is_test(path):
+        return is_test_file(path, settings["pattern"])
+
+    protected = commit_paths(commit, "--diff-filter=AM")
+    if all_tests:
+        protected |= {norm(p) for p in git("ls-tree", "-r", "--name-only", "-z", commit).split("\0")
+                      if p and is_test(norm(p))}
+    protected -= superseded
     problems = []
     rows = parse_name_status(git("diff", "--name-status", "-M", "-z", commit, "HEAD"))
-    markers, removed = scan_patch(git("diff", "-U0", "--no-renames", commit, "HEAD"),
-                                  lambda p: is_test_file(p, settings["pattern"]))
+    markers, removed = scan_patch(git("diff", "-U0", "--no-renames", commit, "HEAD"), is_test)
     for status, old, new in rows:
-        if status == "D" and old in c_set:
-            problems.append(f"FAIL: {old} was deleted after the Prosecutor's commit {short}")
-        elif status[0] == "R" and old in c_set:
-            problems.append(f"FAIL: {old} was renamed to {new} after the Prosecutor's commit {short}")
-        elif status == "M" and old in c_set and old in removed:
-            problems.append(f"FAIL: {old} was modified after the Prosecutor's commit {short}"
+        if old not in protected:
+            continue
+        if status == "D":
+            problems.append(f"FAIL: {old} was deleted after the tests commit {short}")
+        elif status[0] == "R":
+            problems.append(f"FAIL: {old} was renamed to {new} after the tests commit {short}")
+        elif status == "M" and old in removed:
+            problems.append(f"FAIL: {old} was modified after the tests commit {short}"
                             " (a line was removed or changed)")
     for path, line_no, label, text in markers:
-        problems.append(f"FAIL: {path}:{line_no} adds a skip marker ({label}): {text}")
-    return c_files, problems
+        if path not in superseded:
+            problems.append(f"FAIL: {path}:{line_no} adds a skip marker ({label}): {text}")
+    return protected, problems
+
+
+def tests_commit_notes(commit, short, settings):
+    """What a tests commit itself did to tests that were already there, and the skip markers it
+    added. Changing old tests can be right when behaviour changes, so a reviewer decides."""
+    def is_test(path):
+        return is_test_file(path, settings["pattern"])
+
+    patch = git("diff-tree", "--no-commit-id", "-r", "--root", "-p", "-U0", "--no-renames", commit)
+    markers, removed = scan_patch(patch, is_test)
+    notes = [f"NOTE: the tests commit {short} itself removed or changed lines in {path}"
+             for path in sorted(removed) if is_test(path)]
+    notes += [f"NOTE: the tests commit {short} itself adds a skip marker ({label}) at {path}:{line_no}"
+              for path, line_no, label, _ in markers]
+    return notes
 
 
 def cmd_readonly(args):
@@ -442,16 +475,21 @@ def cmd_readonly(args):
     for commit in commits:
         if not is_ancestor(commit):
             raise UsageError(f"tests commit {commit} is not an ancestor of HEAD (or is not a commit)")
-    shorts, unchanged, problems = [], set(), []
+    commits = list(dict.fromkeys(git("rev-parse", "--verify", f"{c}^{{commit}}").strip() for c in commits))
+    shorts, unchanged, problems, notes = [], set(), [], []
     for commit in commits:
         short = short_sha(commit)
         shorts.append(short)
-        c_files, found = readonly_problems(commit, short, settings)
-        unchanged.update(c_files)
+        superseded = set()
+        for later in commits:
+            if later != commit and is_ancestor(commit, later):
+                superseded |= commit_paths(later)
+        protected, found = readonly_problems(commit, short, settings, args.all_tests, superseded)
+        unchanged |= protected
         problems.extend(found)
-    problems = list(dict.fromkeys(problems))
-    for problem in problems:
-        print(problem)
+        notes.extend(tests_commit_notes(commit, short, settings))
+    for line in dict.fromkeys(notes + problems):
+        print(line)
     if problems:
         return 1
     print(f"OK: {len(unchanged)} test files unchanged since {', '.join(shorts)}")
@@ -479,9 +517,11 @@ def build_parser():
     p.add_argument("--file", default=DEFAULT_KNOWN, help=f"known failures (default {DEFAULT_KNOWN})")
     p.set_defaults(func=cmd_known)
 
-    p = sub.add_parser("readonly", help="the Prosecutor's tests are unchanged since their commit")
+    p = sub.add_parser("readonly", help="committed tests are not weakened after their commit")
     p.add_argument("--tests-commit", required=True, dest="tests_commit", action="append",
-                   help="a commit that added Prosecutor's tests (repeat for each task)")
+                   help="a commit that added tests (repeat for each task)")
+    p.add_argument("--all-tests", action="store_true",
+                   help="protect every test file that exists at the tests commit")
     p.add_argument("--config", help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json; the default may be absent)")
     p.set_defaults(func=cmd_readonly)
     return ap

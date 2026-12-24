@@ -487,28 +487,7 @@ class UtcExpiryTests(Base):
                     self.assertEqual(code, want, out)
 
 
-class ReadonlyTests(Base):
-    """`readonly --tests-commit C`: the Prosecutor's test files are not changed after C, and no
-    skip marker is added to a test file after C."""
-
-    # (line added to a test file, marker the gate must name)
-    MARKERS = [
-        ("it.skip('works', () => {});", "it.skip("),
-        ("xit('works', () => {});", "xit("),
-        ("xdescribe('suite', () => {});", "xdescribe("),
-        ("xtest('works', () => {});", "xtest("),
-        ("@pytest.mark.skip(reason='later')", "@pytest.mark.skip"),
-        ("pytest.skip('not yet')", "pytest.skip("),
-        ("@unittest.skip('later')", "@unittest.skip"),
-        ('t.Skip("not yet")', "t.Skip("),
-        ("@Disabled", "@Disabled"),
-        ("@Ignore", "@Ignore"),
-        ("#[ignore]", "#[ignore]"),
-        ("@unittest.skipIf(True, 'later')", "@unittest.skip"),
-        ("@pytest.mark.skipif(True, reason='later')", "@pytest.mark.skip"),
-        ('self.skipTest("not yet")', ".skipTest("),
-    ]
-
+class ReadonlyBase(Base):
     def fresh_repo(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -532,6 +511,29 @@ class ReadonlyTests(Base):
         self.git("commit", "-q", "--allow-empty", "-m", message)
         return self.git("rev-parse", "HEAD").strip()
 
+
+class ReadonlyTests(ReadonlyBase):
+    """`readonly --tests-commit C`: the Prosecutor's test files are not changed after C, and no
+    skip marker is added to a test file after C."""
+
+    # (line added to a test file, marker the gate must name)
+    MARKERS = [
+        ("it.skip('works', () => {});", "it.skip("),
+        ("xit('works', () => {});", "xit("),
+        ("xdescribe('suite', () => {});", "xdescribe("),
+        ("xtest('works', () => {});", "xtest("),
+        ("@pytest.mark.skip(reason='later')", "@pytest.mark.skip"),
+        ("pytest.skip('not yet')", "pytest.skip("),
+        ("@unittest.skip('later')", "@unittest.skip"),
+        ('t.Skip("not yet")', "t.Skip("),
+        ("@Disabled", "@Disabled"),
+        ("@Ignore", "@Ignore"),
+        ("#[ignore]", "#[ignore]"),
+        ("@unittest.skipIf(True, 'later')", "@unittest.skip"),
+        ("@pytest.mark.skipif(True, reason='later')", "@pytest.mark.skip"),
+        ('self.skipTest("not yet")', ".skipTest("),
+    ]
+
     def prosecutor_commit(self):
         """A Prosecutor commit adding tests/test_a.py, and the sha of that commit."""
         self.fresh_repo()
@@ -544,7 +546,7 @@ class ReadonlyTests(Base):
         self.commit("fix: weaken test")
         code, out = self.run_script("readonly", "--tests-commit", c)
         self.assertEqual(code, 1, out)
-        self.assertIn("FAIL: tests/test_a.py was modified after the Prosecutor's commit", out)
+        self.assertIn("FAIL: tests/test_a.py was modified after the tests commit", out)
 
     def test_deleted_test_file_after_the_tests_commit_fails(self):
         c = self.prosecutor_commit()
@@ -552,7 +554,7 @@ class ReadonlyTests(Base):
         self.commit("fix: drop test")
         code, out = self.run_script("readonly", "--tests-commit", c)
         self.assertEqual(code, 1, out)
-        self.assertIn("FAIL: tests/test_a.py was deleted after the Prosecutor's commit", out)
+        self.assertIn("FAIL: tests/test_a.py was deleted after the tests commit", out)
 
     def test_renamed_test_file_fails_on_its_old_path(self):
         c = self.prosecutor_commit()
@@ -613,8 +615,8 @@ class ReadonlyTests(Base):
         self.commit("chore: drop the old suite")
         code, out = self.run_script("readonly", "--tests-commit", c)
         self.assertEqual(code, 1, out)
-        self.assertIn("FAIL: tests/old.txt was deleted after the Prosecutor's commit", out)
-        self.assertNotIn("adds a skip marker", out)
+        self.assertIn("FAIL: tests/old.txt was deleted after the tests commit", out)
+        self.assertNotIn("FAIL: tests/old.txt:1 adds a skip marker", out)
 
     def test_added_line_that_looks_like_a_file_header_is_scanned(self):
         cases = [
@@ -650,7 +652,7 @@ class ReadonlyTests(Base):
         self.commit("fix: weaken and skip")
         code, out = self.run_script("readonly", "--tests-commit", c)
         self.assertEqual(code, 1, out)
-        self.assertIn("FAIL: tests/test_a.py was modified after the Prosecutor's commit", out)
+        self.assertIn("FAIL: tests/test_a.py was modified after the tests commit", out)
         self.assertIn("FAIL: tests/test_a.py:3 adds a skip marker (.skip(): ", out)
         self.assertEqual(out.count("FAIL:"), 2, out)
 
@@ -706,7 +708,7 @@ class ReadonlyTests(Base):
         self.commit("fix: edit a")
         code, out = self.run_script("readonly", "--tests-commit", c1, "--tests-commit", c2)
         self.assertEqual(code, 1, out)
-        self.assertIn("FAIL: tests/test_a.py was modified after the Prosecutor's commit", out)
+        self.assertIn("FAIL: tests/test_a.py was modified after the tests commit", out)
         self.assertEqual(out.count("FAIL:"), 1, out)
 
     def test_one_foreign_commit_among_several_is_a_usage_error(self):
@@ -776,6 +778,109 @@ class ReadonlyTests(Base):
         code, out = self.run_script("readonly", "--tests-commit", "0123456789abcdef0123456789abcdef01234567")
         self.assertEqual(code, 2, out)
         self.assertIn("gate-tests:", out)
+
+
+class StandardProfileReadonlyTests(ReadonlyBase):
+    """The default profile: one executor commits failing tests, then the code. `--all-tests`
+    protects every test file that exists at the tests commit, not only the files of that commit."""
+
+    def red_then(self, change, message="feat: total"):
+        """An old test, a red commit with a new test, then `change` in the code commit."""
+        self.fresh_repo()
+        self.write("tests/test_old.py", "def test_old():\n    assert total([1]) == 1\n")
+        self.start = self.commit("chore: base")
+        self.write("tests/test_new.py", "def test_new():\n    assert total([1, 2]) == 3\n")
+        red = self.commit("test: add failing tests for total")
+        self.write("src/total.py", "def total(items):\n    return sum(items)\n")
+        change()
+        self.commit(message)
+        return red
+
+    def readonly(self, *commits, all_tests=True):
+        args = [a for c in commits for a in ("--tests-commit", c)]
+        return self.run_script("readonly", *args, *(["--all-tests"] if all_tests else []))
+
+    def test_weakening_the_tasks_own_red_test_in_the_code_commit_fails(self):
+        red = self.red_then(lambda: self.write(
+            "tests/test_new.py", "def test_new():\n    assert total([1, 2]) is not None\n"))
+        code, out = self.readonly(red)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_new.py was modified after the tests commit", out)
+
+    def test_weakening_deleting_or_skipping_an_older_test_fails_only_with_all_tests(self):
+        old = "def test_old():\n    assert total([1]) == 1\n"
+        cases = {
+            "modified": lambda: self.write("tests/test_old.py", old.replace("== 1", "is not None")),
+            "deleted": lambda: (self.dir / "tests/test_old.py").unlink(),
+        }
+        for word, change in cases.items():
+            with self.subTest(word):
+                red = self.red_then(change)
+                code, out = self.readonly(red)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"FAIL: tests/test_old.py was {word} after the tests commit", out)
+                self.assertEqual(self.readonly(red, all_tests=False)[0], 0)
+        red = self.red_then(lambda: self.write("tests/test_old.py", "@unittest.skip('x')\n" + old))
+        code, out = self.readonly(red)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_old.py:1 adds a skip marker", out)
+
+    def test_added_tests_pass(self):
+        def add():
+            self.write("tests/test_new.py", "def test_new():\n    assert total([1, 2]) == 3\n\n"
+                                            "def test_empty():\n    assert total([]) == 0\n")
+            self.write("tests/test_third.py", "def test_third():\n    assert total([3]) == 3\n")
+        code, out = self.readonly(self.red_then(add))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("NOTE", out)
+
+    def test_start_commit_protects_old_tests_when_the_task_has_no_tests_commit(self):
+        self.red_then(lambda: (self.dir / "tests/test_old.py").unlink())
+        code, out = self.readonly(self.start)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: tests/test_old.py was deleted", out)
+        self.assertNotIn("test_new.py", out)
+
+    def second_task(self, new_text):
+        """A second task whose own red commit rewrites tests/test_new.py, then its code."""
+        red1 = self.red_then(lambda: None)
+        self.write("tests/test_new.py", new_text)
+        red2 = self.commit("test: add failing tests for discount")
+        self.write("src/discount.py", "RATE = 1\n")
+        self.commit("feat: discount")
+        return red1, red2
+
+    def test_a_later_tests_commit_may_edit_a_file_and_is_noted(self):
+        red1, red2 = self.second_task("from x import y\ndef test_new():\n    assert total([1, 2]) == 4\n")
+        code, out = self.readonly(self.start, red1, red2)
+        self.assertEqual(code, 0, out)
+        short = self.git("rev-parse", "--short", red2).strip()
+        self.assertIn(f"NOTE: the tests commit {short} itself removed or changed lines in tests/test_new.py", out)
+        self.assertEqual(self.readonly(red1)[0], 1)  # not listed as a tests commit: a violation
+
+    def test_order_of_the_commits_does_not_matter_and_later_weakening_still_fails(self):
+        red1, red2 = self.second_task("def test_new():\n    assert total([1, 2]) == 4\n")
+        self.assertEqual(self.readonly(red2, red1)[0], 0)
+        self.write("tests/test_new.py", "def test_new():\n    pass\n")
+        self.commit("fix: weaken")
+        code, out = self.readonly(red2, red1)
+        self.assertEqual(code, 1, out)
+        short = self.git("rev-parse", "--short", red2).strip()
+        self.assertIn(f"FAIL: tests/test_new.py was modified after the tests commit {short}", out)
+        self.assertEqual(out.count("FAIL:"), 1, out)
+
+    def test_a_skip_marker_inside_the_tests_commit_is_noted(self):
+        red1, red2 = self.second_task("@pytest.mark.skip\ndef test_new():\n    assert total([1, 2]) == 3\n")
+        code, out = self.readonly(red1, red2)
+        self.assertEqual(code, 0, out)
+        self.assertIn("itself adds a skip marker (@pytest.mark.skip) at tests/test_new.py:1", out)
+
+    def test_naming_one_commit_twice_changes_nothing(self):
+        red = self.red_then(lambda: self.write("tests/test_new.py", "pass\n"))
+        code, out = self.readonly(red, red[:12])
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.count("FAIL:"), 1, out)
+
 
 
 class ExplicitConfigTests(Base):

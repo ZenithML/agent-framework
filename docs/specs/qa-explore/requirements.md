@@ -9,7 +9,7 @@ Scope: `plugins/sdd` 0.14.0. Adds one skill, `/sdd:qa-explore`, and one agent ro
 ## Problem Statement
 
 `/sdd:qa` runs the sealed `tester` against one task's QA Scenarios. It is deliberately blind:
-it cannot read source, cannot write, and only reports. That is right inside `/sdd:ship`, where an
+it is not given source, declares no file-read or write tool, and only reports. That is right inside `/sdd:ship`, where an
 independent verdict is the point, but it leaves a gap. Nobody in the harness is asked to *go play
 with the app like a human tester*: wander any flow, spec or not, push on it adversarially, and
 when something breaks, leave the repository with a regression test and a fix instead of a note

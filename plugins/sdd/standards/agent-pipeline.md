@@ -153,13 +153,15 @@ retry. If a scenario changes, say so in the design's Decisions table and re-appr
 moves to accommodate the code it is grading has stopped being a test.
 
 ### Stage 3: Implement
-The executor is the only agent that writes code. Full TDD per task: red (failing tests from design.md Test Scenarios) → green (minimum code) → refactor → one commit. On a design gap it reports `DESIGN_GAP` and the orchestrator routes back to the planner.
+The executor is the only agent that writes code. Full TDD per task: red (failing tests from design.md Test Scenarios) → tests commit → green (minimum code) → refactor → code commit. On a design gap it reports `DESIGN_GAP` and the orchestrator routes back to the planner.
 
 #### Adversarial dual-agent TDD
-A single agent that writes both tests and code tends to write tests its own code already passes. Stage 3 therefore splits the executor into two invocations with opposed goals:
+A single agent that writes both tests and code tends to write tests its own code already passes. Under `strict`, Stage 3 therefore splits the executor into two invocations with opposed goals:
 
 - **Prosecutor** (`mode: test-author`) writes failing tests from the design's Test Scenarios and Failure Modes Matrix and touches no product code.
 - **Defender** (`mode: implement`) receives those tests as READ-ONLY and writes the minimum code to pass them. If a test contradicts the design it returns `TEST_DISPUTE` (test, design clause, reason) rather than editing it; the Prosecutor fixes or defends the test, and an unresolved dispute becomes a `DESIGN_GAP`.
+
+Under `standard` one executor does both, in two commits. In both profiles `gate-tests.py readonly` compares every later commit with the tests commit and fails when a committed test lost or changed a line, was deleted, renamed or skipped; tests that are only added pass. An old test that the tests commit itself changed is reported to the critic. The gate cannot tell whether the first version of a test was any good: that stays with the critic, and with the mutation gate when it is on.
 
 #### Mutation Testing Gate
 Opt-in via `pipeline.mutate` or `--mutate`, and requires `commands.mutate` (`<MUTATE_CMD>`). Once unit tests pass, mutation testing runs on the files in `git diff <base>..HEAD` only. Each surviving mutant is fed to the executor (`mode: kill-mutant`) to write a failing test that kills it, for at most 2 cycles, before Code Critique starts. Provably equivalent mutants are recorded and excluded.
@@ -169,9 +171,9 @@ After each task, the critic checks design adherence (no unspecced keys/modules/c
 
 ### Stage 4: QA
 Tests observable behaviour against `design.md` QA Scenarios. **Never reads source code** — and
-this is enforced by the `tester` agent declaring no `Read`, `Grep`, or `Glob` tool, not merely
-by instruction. See the verifier seal in [harness.md](harness.md) for why, and for the one
-residual hole. On FAIL, gives behavioural feedback to the executor (max 3 cycles).
+the `tester` agent declares no `Read`, `Grep`, or `Glob` tool. It does have `Bash`, which could
+read source, so that part of the rule is an instruction and is not enforced. See the verifier seal
+in [harness.md](harness.md) for why. On FAIL, gives behavioural feedback to the executor (max 3 cycles).
 
 ### Stage 4b — Explore (on by default; `--no-explore` opts out)
 Runs by default on `/sdd:ship` (`"pipeline": {"explore": true}` in `config.schema.json`), or when

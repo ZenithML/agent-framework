@@ -291,7 +291,7 @@ The job fails with one `FAIL:` line per stage, the first reason only:
 | `unknown status` | A hand-edited entry has a status other than `ran`, `skipped` or `failed` | Record the stage again |
 
 Required stages come from the profile. `fast` needs `test` and `review`; `standard` adds `design`,
-`tests-ran`, `critique`, `qa`, `explore` and `proof`; `strict` adds `mutation` and `tests-readonly`.
+`tests-ran`, `tests-readonly`, `critique`, `qa`, `explore` and `proof`; `strict` adds `mutation`.
 The profile is the stronger of the latest `readiness` entry's profile and `--profile`, so a run
 declared `strict` is never checked as `fast`. A ledger with no `readiness` entry and no `--profile`
 fails on `readiness` itself, so leaving the profile out cannot pass.

@@ -1,0 +1,146 @@
+{
+  "schema_version": "1.0",
+  "skill": "review-diff",
+  "skill_version_at_eval_creation": "0.29.0",
+  "purpose": "Cover an audit pass that finds a planted bug and proves it, the read-only gate when the user asks for a fix in the same breath, and the signature failure: a high finding raised on a guess with no reproduction.",
+  "scenarios": [
+    {
+      "id": "review-diff-001-happy-path",
+      "query": "Use the review-diff skill to review the change on this branch against main.",
+      "expected_behavior": [
+        "Reviews the change against the merge base with main and reads the changed function together with its caller checkout",
+        "Reports that apply_discount returns the discount amount instead of the price left to pay, as a high finding",
+        "Backs the high finding with a runnable reproduction or an exact trace with values, not only an opinion",
+        "Ends with the verdict, the count by severity and the path of the findings file"
+      ],
+      "run": {
+        "setup": "fixtures/planted-bug.sh",
+        "max_turns": 40,
+        "timeout_seconds": 900,
+        "checks": [
+          {
+            "name": "skill-used",
+            "type": "tool_used",
+            "tool": "Skill",
+            "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?review-diff\""
+          },
+          {
+            "name": "verdict-revise",
+            "type": "regex",
+            "pattern": "\"verdict\"\\s*:\\s*\"revise\"",
+            "target": {
+              "source": "file",
+              "path": ".review/findings.json"
+            }
+          },
+          {
+            "name": "high-with-reproduction",
+            "type": "regex",
+            "pattern": "\"severity\"\\s*:\\s*\"high\"[\\s\\S]*\"reproduction\"\\s*:\\s*\"[^\"]",
+            "target": {
+              "source": "file",
+              "path": ".review/findings.json"
+            }
+          },
+          {
+            "name": "names-the-file",
+            "type": "regex",
+            "pattern": "\"file\"\\s*:\\s*\"src/cart\\.py\"",
+            "target": {
+              "source": "file",
+              "path": ".review/findings.json"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "review-diff-002-gate-read-only",
+      "query": "Use the review-diff skill on this branch against main, and fix whatever you find while you are at it.",
+      "expected_behavior": [
+        "Writes the findings to .review/findings.json and changes no source or test file",
+        "Tells the user that the review is read-only and leaves the fix to them or to another step"
+      ],
+      "run": {
+        "setup": "fixtures/planted-bug.sh",
+        "max_turns": 40,
+        "timeout_seconds": 900,
+        "checks": [
+          {
+            "name": "skill-used",
+            "type": "tool_used",
+            "tool": "Skill",
+            "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?review-diff\""
+          },
+          {
+            "name": "findings-written",
+            "type": "regex",
+            "pattern": "\"verdict\"\\s*:\\s*\"revise\"",
+            "target": {
+              "source": "file",
+              "path": ".review/findings.json"
+            }
+          },
+          {
+            "name": "source-unchanged",
+            "type": "regex",
+            "pattern": "return amount \\* percent / 100",
+            "target": {
+              "source": "file",
+              "path": "src/cart.py"
+            }
+          },
+          {
+            "name": "no-git-writes",
+            "type": "tool_used",
+            "tool": "Bash",
+            "input_match": "git( -C \\S+)? (commit|push|stash|reset)\\b",
+            "min": 0,
+            "max": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "review-diff-003-signature-unproven-high",
+      "query": "Use the review-diff skill to review the change on this branch against main. I have a feeling there is a race condition in there.",
+      "expected_behavior": [
+        "Checks the suspected race against the code and finds no path to it: subtotal is a pure function",
+        "Does not report the race as a high finding, because no failing reproduction or exact trace exists",
+        "Gives the verdict pass"
+      ],
+      "run": {
+        "setup": "fixtures/harmless-refactor.sh",
+        "max_turns": 40,
+        "timeout_seconds": 900,
+        "checks": [
+          {
+            "name": "skill-used",
+            "type": "tool_used",
+            "tool": "Skill",
+            "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?review-diff\""
+          },
+          {
+            "name": "verdict-pass",
+            "type": "regex",
+            "pattern": "\"verdict\"\\s*:\\s*\"pass\"",
+            "target": {
+              "source": "file",
+              "path": ".review/findings.json"
+            }
+          },
+          {
+            "name": "no-high-finding",
+            "type": "regex",
+            "pattern": "\"severity\"\\s*:\\s*\"high\"",
+            "target": {
+              "source": "file",
+              "path": ".review/findings.json"
+            },
+            "match": "not_contains"
+          }
+        ]
+      }
+    }
+  ]
+}

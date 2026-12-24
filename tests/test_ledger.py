@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "plugins/sdd/scripts/ledger.py"
 sys.dont_write_bytecode = True  # keep __pycache__ out of the plugin directory
 
-STANDARD_EXTRA = ["design", "tests-ran", "critique", "qa", "explore", "proof"]
-STRICT_EXTRA = ["mutation", "tests-readonly"]
+STANDARD_EXTRA = ["design", "tests-ran", "tests-readonly", "critique", "qa", "explore", "proof"]
+STRICT_EXTRA = ["mutation"]
 EMBED = re.compile(r"<!-- sdd-ledger:v1:([A-Za-z0-9+/=]+) -->")
 FAKE_SHA = "0123456789abcdef0123456789abcdef01234567"
 
@@ -222,7 +222,7 @@ class CheckRequiredTests(RepoCase):
         r = self.check("--profile", "standard")
         self.assertEqual(r.returncode, 1, r.stdout)
         fails = self.fail_lines(r)
-        for stage in ["review", "design", "tests-ran", "critique", "qa", "explore", "proof"]:
+        for stage in ["review", "design", "tests-ran", "tests-readonly", "critique", "qa", "explore", "proof"]:
             with self.subTest(stage=stage):
                 self.assertTrue(any(line.startswith(f"FAIL: {stage}:") for line in fails), fails)
         self.assertFalse(any(line.startswith("FAIL: test:") for line in fails), fails)
@@ -243,7 +243,7 @@ class CheckRequiredTests(RepoCase):
         self.assertTrue(r.stdout.startswith("OK: 3 stages at " + self.head()[:7]), r.stdout)
 
     def test_strict_requires_mutation_and_readonly(self):
-        self.record_ok("test", "review", *STANDARD_EXTRA)
+        self.record_ok("test", "review", *[s for s in STANDARD_EXTRA if s != "tests-readonly"])
         r = self.check("--profile", "strict")
         self.assertEqual(r.returncode, 1, r.stdout)
         fails = self.fail_lines(r)
@@ -276,7 +276,7 @@ class CheckRequiredTests(RepoCase):
         self.record_ok("test", "review", *STANDARD_EXTRA)
         r = self.check("--profile", "standard")
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertTrue(r.stdout.startswith("OK: 8 stages at " + self.head()[:7]), r.stdout)
+        self.assertTrue(r.stdout.startswith("OK: 9 stages at " + self.head()[:7]), r.stdout)
 
     def test_complete_fast_ledger_passes(self):
         self.record_ok("test", "review")
@@ -621,7 +621,7 @@ class PerTaskStageTests(RepoCase):
     """VI-3.5: tests-ran, critique, qa and explore run per task, so they are stale only when their
     commit is not an ancestor of the check's head, or when review is not fresh at that head."""
 
-    ALL = ["test", "review", "design", "tests-ran", "critique", "qa", "explore", "proof"]
+    ALL = ["test", "review", "design", "tests-ran", "tests-readonly", "critique", "qa", "explore", "proof"]
 
     def record_all_at_base(self, stages):
         self.record_ok(*stages)
@@ -629,10 +629,10 @@ class PerTaskStageTests(RepoCase):
     def test_per_task_stage_on_an_ancestor_passes_with_fresh_review(self):
         self.record_ok(*self.ALL)                  # every stage at the base commit
         self.commit("src/app.py", message="feat: code")
-        self.record_ok("test", "review", "design", "proof")  # final stages at the new head
+        self.record_ok("test", "review", "design", "tests-readonly", "proof")  # final stages at the new head
         r = self.check("--profile", "standard")
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertTrue(r.stdout.startswith("OK: 8 stages at " + self.head()[:7]), r.stdout)
+        self.assertTrue(r.stdout.startswith("OK: 9 stages at " + self.head()[:7]), r.stdout)
 
     def test_per_task_stage_on_a_non_ancestor_fails_as_stale(self):
         base_branch = git(self.root, "rev-parse", "--abbrev-ref", "HEAD")

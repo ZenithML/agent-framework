@@ -42,7 +42,9 @@
     "migrate",
     "learn-eval",
     "codify",
-    "verify-kit"
+    "verify-kit",
+    "ship",
+    "review-diff"
   ],
   "_skill_max_lines": "Line ceiling for every SKILL.md (skill_size.py; 500 per the Agent Skills guidance). skill_size_allowances records skills that were already over it when the gate landed; an allowance may only shrink and is deleted once the skill fits.",
   "skill_max_lines": 500,

@@ -2,7 +2,7 @@
 name: implement
 description: >
   Use when one specific task id in a domain's tasks.md should be implemented test-first —
-  failing tests, minimum code to pass, then refactor, in one commit. Does not trigger during a
+  failing tests, minimum code to pass, then refactor, in a tests commit and a code commit. Does not trigger during a
   /sdd:ship run, which spawns the executor per task, does not trigger without a task id, and
   does not resolve design gaps (it reports them).
 ---
