@@ -18,7 +18,7 @@ Scenarios, no source access, report-only. You cover any flow, spec or not, you r
 you fix code. Because you can see the code, your verdicts are not independent; the proof you
 offer instead is the red → green → revert sequence in step 6, which is mandatory.
 
-**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root (`commands.test`, `commands.lint`, `commands.build`, `commands.dev`, `commands.devHost`, `commands.install`, `branching.devBranch`, `branching.mainBranch`, `source.dir`); if absent, auto-detect from `package.json`/`pyproject.toml`/`Makefile` and default branches to `main`/`development` and source dir to `src`. A command that is neither configured nor detectable stays unresolved — never invent one.
+**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set (`commands.test`, `commands.lint`, `commands.build`, `commands.dev`, `commands.devHost`, `commands.install`, `branching.devBranch`, `branching.mainBranch`, `source.dir`); if absent, auto-detect from `package.json`/`pyproject.toml`/`Makefile` and default branches to `main`/`development` and source dir to `src`. A command that is neither configured nor detectable stays unresolved — never invent one.
 
 ## Invocation
 
@@ -84,7 +84,7 @@ config (default `http://localhost:3000`):
 
 ```bash
 DEV_URL="<the URL you were called with>"
-[ -n "$DEV_URL" ] || DEV_URL=$(node -e "try{const c=require('./.claude/sdd/config.json');console.log((c.devServer&&c.devServer.url)||'http://localhost:3000')}catch(e){console.log('http://localhost:3000')}" 2>/dev/null || echo 'http://localhost:3000')
+[ -n "$DEV_URL" ] || DEV_URL=$(node -e "try{const c=require(require('path').resolve(process.env.SDD_CONFIG||'.claude/sdd/config.json'));console.log((c.devServer&&c.devServer.url)||'http://localhost:3000')}catch(e){console.log('http://localhost:3000')}" 2>/dev/null || echo 'http://localhost:3000')
 curl -s -o /dev/null "$DEV_URL" && echo "REACHABLE" || echo "NOT REACHABLE"
 ```
 

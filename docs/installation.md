@@ -19,6 +19,10 @@ CI by [`tests/install-paths.sh`](../tests/install-paths.sh).
 > methods install them as a **plugin**, which keeps the namespace: `/sdd:ship`, `/sdd:spec`,
 > `/sdd:sdd-init`. (The `sdd-init` name avoids clashing with Claude Code's built-in `/init`.)
 
+A host that runs sessions for you can also load the plugin (`claude --plugin-dir plugins/sdd`) with
+nothing added to the repository: see
+[Config and specs outside the repository](configuration.md#config-and-specs-outside-the-repository).
+
 After installing, see [Configuration](configuration.md) for what `sdd-init` sets up.
 
 ---

@@ -97,7 +97,7 @@ For every comment, determine:
 Do not apply suggestions blindly. For each suggestion, ask:
 
 1. **Is it correct?** Does it fix a real problem, or is it based on a misunderstanding?
-2. **Is it consistent with the design?** Does it align with decisions already made in this PR or the project specs?
+2. **Is it consistent with the design?** Does it align with decisions already made in this PR or the project specs (under `$SDD_SPECS_DIR` when set)?
 3. **Does it improve things?** Is the change an objective improvement, or a style preference?
 
 **Apply** the suggestion if it fixes a genuine issue. Reference the fix in the reply.

@@ -15,7 +15,7 @@ changelog: |
   1.0.0 — Initial release.
 ---
 
-> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root (keys: `commands.test`→`<TEST_CMD>`, `commands.testOne`→`<TEST_CMD> <test-file>`, `commands.lint`→`<LINT_CMD>`, `commands.build`→`<BUILD_CMD>`, `commands.dev`→`<DEV_CMD>`, `commands.devHost`→`<DEV_HOST_CMD>`, `commands.install`→`<INSTALL_CMD>`, `branching.devBranch`→`<DEV_BRANCH>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `devServer.url`→ the dev URL, `devServer.credentialEnv`→ credential variable names). If `.claude/sdd/config.json` is absent, auto-detect: read `package.json` scripts (npm/pnpm/yarn) or `pyproject.toml`/`Makefile` (python) for test/lint/build/dev commands; default the dev URL to `http://localhost:3000`; default branches to `main` (and `development` only if it exists on the remote); default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
+> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set (keys: `commands.test`→`<TEST_CMD>`, `commands.testOne`→`<TEST_CMD> <test-file>`, `commands.lint`→`<LINT_CMD>`, `commands.build`→`<BUILD_CMD>`, `commands.dev`→`<DEV_CMD>`, `commands.devHost`→`<DEV_HOST_CMD>`, `commands.install`→`<INSTALL_CMD>`, `branching.devBranch`→`<DEV_BRANCH>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `devServer.url`→ the dev URL, `devServer.credentialEnv`→ credential variable names). If `.claude/sdd/config.json` is absent, auto-detect: read `package.json` scripts (npm/pnpm/yarn) or `pyproject.toml`/`Makefile` (python) for test/lint/build/dev commands; default the dev URL to `http://localhost:3000`; default branches to `main` (and `development` only if it exists on the remote); default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
 
 Before delegating, Read `${CLAUDE_PLUGIN_ROOT}/agents/qa-engineer.md` in full. In Codex, pass
 that exact canonical role definition and only this stage's scoped inputs to a fresh native
@@ -33,6 +33,10 @@ retry unrelated spawn failures as model errors. Log the role, tier, provider, se
 model and any fallback reason. Never translate Claude model labels across providers.
 Read and apply the Cross-harness delegation
 contract in `${CLAUDE_PLUGIN_ROOT}/standards/agent-pipeline.md`.
+
+When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the agent; they replace
+`docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
+*Config and specs outside the repository*).
 
 **Usage:** `/sdd:qa-explore <feature-or-flow> [--report-only]`
 
@@ -59,7 +63,7 @@ and a fix behind for every bug it confirms.
    (`devServer.url`, default `http://localhost:3000`), `commands.devHost`, `commands.test`, and
    `devServer.credentialEnv`. Collect any credential variable *names* the user gave; never ask
    for or pass credential values.
-3. **Optional context.** If the flow clearly maps to a spec domain under `docs/specs/<domain>/`,
+3. **Optional context.** If the flow clearly maps to a spec domain under `docs/specs/<domain>/` (`$SDD_SPECS_DIR/<domain>/` when set),
    read the QA Scenarios section of its `design.md`. It is context, not a boundary; skip this
    step when no domain is inferable.
 4. **Record the start.** Run `git rev-parse HEAD` and keep it as the starting commit.

@@ -12,15 +12,20 @@ echo "SDD SessionStart hook: setting up environment..."
 PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
 cd "$PROJECT_DIR"
 
-CONFIG="$PROJECT_DIR/.claude/sdd/config.json"
+# SDD_CONFIG names the config instead; a relative value is relative to the project.
+CONFIG_NAME="${SDD_CONFIG:-.claude/sdd/config.json}"
+case "$CONFIG_NAME" in
+  /*) CONFIG="$CONFIG_NAME" ;;
+  *) CONFIG="$PROJECT_DIR/$CONFIG_NAME" ;;
+esac
 
 # Resolve install + test commands. Order of precedence:
-#   1. .claude/sdd/config.json (commands.install / commands.test)
+#   1. $SDD_CONFIG, else .claude/sdd/config.json (commands.install / commands.test)
 #   2. auto-detect from manifest (package.json → npm, pyproject.toml → python)
 #   3. skip with a warning
 read_cfg() {
   # $1 = dotted key e.g. commands.install
-  node -e "try{const c=require('$CONFIG');const v='$1'.split('.').reduce((o,k)=>o&&o[k],c);if(v)console.log(v)}catch(e){}" 2>/dev/null || true
+  node -e "try{const c=require(process.argv[1]);const v=process.argv[2].split('.').reduce((o,k)=>o&&o[k],c);if(v)console.log(v)}catch(e){}" "$CONFIG" "$1" 2>/dev/null || true
 }
 
 INSTALL_CMD=""
@@ -44,7 +49,7 @@ if [ -n "$INSTALL_CMD" ]; then
   echo "SDD: installing dependencies → $INSTALL_CMD"
   eval "$INSTALL_CMD" || echo "Warning: install step failed — continuing." >&2
 else
-  echo "SDD: no install command resolved (no .claude/sdd/config.json and no recognised manifest) — skipping." >&2
+  echo "SDD: no install command resolved (no $CONFIG_NAME and no recognised manifest) — skipping." >&2
 fi
 
 if [ -n "$TEST_CMD" ]; then

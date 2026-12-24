@@ -46,6 +46,14 @@ You are called with: `<domain> <feature-description> [--autonomous] [--spec-only
 
 ---
 
+## Specs location
+
+When the caller gives `SDD_SPECS_DIR` or `SDD_CONFIG` paths, they replace `docs/specs/` and
+`.claude/sdd/config.json` below (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`, *Config and specs
+outside the repository*).
+
+---
+
 ## Repository standards
 
 Before writing any artifact, list `<STANDARDS_DIR>` (`docs.standardsDir` in `.claude/sdd/config.json`,
@@ -62,8 +70,8 @@ with no `<STANDARDS_DIR>` folder, or no Stage rules in it, adds no rules: carry 
 
 ### 1. Check existing state
 
-1. Read `docs/INDEX.md` to understand current domains
-2. Check if `docs/specs/<domain>/` exists; if so, read all files in it
+1. Read `docs/INDEX.md`, when there is one, to understand current domains
+2. Check if `docs/specs/<domain>/` exists; if so, read all files in it (with specs outside the repository, that folder alone says the domain exists)
 3. Read relevant existing documentation to understand the current behavior; do not inspect
    implementation or test files in the planning stage
 
@@ -135,13 +143,13 @@ Read `${CLAUDE_PLUGIN_ROOT}/templates/docs/tasks.md` for the canonical structure
 ### 8. Create GitHub issues (if `--issues` flag)
 
 For each unchecked task:
-1. Create a GitHub issue (title: task description; body: link to spec + acceptance criteria)
+1. Create a GitHub issue (title: task description; body: link to spec + acceptance criteria; no link when specs are outside the repository)
 2. Update `tasks.md` to link the issue: `- [ ] Task description (#42)`
 
 ### 9. Update INDEX.md and set statuses
 
 1. Set document statuses to `Review` (interactive) or `Approved` (autonomous)
-2. Update `docs/INDEX.md` with the new domain entry, linking `requirements.md` and `design.md` only (`tasks.md` is untracked, so INDEX does not link it)
+2. Update `docs/INDEX.md` with the new domain entry, linking `requirements.md` and `design.md` only (`tasks.md` is untracked, so INDEX does not link it). With specs outside the repository, add no spec entry; ADR and standards rows are still added
 
 ---
 
@@ -178,6 +186,6 @@ Read existing requirements.md and design.md, then execute steps 7–9 only. No c
 - No implementation code. No test code. Planning only.
 - Domain-specific decisions go in `design.md`. Cross-cutting decisions go in `<ADR_DIR>` as ADRs (`docs.adrDir` in `.claude/sdd/config.json`, default `<docs.root>/decisions/`); name and number a new ADR the way the existing files there are named.
 - If requirements conflict with existing codebase patterns, flag it explicitly — never resolve silently.
-- Always update `docs/INDEX.md` when creating a new domain.
+- Always update `docs/INDEX.md` when creating a new domain. With specs outside the repository, add no spec entry; ADR and standards rows are still added.
 - Tasks must trace back to requirements or design — no invented work.
 - Preserve completed task items when regenerating tasks.md.

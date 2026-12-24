@@ -16,11 +16,12 @@ Profile: --profile, else pipeline.profile, else standard. Explore is on when
 pipeline.explore is a boolean, else for standard and strict; off for fast.
 
 Usage: gate-readiness.py [--profile fast|standard|strict] [--config PATH] [--md]
-       (default config: .claude/sdd/config.json; --md prints a Markdown table)
+       (default config: $SDD_CONFIG, else .claude/sdd/config.json; --md prints a Markdown table)
 Exit:  0 no refusal, 1 strict refusal, 2 unreadable or invalid config, unknown profile.
 """
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -173,7 +174,8 @@ def markdown_lines(rows):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Report which ship gates run, skip or warn.")
     ap.add_argument("--profile", help="fast, standard or strict (default: pipeline.profile, else standard)")
-    ap.add_argument("--config", default=DEFAULT_CONFIG, help=f"config file (default {DEFAULT_CONFIG})")
+    ap.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG,
+                    help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     ap.add_argument("--md", action="store_true", help="print a Markdown table")
     args = ap.parse_args(argv)
     try:

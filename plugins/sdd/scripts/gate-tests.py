@@ -18,10 +18,10 @@ Test file: a repo-relative path matching a glob of test.filePattern (comma-separ
 `**/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.py`; a path under a `__pycache__/` directory is
 never a test file). A glob matches with fnmatch (`*` crosses
 `/`); a leading `**/` also matches at the repository root; a glob with no `/` also matches the
-basename. Run from the repository root.
+basename. Run from the repository root. A non-empty SDD_CONFIG replaces the default config path.
 
 Usage: gate-tests.py ran --before B.json --after A.json [--added FILE ...]
-       gate-tests.py listed [--config PATH]        (default config: .claude/sdd/config.json)
+       gate-tests.py listed [--config PATH]        (default config: $SDD_CONFIG, else .claude/sdd/config.json)
        gate-tests.py known [--failing NAME ...] [--file PATH]
                                                    (default file: .claude/sdd/known-failures.json)
        gate-tests.py readonly --tests-commit C [--config PATH]
@@ -31,6 +31,7 @@ import argparse
 import datetime
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
@@ -71,7 +72,7 @@ def load_config(path, explicit):
 
 def config_for(args):
     if args.config is None:
-        return load_config(DEFAULT_CONFIG, explicit=False)
+        return load_config(os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG, explicit=False)
     return load_config(args.config, explicit=True)
 
 
@@ -470,7 +471,7 @@ def build_parser():
     p.set_defaults(func=cmd_ran)
 
     p = sub.add_parser("listed", help="every test file is in test.suiteList")
-    p.add_argument("--config", help=f"config file (default {DEFAULT_CONFIG}, which may be absent)")
+    p.add_argument("--config", help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json; the default may be absent)")
     p.set_defaults(func=cmd_listed)
 
     p = sub.add_parser("known", help="failing tests have valid known-failure entries")
@@ -481,7 +482,7 @@ def build_parser():
     p = sub.add_parser("readonly", help="the Prosecutor's tests are unchanged since their commit")
     p.add_argument("--tests-commit", required=True, dest="tests_commit", action="append",
                    help="a commit that added Prosecutor's tests (repeat for each task)")
-    p.add_argument("--config", help=f"config file (default {DEFAULT_CONFIG}, which may be absent)")
+    p.add_argument("--config", help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json; the default may be absent)")
     p.set_defaults(func=cmd_readonly)
     return ap
 

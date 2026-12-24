@@ -63,6 +63,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_verification_integrity.py
           python3 -m unittest discover -s tests -p test_stage_rules.py
           python3 -m unittest discover -s tests -p test_short_lived_docs.py
+          python3 -m unittest discover -s tests -p test_external_config.py
 
       - name: Test the bench plugin
         run: python3 -m unittest discover -s tests -p 'test_bench*.py'

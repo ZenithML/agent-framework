@@ -24,7 +24,7 @@ own rules and dropped, with the reason printed, when it would be rejected. The o
 what was merged, what was dropped as invalid, duplicate or over the cap, and why.
 
 Usage: second-opinion.py run --base B [--findings PATH] [--config PATH]
-       (default findings: .review/findings.json; default config: .claude/sdd/config.json)
+       (default findings: .review/findings.json; default config: $SDD_CONFIG, else .claude/sdd/config.json)
 Exit:  0 merged or skipped; 2 usage or unreadable input.
 """
 import argparse
@@ -309,7 +309,8 @@ def build_parser():
     p = sub.add_parser("run", help="run the configured second reviewer and merge its findings")
     p.add_argument("--base", required=True, help="the diff base; the review covers base...HEAD")
     p.add_argument("--findings", default=DEFAULT_FINDINGS, help=f"findings file (default {DEFAULT_FINDINGS})")
-    p.add_argument("--config", default=DEFAULT_CONFIG, help=f"config file (default {DEFAULT_CONFIG})")
+    p.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG,
+                   help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     p.set_defaults(func=cmd_run)
     return ap
 

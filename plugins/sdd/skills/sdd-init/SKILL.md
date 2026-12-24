@@ -16,7 +16,7 @@ Bootstraps a repo with a flat harness or the sdd plugin enabled but no `.claude/
 ## Step 1: Guard — check for existing config
 
 ```bash
-test -f .claude/sdd/config.json && echo EXISTS || echo ABSENT
+test -f "${SDD_CONFIG:-.claude/sdd/config.json}" && echo EXISTS || echo ABSENT
 ```
 
 - **ABSENT** → continue to Step 2.
@@ -281,10 +281,10 @@ Notes and constraints:
 ## Step 7: Write .claude/sdd/config.json
 
 ```bash
-mkdir -p .claude/sdd
+mkdir -p "$(dirname "${SDD_CONFIG:-.claude/sdd/config.json}")"
 ```
 
-Write the confirmed JSON to `.claude/sdd/config.json`.
+Write the confirmed JSON to `.claude/sdd/config.json`, or to `$SDD_CONFIG` when set (then leave it out of Step 10's commit).
 
 ## Step 8: Seed the docs scaffold
 

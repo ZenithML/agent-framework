@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """gate-boundaries: fail when an import breaks a rule in the `boundaries` config key.
 
-Harness-agnostic (python3 standard library only). Rules come from .claude/sdd/config.json. Each
+Harness-agnostic (python3 standard library only). Rules come from .claude/sdd/config.json or $SDD_CONFIG. Each
 source file under the root is scanned for imports; a file matching a rule's `from` globs that
 imports a target matching one of its `deny` globs is a violation. Violations listed in the
 baseline print as ALLOWED and do not fail; baseline entries that no longer occur print as FIXED.
 
 Usage: gate-boundaries.py [--config PATH] [--root DIR] [--baseline PATH] [--write-baseline] [--json]
-  --config PATH     rules file (default: <root>/.claude/sdd/config.json)
+  --config PATH     rules file (default: $SDD_CONFIG, else <root>/.claude/sdd/config.json)
   --root DIR        repository root (default: current directory)
-  --baseline PATH   baseline file (default: <root>/.claude/sdd/boundaries-baseline.json)
+  --baseline PATH   baseline file (default: <root>/.claude/sdd/boundaries-baseline.json;
+                    boundaries-baseline.json beside the config when SDD_CONFIG names it)
   --write-baseline  record every current violation in the baseline and exit 0
   --json            print a JSON report instead of lines
 
@@ -238,22 +239,26 @@ def write_baseline(path, violations):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--config", help="rules file (default: <root>/.claude/sdd/config.json)")
+    ap.add_argument("--config", help="rules file (default: $SDD_CONFIG, else <root>/.claude/sdd/config.json)")
     ap.add_argument("--root", default=".", help="repository root (default: current directory)")
-    ap.add_argument("--baseline", help="baseline file (default: <root>/.claude/sdd/boundaries-baseline.json)")
+    ap.add_argument("--baseline", help="baseline file (default: <root>/.claude/sdd/, or beside $SDD_CONFIG)")
     ap.add_argument("--write-baseline", action="store_true", help="record every current violation")
     ap.add_argument("--json", action="store_true", help="print a JSON report")
     args = ap.parse_args(argv)
 
     root = Path(args.root).resolve()
-    rules, source_dir = load_config(Path(args.config) if args.config else root / DEFAULT_CONFIG)
+    env_config = None if args.config else os.environ.get("SDD_CONFIG")
+    config_path = Path(args.config) if args.config else root / (env_config or DEFAULT_CONFIG)
+    rules, source_dir = load_config(config_path)
     if not rules:
         if args.json:
             print(json.dumps({"violations": [], "fixed": [], "files": 0, "unreadable": 0}))
         else:
             print("NOTE: no boundaries configured")
         return 0
-    baseline_path = Path(args.baseline) if args.baseline else root / DEFAULT_BASELINE
+    default_baseline = (config_path.with_name(Path(DEFAULT_BASELINE).name) if env_config
+                        else root / DEFAULT_BASELINE)
+    baseline_path = Path(args.baseline) if args.baseline else default_baseline
     baseline = set() if args.write_baseline else load_baseline(baseline_path)
 
     files = unreadable = 0

@@ -26,6 +26,10 @@ model and any fallback reason. Never translate Claude model labels across provid
 Read and apply the Cross-harness delegation
 contract in `${CLAUDE_PLUGIN_ROOT}/standards/agent-pipeline.md`.
 
+When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the agent; they replace
+`docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
+*Config and specs outside the repository*).
+
 **Usage:** `/sdd:ship <feature-description> [--profile fast|standard|strict] [--autonomous] [--explore | --no-explore] [--mutate]`
 
 The primary entry point for all code changes. The full (`standard`) pipeline:
@@ -46,7 +50,7 @@ agent-anywhere); each one runs `/sdd:ship` for its own change.
 ## Profiles: scale the pipeline to the risk
 
 Resolve the profile: `--profile` when given, otherwise `pipeline.profile` from
-`.claude/sdd/config.json`, otherwise `standard`. An unknown value stops the run and asks the user.
+`.claude/sdd/config.json` (`$SDD_CONFIG` when set), otherwise `standard`. An unknown value stops the run and asks the user.
 Log `[Ship] Profile: <profile> (<flag | config | default>)`.
 
 | Profile | Runs | Use for |

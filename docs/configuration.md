@@ -121,6 +121,29 @@ Name the variables, never the values, in `devServer.credentialEnv`:
 You can also name them in the invocation. When none are named or set, the agent tests only the
 public surface and reports the protected area as not tested.
 
+## Config and specs outside the repository
+
+A host (a tool that runs agent sessions for you) can run the plugin on a repository that holds
+neither its config nor its specs. It sets two environment variables for the session:
+
+| Variable | Effect |
+|---|---|
+| `SDD_CONFIG` | Path of the config file, used in place of `.claude/sdd/config.json`. Give an absolute path; a relative one resolves like the default does in each script. `--config` still wins. Name the file `*.json`: the hook and the QA agents load it as JSON by that extension. `gate-boundaries.py` keeps `boundaries-baseline.json` beside it |
+| `SDD_SPECS_DIR` | Folder that holds one directory per domain, in place of `<docs.root>/specs` |
+
+Unset or empty, nothing changes. When `SDD_SPECS_DIR` is outside the repository, the pipeline does
+not commit specs, does not add them to `docs/INDEX.md`, and describes the change in the pull request
+without linking to them. `docs.root` keeps its meaning.
+
+One limit: `scripts/escapes.py` ignores `SDD_SPECS_DIR` and looks only under `<docs.root>/specs/`.
+With specs outside the repository they are never in a commit, so an origin's `spec` flag is always
+"no".
+
+Review findings and the run ledger are still written to `.review/` in the working tree. Add
+`.review/` to `.git/info/exclude` so they stay out of git and the ledger sees a clean tree. Two
+optional files are still read from the repository only: `.claude/sdd/known-failures.json` and
+`.claude/sdd/review-triage.json`.
+
 ## ADR directory
 
 The pipeline writes cross-cutting architectural decision records to `docs/decisions/` by default.

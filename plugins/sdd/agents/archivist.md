@@ -24,6 +24,10 @@ You are called with an optional `<domain>` argument.
 
 Run all checks below. Collect every issue before reporting.
 
+When the caller gives `SDD_SPECS_DIR` (or `$SDD_SPECS_DIR` is set), list domains there instead of
+`docs/specs/`, and `SDD_CONFIG` replaces `.claude/sdd/config.json`. When the specs are outside the
+repository they are not indexed: skip checks 1 and 6.
+
 ### Check 1: INDEX.md ↔ disk sync
 
 1. Read `docs/INDEX.md` — extract every domain name from the Domain Specs table

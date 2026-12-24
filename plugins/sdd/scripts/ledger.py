@@ -10,7 +10,8 @@ Usage:
   ledger.py record --stage S --status {ran,skipped,failed} [--exit N] [--reason R]
                    [--output F] [--profile P] [--ledger PATH]
   ledger.py render [--ledger PATH]
-  ledger.py check [--profile P] [--head SHA] [--config PATH]
+  ledger.py check [--profile P] [--head SHA] [--config PATH]   (default config: $SDD_CONFIG,
+                                                              else .claude/sdd/config.json)
                   [--ledger PATH | --from-body FILE]
 
   record  append one stage result for HEAD. The head commit, the dirty flag and the time come
@@ -439,7 +440,8 @@ def build_parser():
     chk = sub.add_parser("check", help="fail unless the required stages passed at HEAD")
     chk.add_argument("--profile", choices=sorted(REQUIRED))
     chk.add_argument("--head", help="commit to check against (default: HEAD)")
-    chk.add_argument("--config", default=DEFAULT_CONFIG)
+    chk.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG,
+                     help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     source = chk.add_mutually_exclusive_group()
     source.add_argument("--ledger", help=f"ledger file (default: {DEFAULT_LEDGER})")
     source.add_argument("--from-body", help="event JSON or text holding the sdd-ledger line")
