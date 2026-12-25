@@ -1,6 +1,6 @@
 # Diagrams for "How the SDD harness works"
 
-The pictures in [`how-it-works.md`](../../how-it-works.md) and the top-level README. Each file is
+The pictures in [`how-it-works.md`](../../how-it-works.md), [`pipeline-stages.md`](../../pipeline-stages.md), [`reviewing.md`](../../reviewing.md) and the top-level README. Each file is
 an SVG exported from [Excalidraw](https://excalidraw.com/) with the scene embedded, so it is both
 the image and its own source.
 

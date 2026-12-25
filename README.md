@@ -20,6 +20,9 @@ design with you; separate agents with their own limited context implement, revie
 [How it works](docs/how-it-works.md) has the full set of diagrams: each stage, retry budgets,
 profiles, what each agent can see, installing and upgrading, and layering a private platform on
 top.
+New to the pipeline? [The pipeline, stage by stage](docs/pipeline-stages.md) walks through each
+stage and what it is for, and [Reviewing the pipeline's work](docs/reviewing.md) says what to
+check before you approve a spec or merge a PR.
 
 **Framework, not a hosted service.** Everything runs inside your own Claude Code sessions and
 your own repository. No account, server or external infrastructure is required.
@@ -63,6 +66,8 @@ this source checkout. Consumer plugin installations still use `/sdd:ship`.
 | Guide | Covers |
 |---|---|
 | [How it works](docs/how-it-works.md) | Diagrams of the pipeline, agents, context isolation, profiles, upgrades and layering |
+| [The pipeline, stage by stage](docs/pipeline-stages.md) | Each stage and gate of a `/sdd-ship` run: purpose, who does it, what it leaves, when it asks you |
+| [Reviewing the pipeline's work](docs/reviewing.md) | What to check in the spec, design, tests, QA evidence, diff review and pull request |
 | [Installation](docs/installation.md) | Flat copy, GitHub marketplace and vendored copy, and how to update each |
 | [Plugins](docs/plugins.md) | What `sdd`, `render` and `ci-runner` contain, and every skill |
 | [Configuration](docs/configuration.md) | What `sdd-init` sets up, `.claude/sdd/config.json`, placeholders, the SessionStart hook |
