@@ -253,7 +253,7 @@ class RenderTests(EffortCase):
         self.assertIn("| implement | 30.0 | 0 | 120,000 |", out)
         self.assertIn("| qa | 6.0 | 2 | not reported |", out)
         payload = json.loads(base64.b64decode(re.search(r"<!-- sdd-cost:v1:(\S+) -->", out)[1]))
-        self.assertEqual(payload["stages"][1], {"s": "qa", "m": 6.0, "r": 2, "k": None})
+        self.assertEqual(payload["stages"][1], {"s": "qa", "m": 6.0, "r": 2, "k": None, "f": None})
         self.run_cli("finish")
         self.wait(90)
         self.assertIn("36 of 180", self.run_cli("render")[1])
@@ -292,10 +292,179 @@ class WiringTests(unittest.TestCase):
         self.assertIn("effort.py start --profile", self.read("skills/productionize/SKILL.md"))
         self.assertIn("effort.py spend pre-pr", self.read("skills/create-pr/SKILL.md"))
 
+    def test_runbook_says_when_to_record_findings(self):
+        runbook = self.read("standards/ship-runbook.md")
+        section = runbook.split("## Effort", 1)[1].split("## Stage 0", 1)[0]
+        findings = section.split("**Findings.**", 1)[1].split("**Time.**", 1)[0]
+        self.assertIn("effort.py found", findings)
+        self.assertIn("--none", findings)
+        self.assertIn("one call per pass", findings)
+        self.assertIn("never leave it out", findings)
+        self.assertIn("`--fix`", findings)
+        self.assertIn("effort.py found", self.read("standards/ship-runbook.md"))
+        self.assertIn("effort.py found", effort.__doc__)
+
     def test_ship_offers_the_flag_and_pr_shows_the_cost(self):
         self.assertIn("[--effort light|standard|thorough]", self.read("skills/ship/SKILL.md"))
         for rel in ("agents/publisher.md", "skills/create-pr/SKILL.md"):
             self.assertIn("effort.py render", self.read(rel), rel)
+
+
+class FoundCase(EffortCase):
+    def setUp(self):
+        super().setUp()
+        self.commits = {"a1b2c3d": "a1b2c3d" + "e" * 33, "b2c3d4e": "b2c3d4e" + "f" * 33}
+        real = effort.commit_sha
+        self.addCleanup(setattr, effort, "commit_sha", real)
+        effort.commit_sha = lambda ref: self.commits.get(ref)
+
+    def found(self, *args):
+        return self.run_cli("found", *args)
+
+    def saved(self):
+        return json.loads(self.state.read_text())
+
+
+class FoundTests(FoundCase):
+    def test_passes_add_up_and_a_fix_names_its_commit(self):
+        self.start()
+        self.run_cli("stage", "critique")
+        self.assertEqual(self.found("--fixed", 2, "--fix", "a1b2c3d", "--test-gaps", 1)[0], 0)
+        self.assertEqual(self.found("--none")[0], 0)
+        entry = self.saved()["found"]["critique"]
+        self.assertEqual((entry["passes"], entry["fixed"], entry["test_gaps"]), (2, 2, 1))
+        self.assertEqual(entry["fixes"], [self.commits["a1b2c3d"]])
+
+    def test_open_bugs_need_no_commit_and_a_second_pass_adds_to_the_first(self):
+        self.start()
+        self.run_cli("stage", "qa")
+        self.assertEqual(self.found("--open", 1)[0], 0)
+        self.assertEqual(self.found("--fixed", 2, "--fix", "a1b2c3d", "--fix", "b2c3d4e")[0], 0)
+        self.assertEqual(self.found("--fixed", 1, "--fix", "a1b2c3d")[0], 0)
+        entry = self.saved()["found"]["qa"]
+        self.assertEqual((entry["passes"], entry["open"], entry["fixed"]), (3, 1, 3))
+        self.assertEqual(entry["fixes"], [self.commits["a1b2c3d"], self.commits["b2c3d4e"]])
+
+    def test_fixed_needs_a_commit_that_exists(self):
+        self.start()
+        self.run_cli("stage", "critique")
+        before = self.state.read_text()
+        for args in [("--fixed", 1), ("--fixed", 1, "--fix", "0000000"), ("--fix", "a1b2c3d"),
+                     ("--fixed", 0, "--fix", "a1b2c3d")]:
+            with self.subTest(args=args):
+                self.assertEqual(self.found(*args)[0], 2)
+                self.assertEqual(self.state.read_text(), before)
+
+    def test_empty_and_contradictory_calls_are_refused(self):
+        self.start()
+        self.run_cli("stage", "critique")
+        before = self.state.read_text()
+        for args in [(), ("--fixed", 0), ("--none", "--open", 1), ("--none", "--fixed", 1, "--fix", "a1b2c3d"),
+                     ("--open", -1), ("--stage", "implement", "--none")]:
+            with self.subTest(args=args):
+                self.assertEqual(self.found(*args)[0], 2)
+                self.assertEqual(self.state.read_text(), before)
+        self.assertEqual(self.found("--none")[0], 0)
+        self.assertEqual(self.saved()["found"]["critique"]["passes"], 1)
+
+    def test_a_stage_must_be_open_or_named(self):
+        self.start()
+        self.assertEqual(self.found("--none")[0], 2)
+        self.assertEqual(self.found("--stage", "explore", "--none")[0], 0)
+
+    def test_pauses_count_stops_and_pausing_a_paused_run_adds_none(self):
+        self.start()
+        self.run_cli("pause")
+        self.assertEqual(self.saved()["stops"], 1)
+        self.run_cli("pause")
+        self.run_cli("resume")
+        self.run_cli("pause")
+        self.assertEqual(self.saved()["stops"], 2)
+
+    def test_a_level_change_keeps_findings_and_stops(self):
+        self.start()
+        self.run_cli("stage", "critique")
+        self.found("--fixed", 1, "--fix", "a1b2c3d")
+        for cmd in ("pause", "resume", "pause", "resume"):
+            self.run_cli(cmd)
+        self.assertEqual(self.start("--change", "--effort", "thorough")[0], 0)
+        state = self.saved()
+        self.assertEqual((state["stops"], state["found"]["critique"]["fixed"]), (2, 1))
+
+    def test_a_state_from_0_30_0_still_works(self):
+        self.start()
+        self.run_cli("stage", "critique")
+        old = self.saved()
+        del old["stops"], old["found"]
+        self.state.write_text(json.dumps(old))
+        self.assertEqual(self.run_cli("stage", "qa")[0], 0)
+        self.assertEqual(self.run_cli("show")[0], 0)
+        code, out = self.run_cli("render")
+        self.assertEqual(code, 0)
+        self.assertIn("| critique | 0.0 | 0 | not reported | not recorded |", out)
+        self.assertEqual(self.start("--change", "--effort", "thorough")[0], 0)
+
+    def test_a_bad_found_or_stops_value_is_refused(self):
+        self.start()
+        good = self.saved()
+        counts = {"passes": 1, "fixed": 0, "open": 0, "test_gaps": 0, "doc_points": 0, "false_alarms": 0}
+        for bad in [{"stops": -1}, {"stops": "2"}, {"found": []}, {"found": {"implement": {**counts, "fixes": []}}},
+                    {"found": {"critique": {**counts, "fixes": "a1b2c3d"}}}]:
+            with self.subTest(bad=bad):
+                self.state.write_text(json.dumps({**good, **bad}))
+                self.assertEqual(self.run_cli("show")[0], 2)
+
+
+class FoundCostTests(FoundCase):
+    def test_the_cost_table_and_payload_show_what_each_stage_found(self):
+        self.start()
+        self.run_cli("stage", "implement")
+        self.wait(30)
+        self.run_cli("tokens", 120000)
+        self.run_cli("stage", "critique")
+        self.found("--fixed", 2, "--fix", "a1b2c3d", "--test-gaps", 1)
+        self.found("--none")
+        self.run_cli("stage", "qa")
+        self.wait(6)
+        self.found("--stage", "explore", "--none")
+        self.run_cli("finish")
+        code, out = self.run_cli("render")
+        self.assertEqual(code, 0)
+        self.assertIn("| Stage | Minutes | Fix rounds | Tokens | Found |", out)
+        self.assertIn("| implement | 30.0 | 0 | 120,000 | - |", out)
+        self.assertIn("| critique | 0.0 | 0 | not reported | 2 fixed, 1 test gap (2 passes) |", out)
+        self.assertIn("| qa | 6.0 | 0 | not reported | not recorded |", out)
+        self.assertIn("| explore | 0.0 | 0 | not reported | nothing (1 pass) |", out)
+        payload = json.loads(base64.b64decode(re.search(r"<!-- sdd-cost:v1:(\S+) -->", out)[1]))
+        rows = {row["s"]: row for row in payload["stages"]}
+        self.assertEqual(rows["critique"]["f"], {"p": 2, "x": 2, "o": 0, "g": 1, "d": 0, "a": 0, "c": ["a1b2c3d"]})
+        self.assertEqual(rows["explore"]["f"]["p"], 1)
+        self.assertIsNone(rows["implement"]["f"])
+        self.assertIsNone(rows["qa"]["f"])
+        self.assertEqual(payload["stops"], 0)
+        self.assertEqual(payload["harness"], json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())["version"])
+
+
+class HarnessVersionTests(EffortCase):
+    def test_flat_install_then_plugin_then_nothing(self):
+        flat = self.dir / "flat/.claude"
+        (flat / "scripts").mkdir(parents=True)
+        (flat / "sdd").mkdir()
+        (flat / "sdd/.harness-version").write_text("0.30.0\n")
+        (flat / ".claude-plugin").mkdir()
+        (flat / ".claude-plugin/plugin.json").write_text(json.dumps({"version": "9.9.9"}))
+        plugin = self.dir / "plugin"
+        (plugin / "scripts").mkdir(parents=True)
+        (plugin / ".claude-plugin").mkdir()
+        (plugin / ".claude-plugin/plugin.json").write_text(json.dumps({"version": "0.31.0"}))
+        bare = self.dir / "bare"
+        (bare / "scripts").mkdir(parents=True)
+        self.assertEqual(effort.harness_version(flat / "scripts"), "0.30.0")
+        self.assertEqual(effort.harness_version(plugin / "scripts"), "0.31.0")
+        self.assertIsNone(effort.harness_version(bare / "scripts"))
+        (bare / ".claude-plugin").mkdir()
+        (bare / ".claude-plugin/plugin.json").write_text("{")
+        self.assertIsNone(effort.harness_version(bare / "scripts"))
 
 
 if __name__ == "__main__":
