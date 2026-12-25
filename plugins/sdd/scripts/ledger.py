@@ -43,8 +43,8 @@ STAGES = ("readiness", "test", "lint", "design", "boundaries", "tests-ran", "tes
           "review-second", "pre-pr", "known-failures")
 STATUSES = ("ran", "skipped", "failed")
 FAST = ("test", "review")
-STANDARD = FAST + ("design", "tests-ran", "critique", "qa", "explore", "proof")
-STRICT = STANDARD + ("mutation", "tests-readonly")
+STANDARD = FAST + ("design", "tests-ran", "tests-readonly", "critique", "qa", "explore", "proof")
+STRICT = STANDARD + ("mutation",)
 REQUIRED = {"fast": FAST, "standard": STANDARD, "strict": STRICT}
 PROFILE_ORDER = ("fast", "standard", "strict")
 PER_TASK = ("tests-ran", "critique", "qa", "explore")  # run on each task's commit, not at HEAD

@@ -202,3 +202,27 @@ The initial sets cover review-diff, review-pr, triage-pr and fix-pr. They are
 small starting sets, not a held-out benchmark. Before tuning descriptions,
 expand them and reserve validation queries as described in the
 [Agent Skills guidance](https://agentskills.io/skill-creation/optimizing-descriptions).
+
+## Skill behaviour evaluations
+
+`evaluations/baseline-evals.json` says what a skill must do in three scenarios.
+`./scripts/check-all.sh` checks only that the file is well formed. To see whether an
+agent does it, run the scenarios:
+
+```bash
+python3 scripts/behaviour_evals_run.py                  # write the suite, spend nothing
+python3 scripts/behaviour_evals_run.py --run --max-cost-usd 0   # also load it in the CLI, start no run
+python3 scripts/behaviour_evals_run.py --skill review-diff --run --model sonnet
+```
+
+The last command spends model tokens: each scenario is a full agent session, and every
+line of `expected_behavior` is graded by a judge model. `--max-cost-usd` (default 10)
+stops new runs past that estimate. It is not part of `check-all.sh` or per-PR CI.
+Results stay under `plugins/sdd/evals-behaviour/results/`, which git ignores.
+
+Only a scenario with a `run` object can run; the others describe their starting state in
+prose and are listed as not runnable. `run` holds a `setup` script that builds the
+workspace and `checks` that need no judge; the docstring of the runner has the fields.
+`ship` and `review-diff` are covered so far. `setup` scripts run as you, outside the
+sandbox. A judge sees only the first and last 12 messages of a session, so put what must
+hold in `checks`, and read the report before you call a low score a regression.

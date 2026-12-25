@@ -113,7 +113,7 @@ class RunbookStageZeroAndLedgerTests(unittest.TestCase):
         profiles = section(self.raw, "## Profiles", "## Stage 1: Spec")
         for row in ["| 0 Readiness | yes | yes | yes, refuses an inert test or mutation gate |",
                     "| Test gates (`ran`, `listed`) | after the executor | after each executor task | after each executor task |",
-                    "| Readonly gate | - | - | after each Defender and kill-mutant commit |",
+                    "| Readonly gate | - | after each code commit of a task | after each Defender and kill-mutant commit |",
                     "| Ledger refresh and check | yes | yes | yes |"]:
             with self.subTest(row=row):
                 self.assertIn(row, profiles)
@@ -160,8 +160,8 @@ class RunbookStageZeroAndLedgerTests(unittest.TestCase):
             "TEST_GATES → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)",
             "TEST_GATES → exit 1 (cycle == 2) → ESCALATION",
             "TEST_GATES → exit 2 → ESCALATION (setup problem)",
-            "READONLY (strict) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)",
-            "READONLY (strict) → exit 2 → ESCALATION (setup problem)",
+            "READONLY (standard, strict) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)",
+            "READONLY (standard, strict) → exit 2 → ESCALATION (setup problem)",
             "LEDGER_REFRESH → check exit 0 → PUBLISHING",
             "→ CI_FAIL (code, round < 3) fix committed → LEDGER_REFRESH → PUBLISHING",
             "LEDGER_REFRESH → check exit 1 or 2 → ESCALATION (do not publish)",
@@ -208,15 +208,18 @@ class RunbookTestGateTests(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, known)
 
-    def test_readonly_gate_under_strict(self):
-        readonly = flat(section(self.raw, "**Readonly gate (`strict`).**", "### 3c. Mutation"))
+    def test_readonly_gate_under_standard_and_strict(self):
+        readonly = flat(section(self.raw, "**Readonly gate (`standard` and `strict`).**", "**Boundary gate (when"))
         for needle in [
-            "Run it after each Defender and kill-mutant commit (3c), from the repo root, with that task's Prosecutor commit",
-            "gate-tests.py readonly --tests-commit <Prosecutor commit of this task>",
-            "`--tests-commit` repeats, one per task's Prosecutor commit",
+            "Under `standard` one executor writes the tests and the code, so take it from git, not from the handoff",
+            "use `START` itself: the tests that existed before the task are still protected",
+            "after each executor commit that follows the tests commit (code, Defender, kill-mutant and fix-cycle commits)",
+            "gate-tests.py readonly --tests-commit <tests commit of this task> --all-tests",
+            "Never add a commit the implementing executor made to get past the gate.",
+            "pass them to the Code Critique",
             "A modification that only adds lines passes, so a kill-mutant test or a regression test appended later passes",
             "Record it as `ledger.py record --stage tests-readonly --status ran --exit 0` on exit 0",
-            "send the `FAIL:` lines back to the executor once, then escalate",
+            "send the `FAIL:` lines back to the executor once, to restore the tests and fix the code, then escalate",
             "Exit 2 means a commit is not an ancestor of HEAD or git failed: stop and escalate",
         ]:
             with self.subTest(needle=needle):
@@ -252,8 +255,8 @@ class RunbookTestGateTests(unittest.TestCase):
             "The per-task stages (`tests-ran`, `critique`, `qa`, `explore`) stay as recorded",
             "1. `readiness`: run `gate-readiness.py --profile <profile>` and record it.",
             "2. `design`, `boundaries`, `mutation`, `proof` and `lint`",
-            "3. `tests-listed` and `tests-readonly` (strict)",
-            "`gate-tests.py readonly --tests-commit C1 --tests-commit C2 ...` with every task's Prosecutor commit",
+            "3. `tests-listed` and `tests-readonly` (standard, strict)",
+            "`gate-tests.py readonly --tests-commit C1 --tests-commit C2 ... --all-tests` with the first task's `START` and every tests commit of the run",
             "Appended regression tests pass this check.",
             "4. `test`: run `<TEST_CMD>` at HEAD and record it",
             "5. `review`: if a code commit came after the last `review` record, the review is stale.",

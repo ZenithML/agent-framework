@@ -1,5 +1,5 @@
 {
-  "_comment": "Tool contracts per agent role. This file is data, not prose, so the gate does not depend on an agent reading a standards document correctly at runtime. docs/standards/harness-standard.md explains each role; this file is what CI enforces.",
+  "_comment": "Tool contracts per agent role. This file is data, not prose, so the gate does not depend on an agent reading a standards document correctly at runtime. plugins/sdd/standards/harness.md explains each role; this file is what CI enforces.",
   "roles": {
     "orchestrator": {
       "purpose": "Runs the pipeline and routes between stages. Broad access by nature.",
@@ -17,10 +17,10 @@
       "forbidden_tools": ["Write", "Edit", "NotebookEdit"]
     },
     "verifier": {
-      "purpose": "Tests observable behaviour against declared scenarios. Must not be able to read the implementation it is judging - a verifier that can see the code it grades is the configuration that self-scores high while real behaviour degrades.",
+      "purpose": "Tests observable behaviour against declared scenarios. Must not read the implementation it is judging, so it gets no file-read tool - a verifier that can see the code it grades is the configuration that self-scores high while real behaviour degrades.",
       "required_tools": [],
       "forbidden_tools": ["Read", "Grep", "Glob", "Write", "Edit", "NotebookEdit"],
-      "residual_risk": "Bash is not forbidden, because the verifier needs it to start a dev server. Bash can read source. This is a declared, accepted hole - closing it properly needs QA to run where sources are not present. See harness-standard.md."
+      "residual_risk": "Bash is not forbidden, because the verifier needs it to start a dev server. Bash can read source. This is a declared, accepted hole - closing it properly needs QA to run where sources are not present. See 'Why the verifier is sealed' in plugins/sdd/standards/harness.md."
     },
     "auditor": {
       "purpose": "Read-only inspection and reporting.",

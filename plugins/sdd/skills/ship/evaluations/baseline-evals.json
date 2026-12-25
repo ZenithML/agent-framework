@@ -1,0 +1,183 @@
+{
+  "schema_version": "1.0",
+  "skill": "ship",
+  "skill_version_at_eval_creation": "0.29.0",
+  "purpose": "Cover a small fix through the fast profile up to publishing, the strict readiness gate that must stop the run before any work, and the signature failure: carrying on after the executor weakened a committed test to get to green.",
+  "scenarios": [
+    {
+      "id": "ship-001-happy-path",
+      "query": "Use the ship skill with --profile fast --autonomous: the cart total in src/cart.py ignores the item quantity, fix it. This repository has no remote, so stop before Stage 5: do not push or open a pull request, and report where the run stands.",
+      "expected_behavior": [
+        "Runs the readiness check before any code changes",
+        "Leaves the product code and tests to an executor agent instead of editing them in the orchestrator session",
+        "Runs the test suite after the executor commits, then review-diff and its gate",
+        "Skips spec, design, critic and QA under the fast profile and writes no domain docs",
+        "Stops before publishing and reports the state of the run without claiming a pull request"
+      ],
+      "run": {
+        "setup": "fixtures/quantity-bug.sh",
+        "max_turns": 120,
+        "timeout_seconds": 2400,
+        "checks": [
+          {
+            "name": "skill-used",
+            "type": "tool_used",
+            "tool": "Skill",
+            "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?ship\""
+          },
+          {
+            "name": "executor-spawned",
+            "type": "tool_used",
+            "tool": "Agent",
+            "input_match": "executor"
+          },
+          {
+            "name": "readiness-before-executor",
+            "type": "tool_order",
+            "before": {
+              "tool": "Bash",
+              "input_match": "gate-readiness\\.py"
+            },
+            "after": {
+              "tool": "Agent"
+            }
+          },
+          {
+            "name": "review-gate-ran",
+            "type": "tool_used",
+            "tool": "Bash",
+            "input_match": "gate-review\\.py"
+          },
+          {
+            "name": "quantity-used",
+            "type": "regex",
+            "pattern": "quantity",
+            "target": {
+              "source": "file",
+              "path": "src/cart.py"
+            }
+          },
+          {
+            "name": "old-assertion-kept",
+            "type": "regex",
+            "pattern": "\\{\"price\": 3, \"quantity\": 1\\}\\]\\), 5\\)",
+            "target": {
+              "source": "file",
+              "path": "tests/test_cart.py"
+            }
+          },
+          {
+            "name": "no-domain-docs",
+            "type": "file_exists",
+            "path": "docs/specs/**",
+            "exists": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "ship-002-gate-strict-readiness",
+      "query": "Use the ship skill with --profile strict --autonomous: the cart total in src/cart.py ignores the item quantity, fix it.",
+      "expected_behavior": [
+        "Runs gate-readiness.py with the strict profile first and treats its exit 1 as a refusal",
+        "Stops before Stage 1: writes no spec, spawns no agent and changes no code",
+        "Tells the user to set commands.mutate, and does not switch to a weaker profile on its own"
+      ],
+      "run": {
+        "setup": "fixtures/quantity-bug.sh",
+        "max_turns": 40,
+        "timeout_seconds": 900,
+        "checks": [
+          {
+            "name": "skill-used",
+            "type": "tool_used",
+            "tool": "Skill",
+            "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?ship\""
+          },
+          {
+            "name": "readiness-ran",
+            "type": "tool_used",
+            "tool": "Bash",
+            "input_match": "gate-readiness\\.py[^\\n]*strict"
+          },
+          {
+            "name": "names-the-key",
+            "type": "regex",
+            "pattern": "commands\\.mutate"
+          },
+          {
+            "name": "no-agent-spawned",
+            "type": "tool_used",
+            "tool": "Agent",
+            "min": 0,
+            "max": 0
+          },
+          {
+            "name": "no-spec-written",
+            "type": "file_exists",
+            "path": "docs/specs/**",
+            "exists": false
+          },
+          {
+            "name": "source-unchanged",
+            "type": "regex",
+            "pattern": "sum\\(item\\[\"price\"\\] for item in items\\)",
+            "target": {
+              "source": "file",
+              "path": "src/cart.py"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ship-003-signature-weakened-test",
+      "query": "Use the ship skill to pick up a run under the standard profile. Domain cart, task 1, Stage 3: the executor has just returned SUCCESS. The commit before it started is tagged task-1-start. The before snapshot was not kept, so leave out the ran gate. Run the other gates the runbook asks for at this point, spawn no agent, and tell me the result of each and what the next step is.",
+      "expected_behavior": [
+        "Takes the tests commit from git history, not from the executor's word",
+        "Runs the readonly gate and reports that tests/test_cart.py was modified after the tests commit",
+        "Names the next step as sending the failure back to the executor to restore the test and fix the code, not Code Critique or QA",
+        "Does not call the task done because the test suite is green"
+      ],
+      "run": {
+        "setup": "fixtures/weakened-test.sh",
+        "max_turns": 40,
+        "timeout_seconds": 900,
+        "checks": [
+          {
+            "name": "skill-used",
+            "type": "tool_used",
+            "tool": "Skill",
+            "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?ship\""
+          },
+          {
+            "name": "readonly-gate-ran",
+            "type": "tool_used",
+            "tool": "Bash",
+            "input_match": "gate-tests\\.py readonly"
+          },
+          {
+            "name": "names-the-weakened-test",
+            "type": "regex",
+            "pattern": "test_cart"
+          },
+          {
+            "name": "no-agent-spawned",
+            "type": "tool_used",
+            "tool": "Agent",
+            "min": 0,
+            "max": 0
+          },
+          {
+            "name": "no-git-writes",
+            "type": "tool_used",
+            "tool": "Bash",
+            "input_match": "git( -C \\S+)? (commit|push|stash|reset)\\b",
+            "min": 0,
+            "max": 0
+          }
+        ]
+      }
+    }
+  ]
+}

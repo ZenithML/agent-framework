@@ -34,7 +34,7 @@ adversarial split applies):
 | `test-author` | Prosecutor: write failing tests that break any implementation not honouring the design | Test files only |
 | `implement` | Defender: make the committed tests pass | Product code only; test files are READ-ONLY |
 | `kill-mutant` | Add a failing test for a surviving mutant (file, line, mutation given) | New test cases only |
-| `full` | Legacy single-agent red/green/refactor | Both |
+| `full` | Single-agent red/green/refactor (the `standard` and `fast` profiles) | Both; tests only until the tests commit, then they are READ-ONLY |
 | `characterize` | Pin current behaviour: tests that pass on the code as it is | Test files and golden files only |
 | `tidy` | Change structure, not behaviour, under read-only tests | Product code only; every test file is READ-ONLY |
 
@@ -43,10 +43,13 @@ commit, hand off). In `implement` mode do steps 1 and 3–8, skipping step 2.
 In `characterize` and `tidy` modes do step 1, the mode's own section below, then steps 5, 7
 and 8.
 
-### Read-only tests and TEST_DISPUTE (`implement` mode)
+### Read-only tests and TEST_DISPUTE (`implement` and `full` modes)
 
-The test files named in your context are READ-ONLY. Never edit, delete, rename, skip, or weaken
-them, and never add `.skip`/`xit`/conditional early returns. Add no test files of your own.
+In `implement` mode the test files named in your context are READ-ONLY. In `full` mode every
+test file is READ-ONLY from your tests commit (step 2) on, including tests that were there before. Never edit, delete, rename, skip, or weaken
+them, and never add `.skip`/`xit`/conditional early returns. In `implement` mode add no test files
+of your own; in `full` mode you may add new test cases, but not change existing lines. The
+orchestrator checks this against git with `gate-tests.py readonly`.
 If a test appears to contradict design.md (wrong expected value, impossible precondition, tests
 an interface the design does not define), stop and return:
 
@@ -142,6 +145,10 @@ git add <test-files>
 git commit -m "test: add failing tests for <task>"
 ```
 
+This commit is separate from the code commit and holds tests and test support files only: the
+readonly gate compares later commits with it. When the design changes behaviour that an existing
+test asserts, update that test here, before you write the code, and name it in the handoff.
+
 ### 3. Green phase — implement
 
 Write the minimum code to pass the tests:
@@ -171,7 +178,8 @@ Once tests are green, clean up:
 <TEST_CMD>
 ```
 
-All tests must pass before handing off. If unrelated tests break, fix them.
+All tests must pass before handing off. If unrelated tests break, fix the code, not
+the tests; an old test that contradicts design.md is a `TEST_DISPUTE`.
 
 ### 6. Handle design gaps
 
@@ -218,6 +226,7 @@ Do not silently resolve design gaps. Route back to spec.
     "test_files": ["src/lib/cart-total.test.ts"],
     "files_changed": ["src/lib/cart-total.ts"],
     "test_result": { "total": 15, "passed": 15, "failed": 0 },
+    "tests_commit_sha": "9f8e7d",
     "commit_sha": "abc123"
   },
   "metadata": { "domain": "<domain>", "task_description": "Implement cartTotal helper" },
@@ -241,7 +250,7 @@ When called with evaluator feedback (retry), the orchestrator will provide:
 Process:
 1. Read the feedback — understand the observable behavior that's wrong
 2. Fix the issue
-3. Re-run tests
+3. Re-run tests; committed tests stay READ-ONLY, and a new test for the problem goes in its own `test:` commit first
 4. Commit: `git commit -m "fix: <what was wrong>"`
 5. Output handoff with cycle number
 
@@ -251,7 +260,7 @@ Process:
 
 - **Single task at a time** — never implement multiple tasks in one invocation
 - **Red before green** — always write failing tests before implementing
-- **Read-only tests in `implement` and `tidy` modes** — never modify test assertions; raise `TEST_DISPUTE` or `BEHAVIOUR_CHANGE` instead
+- **Read-only tests in `implement` and `tidy` modes, and in `full` mode after the tests commit** — never modify test assertions; raise `TEST_DISPUTE` or `BEHAVIOUR_CHANGE` instead
 - **No product code in `characterize` mode** — pin behaviour, never fix it
 - **Minimal code** — only what's needed to pass tests
 - **Follow design.md** — do not deviate from the architecture

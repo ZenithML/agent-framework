@@ -67,8 +67,8 @@ can tell whether they did. Checked on 2026-12-03:
   | Profile | Required stages |
   |---|---|
   | `fast` | `test`, `review` |
-  | `standard` | `fast` plus `design`, `tests-ran`, `critique`, `qa`, `explore`, `proof` |
-  | `strict` | `standard` plus `mutation`, `tests-readonly` |
+  | `standard` | `fast` plus `design`, `tests-ran`, `tests-readonly`, `critique`, `qa`, `explore`, `proof` |
+  | `strict` | `standard` plus `mutation` |
 
   A required stage passes when its latest entry is `ran` with exit 0, or `skipped` with a reason.
   `review-second`, `lint` and the others are recorded and rendered but not required. `readiness`
@@ -229,9 +229,16 @@ by a script, and a second opinion from another model family when I ask for one.
   `@Ignore`, which match only as whole annotations (so `@IgnoreRest` does not count).
 - **VI-4.3** Given C is not an ancestor of HEAD, Then it exits 2. Given no violations, Then it
   prints `OK: <n> test files unchanged since <short C>` and exits 0.
-- **VI-4.4 (pipeline)** Under `strict`, the ship runbook runs `readonly` after each Defender and
-  `kill-mutant` commit and records it as `tests-readonly`; exit 1 goes back to the executor once,
-  then escalates.
+- **VI-4.4 (pipeline)** Under `standard` and `strict`, the ship runbook runs `readonly --all-tests`
+  after each commit that follows the task's tests commit and records it as `tests-readonly`; exit 1
+  goes back to the executor once, then escalates. Under `standard`, where one executor writes tests
+  and code, the tests commit is read from git, and the task's start commit stands in when there is none.
+- **VI-4.4a** Given `--all-tests`, Then VI-4.1 covers every test file that exists at C, not only the
+  files C added or modified.
+- **VI-4.4b** Given several tests commits, Then a file that a later one of them changed is checked
+  against that later commit only. What a tests commit itself did to existing tests (a line removed
+  or changed, a skip marker added) is printed as a `NOTE:` line and does not change the exit code;
+  the runbook passes those lines to the code critic.
 - **VI-4.5** Given a findings file whose `pass_mode` is `verification`, Then `second-opinion.py`
   prints `SKIPPED: second opinion runs on the audit pass only`, exits 0 and leaves the file
   unchanged. Given `review.secondOpinion.command` and the diff base, When `second-opinion.py run
