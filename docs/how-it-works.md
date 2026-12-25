@@ -124,6 +124,10 @@ fixes; `strict` for payments, auth, data loss and concurrency.
 
 ![Three profiles: fast (one executor, diff review, publish), standard (spec and plan, design gate, per-task implement critique QA, explore, diff review, publish) and strict (full failure modes, strict design gate, Prosecutor Defender and mutation gate)](assets/how-it-works/06-profiles.excalidraw.svg)
 
+`--effort light|standard|thorough` (or `pipeline.effort`) sets how much a run does within that: how many fix
+rounds, whether critique and QA run per task or once, and a time limit. With neither set, the session picks a
+level and says why. [Effort in `/sdd:ship`](configuration.md#effort-in-sddship) has the table.
+
 Flags beat the profile for one run: `--explore` / `--no-explore` and `--mutate`. If a `fast`
 change turns out to need a design decision, the run stops and asks whether to rerun with
 `--profile standard`. The per-stage table is in the

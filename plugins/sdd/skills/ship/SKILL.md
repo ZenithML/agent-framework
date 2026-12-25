@@ -3,7 +3,7 @@ name: ship
 description: >
   Use when a code change should run the whole pipeline end to end without stopping at each stage
   — a feature, fix or refactor described in one sentence. Runs inline in this session, scaled by
-  risk with --profile fast, standard or strict: spec, plan, implement, critique, QA, exploratory
+  --effort light, standard or thorough and by risk with --profile: spec, plan, implement, critique, QA, exploratory
   QA, diff review and publish. Does not trigger when the caller names a single stage (use that
   stage's own skill) or when no change is described yet.
 ---
@@ -30,12 +30,12 @@ When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the ag
 `docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
 *Config and specs outside the repository*).
 
-**Usage:** `/sdd:ship <feature-description> [--profile fast|standard|strict] [--autonomous] [--explore | --no-explore] [--mutate]`
+**Usage:** `/sdd:ship <feature-description> [--profile fast|standard|strict] [--autonomous] [--explore | --no-explore] [--mutate] [--effort light|standard|thorough]`
 
 The primary entry point for all code changes. The full (`standard`) pipeline:
 
 ```
-spec → plan → gate-design → (implement → critique → qa) per task → [explore] → review-diff → publish
+spec → plan → gate-design → (implement → critique → qa) → [explore] → review-diff → publish
 ```
 
 The procedure for every run is `${CLAUDE_PLUGIN_ROOT}/standards/ship-runbook.md`. Read it in full before the
@@ -47,10 +47,24 @@ agent-anywhere); each one runs `/sdd:ship` for its own change.
 - **interactive** (default): human approval gate after the spec, before design begins
 - **autonomous** (`--autonomous`): no human gates; runs to completion
 
+## Effort: how much the run does
+
+The first command of a run is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py start`, as the runbook's **Effort**
+section says: with the user's flags, or with your own `--pick` and a one-line reason when they gave none.
+
+| Effort | Does | Time limit |
+|---|---|---|
+| `light` | the `fast` profile: change, tests, diff review, CI | 60 minutes |
+| `standard` | short spec and design with one critic round, one critique and QA pass for up to 3 tasks, exploratory QA when a UI or command changed | 180 minutes |
+| `thorough` | longer docs, critique and QA per task, exploratory QA, second-opinion review | 360 minutes |
+
+The script counts fix rounds and active minutes, not the session: ask it before every fix round, and at the
+time limit ask the user whether to go on. The PR shows what each stage cost.
+
 ## Profiles: scale the pipeline to the risk
 
-Resolve the profile: `--profile` when given, otherwise `pipeline.profile` from
-`.claude/sdd/config.json` (`$SDD_CONFIG` when set), otherwise `standard`. An unknown value stops the run and asks the user.
+The profile comes from `--profile`, otherwise from the effort and `pipeline.profile` in
+`.claude/sdd/config.json` (`$SDD_CONFIG` when set), otherwise it is `standard`; `effort.py start` prints it. No automatic pick goes below `pipeline.profile`. An unknown value stops the run and asks the user.
 Log `[Ship] Profile: <profile> (<flag | config | default>)`.
 
 | Profile | Runs | Use for |
@@ -64,7 +78,8 @@ with `gate-readiness.py`. Under `strict`, a `gate-readiness.py` exit 1 (an inert
 design decision (it touches an interface, data or auth), stop and ask the user whether to rerun
 with `--profile standard`; do not escalate silently.
 
-**Exploratory QA (`--explore`):** on in `standard` and `strict`, off in `fast`. The
+**Exploratory QA (`--explore`):** on in `standard` and `strict`, off in `fast`; `standard` effort
+runs it only when a UI or a command a person runs changed. The
 `qa-engineer` plays with the whole feature in the running app once, fixes the bugs it confirms
 (each with a regression test, reviewed by the critic) and lists UX friction in the PR. `--explore`
 or `--no-explore` overrides the profile for one run; `pipeline.explore` in `.claude/sdd/config.json`

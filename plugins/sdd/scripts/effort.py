@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""effort: how much one ship run does, with fix rounds and active minutes counted here.
+
+Harness-agnostic (python3 standard library only). The state is `.review/effort.json`.
+
+Usage:
+  effort.py start [--effort E] [--profile P] [--pick E --reason R] [--config PATH] [--new]
+  effort.py stage NAME            close the open stage and open NAME
+  effort.py spend LOOP [--key K]  ask for one more fix round of LOOP (K: the task id)
+  effort.py pause | resume        stop the clock while the run waits for the user
+  effort.py extend --minutes N    raise the time limit after the user agreed
+  effort.py tokens N [--stage S]  add tokens the host reported to a stage
+  effort.py finish                close the run
+  effort.py show | render         print the settings | the Cost section of the PR description
+
+  --effort and --profile are the user's flags. --pick is the session's own choice; it never goes
+  below pipeline.profile in the config, and a flag or pipeline.effort wins over it.
+
+Exit:  0 ok, 1 the loop's rounds are used up, 2 usage or setup problem, 3 the time limit is reached.
+       `stage` still opens the stage on exit 3; `spend` counts nothing on exit 1 or 3.
+"""
+import argparse
+import base64
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+LEVELS = {
+    "light": {"minutes": 60, "critique_scope": "off", "explore": "off", "second_opinion": False,
+              "doc_lines": None, "session_reasoning": "medium"},
+    "standard": {"minutes": 180, "critique_scope": "whole change up to 3 tasks, else per task",
+                 "explore": "when a UI or a command a person runs changed", "second_opinion": False,
+                 "doc_lines": 120, "session_reasoning": "high"},
+    "thorough": {"minutes": 360, "critique_scope": "per task", "explore": "on",
+                 "second_opinion": True, "doc_lines": None, "session_reasoning": "high"},
+}
+FITS = {"fast": ("light",), "standard": ("standard", "thorough"),
+        "strict": ("thorough", "standard")}  # the first one is the profile's default
+SAME = {"design-gate": 2, "test-gate": 2, "boundary-gate": 2, "readonly-gate": 1, "mutation-gate": 2,
+        "red-test": 2, "code-critic": 2, "review": 1, "ci": 3}
+CAPS = {"light": {**SAME, "spec-critic": 0, "design-critic": 0, "qa": 0},
+        "standard": {**SAME, "spec-critic": 1, "design-critic": 1, "qa": 2},
+        "thorough": {**SAME, "spec-critic": 2, "design-critic": 2, "qa": 3}}
+LOOP_STAGE = {"spec-critic": "spec", "design-critic": "plan", "design-gate": "plan",
+              "test-gate": "implement", "boundary-gate": "implement", "readonly-gate": "implement",
+              "mutation-gate": "implement", "red-test": "implement", "code-critic": "critique",
+              "qa": "qa", "review": "review", "ci": "publish"}
+STAGES = ("readiness", "spec", "plan", "implement", "critique", "qa", "explore", "proof", "review",
+          "refresh", "publish")
+STATE = ".review/effort.json"
+DEFAULT_CONFIG = ".claude/sdd/config.json"
+
+
+class UsageError(Exception):
+    """Bad arguments, config or state (exit 2)."""
+
+
+def now():
+    return time.time()
+
+
+# ---- resolving the level ----------------------------------------------------
+
+def load_pipeline(path):
+    """(pipeline.effort or None for auto, pipeline.profile or None) from the config."""
+    path = Path(path)
+    if not path.exists():
+        return None, None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise UsageError(f"config is not valid JSON: {path}")
+    pipeline = data.get("pipeline") if isinstance(data, dict) else None
+    pipeline = pipeline if isinstance(pipeline, dict) else {}
+    effort, profile = pipeline.get("effort", "auto"), pipeline.get("profile")
+    if effort != "auto" and effort not in tuple(LEVELS):
+        raise UsageError(f"pipeline.effort must be auto, light, standard or thorough, not {effort!r}")
+    if profile is not None and profile not in tuple(FITS):
+        raise UsageError(f"pipeline.profile must be fast, standard or strict, not {profile!r}")
+    return (None if effort == "auto" else effort), profile
+
+
+def resolve(effort, profile, pick, cfg_effort, cfg_profile):
+    """(effort, profile, source, note). Flags win over the config, the config over the pick."""
+    if profile:
+        if effort and effort not in FITS[profile]:
+            raise UsageError(f"--effort {effort} does not fit --profile {profile}")
+        if effort:
+            return effort, profile, "flag", None
+        level = cfg_effort if cfg_effort in FITS[profile] else FITS[profile][0]
+        return level, profile, "flag", None
+    chosen, source = (effort, "flag") if effort else (cfg_effort, "config")
+    if chosen:
+        if chosen == "light" and cfg_profile == "strict":
+            raise UsageError("effort light does not fit pipeline.profile strict; "
+                             "pass --profile fast to lower the risk profile for this run")
+        if chosen == "light":
+            return chosen, "fast", source, None
+        return chosen, "strict" if cfg_profile == "strict" else "standard", source, None
+    floor = FITS[cfg_profile][0] if cfg_profile else None
+    if pick:
+        order = list(LEVELS)
+        if floor and order.index(pick) < order.index(floor):
+            return floor, cfg_profile, "picked", f"raised from {pick} by pipeline.profile {cfg_profile}"
+        if pick == "light":
+            return pick, "fast", "picked", None
+        return pick, "strict" if cfg_profile == "strict" else "standard", "picked", None
+    return floor or "standard", cfg_profile or "standard", "config" if floor else "default", None
+
+
+# ---- state ------------------------------------------------------------------
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def well_formed(s):
+    return (isinstance(s, dict) and s.get("version") == 1
+            and s.get("effort") in tuple(LEVELS) and s.get("profile") in tuple(FITS)
+            and all(is_number(s.get(k)) for k in ("minutes", "active", "waited", "ticked_at"))
+            and isinstance(s.get("paused"), bool) and isinstance(s.get("finished"), bool)
+            and (s.get("stage") is None or s.get("stage") in STAGES)
+            and isinstance(s.get("rounds"), dict)
+            and all(isinstance(v, int) for v in s["rounds"].values())
+            and isinstance(s.get("stages"), dict)
+            and all(k in STAGES and isinstance(v, dict) and is_number(v.get("seconds"))
+                    and (v.get("tokens") is None or is_number(v["tokens"]))
+                    for k, v in s["stages"].items()))
+
+
+def load(path):
+    if not path.exists():
+        raise UsageError(f"no run recorded at {path}: run `effort.py start` first")
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise UsageError(f"not valid JSON: {path}")
+    if not well_formed(state):
+        raise UsageError(f"not a version 1 effort state: {path}")
+    return state
+
+
+def save(path, state):
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        ignore = path.parent / ".gitignore"
+        text = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+        if "*" not in [line.strip() for line in text.splitlines()]:
+            ignore.write_text(text + ("\n" if text and not text.endswith("\n") else "") + "*\n",
+                              encoding="utf-8")
+        tmp = path.parent / f".effort-{os.getpid()}.tmp"
+        tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise UsageError(f"cannot write {path}: {exc}")
+
+
+def tick(state):
+    """Add the time since the last call to the open stage, or to the waiting time when paused."""
+    if state["finished"]:
+        return
+    current = now()
+    gap = max(0.0, current - state["ticked_at"])  # a clock set back must not remove time
+    state["ticked_at"] = current
+    if state["paused"]:
+        state["waited"] += gap
+        return
+    state["active"] += gap
+    if state["stage"]:
+        state["stages"][state["stage"]]["seconds"] += gap
+
+
+def open_run(path):
+    state = load(path)
+    if state["finished"]:
+        raise UsageError("this run is finished: run `effort.py start` for a new one")
+    tick(state)
+    return state
+
+
+def over_time(state):
+    return state["active"] >= state["minutes"] * 60
+
+
+def time_line(state):
+    return f"{round(state['active'] / 60)} of {round(state['minutes'])} minutes used"
+
+
+def settings(state):
+    level = LEVELS[state["effort"]]
+    strict = state["profile"] == "strict"
+    return {"effort": state["effort"], "profile": state["profile"], "source": state["source"],
+            "reason": state["reason"], "minutes": state["minutes"],
+            "critique_scope": "per task" if strict else level["critique_scope"],
+            "explore": level["explore"], "second_opinion": level["second_opinion"] or strict,
+            "doc_lines": level["doc_lines"], "session_reasoning": level["session_reasoning"],
+            "rounds": CAPS[state["effort"]]}
+
+
+# ---- commands ---------------------------------------------------------------
+
+def cmd_start(args):
+    path = Path(args.state)
+    if path.exists() and not args.new and not load(path)["finished"]:
+        raise UsageError("a run is already open: carry on with it, or pass --new to start over")
+    effort, profile, source, note = resolve(args.effort, args.profile, args.pick,
+                                            *load_pipeline(args.config))
+    reason = "; ".join(r for r in ((args.reason or "").strip(), note) if r) or None
+    current = now()
+    state = {"version": 1, "effort": effort, "profile": profile, "source": source, "reason": reason,
+             "minutes": LEVELS[effort]["minutes"], "active": 0.0, "waited": 0.0, "ticked_at": current,
+             "paused": False, "finished": False, "stage": None, "stages": {}, "rounds": {}}
+    save(path, state)
+    because = f": {reason}" if reason else ""
+    print(f"[Ship] Effort: {effort}, profile {profile} ({source}){because}")
+    print(json.dumps(settings(state), indent=2))
+    return 0
+
+
+def cmd_stage(args):
+    path = Path(args.state)
+    state = open_run(path)
+    state["stage"], state["paused"] = args.name, False
+    state["stages"].setdefault(args.name, {"seconds": 0.0, "tokens": None})
+    save(path, state)
+    print(f"{args.name}: {time_line(state)}")
+    if over_time(state):
+        print("TIME: the time limit is reached")
+        return 3
+    return 0
+
+
+def cmd_spend(args):
+    path = Path(args.state)
+    state = open_run(path)
+    key = f"{args.loop}:{args.key}" if args.key else args.loop
+    used, cap = state["rounds"].get(key, 0), CAPS[state["effort"]][args.loop]
+    code = 1 if used >= cap else 3 if over_time(state) else 0
+    if code == 0:
+        state["rounds"][key] = used + 1
+    save(path, state)
+    print({0: f"OK: {key} round {used + 1} of {cap}",
+           1: f"CAP: {key} has used its {cap} round(s) at effort {state['effort']}",
+           3: f"TIME: no more fix rounds, {time_line(state)}"}[code])
+    return code
+
+
+def cmd_pause(args):
+    path = Path(args.state)
+    state = open_run(path)
+    state["paused"] = args.cmd == "pause"
+    save(path, state)
+    print(f"{args.cmd}d: {time_line(state)}")
+    return 0
+
+
+def cmd_extend(args):
+    path = Path(args.state)
+    state = open_run(path)
+    state["minutes"] += args.minutes
+    save(path, state)
+    print(f"extended: {time_line(state)}")
+    return 0
+
+
+def cmd_tokens(args):
+    path = Path(args.state)
+    state = open_run(path)
+    name = args.stage or state["stage"]
+    if name is None:
+        raise UsageError("no stage is open: pass --stage")
+    row = state["stages"].setdefault(name, {"seconds": 0.0, "tokens": None})
+    row["tokens"] = (row["tokens"] or 0) + args.count
+    save(path, state)
+    print(f"{name}: {row['tokens']} tokens")
+    return 0
+
+
+def cmd_finish(args):
+    path = Path(args.state)
+    state = open_run(path)
+    state["finished"] = True
+    save(path, state)
+    print(f"finished: {time_line(state)}")
+    return 0
+
+
+def cmd_show(args):
+    print(json.dumps(settings(load(Path(args.state))), indent=2))
+    return 0
+
+
+def render_text(state):
+    rounds = {}
+    for key, count in state["rounds"].items():
+        stage = LOOP_STAGE.get(key.split(":", 1)[0])
+        rounds[stage] = rounds.get(stage, 0) + count
+    names = [s for s in STAGES if s in state["stages"] or s in rounds]
+    waited = round(state["waited"] / 60)
+    lines = ["### Cost", "",
+             f"Effort `{state['effort']}`, profile `{state['profile']}`: {time_line(state)}"
+             + (f", plus {waited} waiting for the user." if waited else "."), "",
+             "| Stage | Minutes | Fix rounds | Tokens |", "|---|---|---|---|"]
+    rows = []
+    for name in names:
+        row = state["stages"].get(name, {"seconds": 0.0, "tokens": None})
+        minutes, tokens = round(row["seconds"] / 60, 1), row["tokens"]
+        rows.append({"s": name, "m": minutes, "r": rounds.get(name, 0), "k": tokens})
+        lines.append(f"| {name} | {minutes} | {rounds.get(name, 0)} "
+                     f"| {'not reported' if tokens is None else format(tokens, ',')} |")
+    payload = {"v": 1, "effort": state["effort"], "profile": state["profile"],
+               "limit": state["minutes"], "active": round(state["active"] / 60, 1),
+               "waited": round(state["waited"] / 60, 1), "stages": rows}
+    encoded = base64.b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+    return "\n".join([*lines, f"<!-- sdd-cost:v1:{encoded} -->"]) + "\n"
+
+
+def cmd_render(args):
+    path = Path(args.state)
+    if path.exists():
+        state = load(path)
+        tick(state)  # in memory only: count the stage that is still open
+        sys.stdout.write(render_text(state))
+    return 0
+
+
+# ---- CLI --------------------------------------------------------------------
+
+def positive(text):
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be above zero")
+    return value
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="effort.py", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--state", default=STATE, help=f"state file (default: {STATE})")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("start", help="resolve the level and start the clock")
+    p.add_argument("--effort", choices=tuple(LEVELS))
+    p.add_argument("--profile", choices=tuple(FITS))
+    p.add_argument("--pick", choices=tuple(LEVELS))
+    p.add_argument("--reason")
+    p.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG)
+    p.add_argument("--new", action="store_true", help="drop a run that is still open")
+    p.set_defaults(func=cmd_start)
+    p = sub.add_parser("stage", help="open a stage")
+    p.add_argument("name", choices=STAGES)
+    p.set_defaults(func=cmd_stage)
+    p = sub.add_parser("spend", help="ask for one more fix round")
+    p.add_argument("loop", choices=sorted(LOOP_STAGE))
+    p.add_argument("--key", help="the task id, for loops that run per task")
+    p.set_defaults(func=cmd_spend)
+    for name in ("pause", "resume"):
+        sub.add_parser(name).set_defaults(func=cmd_pause)
+    p = sub.add_parser("extend", help="raise the time limit")
+    p.add_argument("--minutes", type=positive, required=True)
+    p.set_defaults(func=cmd_extend)
+    p = sub.add_parser("tokens", help="add tokens to a stage")
+    p.add_argument("count", type=positive)
+    p.add_argument("--stage", choices=STAGES)
+    p.set_defaults(func=cmd_tokens)
+    for name, func in (("finish", cmd_finish), ("show", cmd_show), ("render", cmd_render)):
+        sub.add_parser(name).set_defaults(func=func)
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except UsageError as exc:
+        print(f"effort: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

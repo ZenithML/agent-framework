@@ -174,6 +174,7 @@ by instruction. See the verifier seal in [harness.md](harness.md) for why, and f
 residual hole. On FAIL, gives behavioural feedback to the executor (max 3 cycles).
 
 ### Stage 4b — Explore (on by default; `--no-explore` opts out)
+At `standard` effort it runs only when the change affects a UI or a command a person runs.
 Runs by default on `/sdd:ship` (`"pipeline": {"explore": true}` in `config.schema.json`), or when
 `/sdd:ship --explore` is passed; pass `--no-explore` to skip it for one run, or set
 `"pipeline": {"explore": false}` in `.claude/sdd/config.json` to turn it off by default for a repo.

@@ -120,6 +120,17 @@
           "default": false,
           "description": "Run the Stage 3 Mutation Testing Gate (commands.mutate on the files changed since the base branch) after unit tests pass, on ship runs. Off by default except under the strict profile, which turns it on; the ship flag --mutate enables it for one run. The gate is skipped, with a warning, when commands.mutate is not configured."
         },
+        "effort": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "light",
+            "standard",
+            "thorough"
+          ],
+          "default": "auto",
+          "description": "How much a ship run does: number of critic, QA and fix rounds, exploratory QA, second-opinion review and a limit on active minutes (light 60, standard 180, thorough 360). auto (default): the session picks a level for each change, says why, and never goes below pipeline.profile. light runs the fast profile. The ship flag --effort overrides it for one run."
+        },
         "profile": {
           "type": "string",
           "enum": [

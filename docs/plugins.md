@@ -102,6 +102,8 @@ single standard-library files:
   the test count. `listed` fails for a test file missing from `test.suiteList`. `known` validates
   `.claude/sdd/known-failures.json` and tolerates only named, unexpired failures. `readonly` fails
   when the Prosecutor's tests changed after their commit, including skip markers added to them.
+- `effort.py` sets how much a ship run does (`start`), counts fix rounds and active minutes (`spend`,
+  `stage`), and renders the cost per stage (`render`).
 - `ledger.py` records each stage's result with the commit it ran on (`record`), renders the
   Verification section of the PR body (`render`), and checks the latest result per stage against
   the profile in CI (`check`). The record lives in `.review/ledger.json`, which is not committed.
