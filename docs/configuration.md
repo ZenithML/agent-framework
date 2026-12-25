@@ -73,7 +73,7 @@ See [Short-lived files stay out of git](installation.md#short-lived-files-stay-o
 
 ### Exploratory QA in `/sdd:ship`
 
-On by default. Every `/sdd:ship` run ends with an exploratory QA pass by the
+On by default (at `standard` effort, only when a UI or a command changed). A `/sdd:ship` run ends with an exploratory QA pass by the
 `qa-engineer` (bugs fixed test-first, friction listed in the PR). To turn it off by default for a repo, set:
 
 ```json
@@ -81,6 +81,29 @@ On by default. Every `/sdd:ship` run ends with an exploratory QA pass by the
 ```
 
 `/sdd:ship --explore` or `--no-explore` overrides the setting for one run.
+
+### Effort in `/sdd:ship`
+
+One setting for how much a run does:
+
+| Effort | Runs | Time limit |
+|---|---|---|
+| `light` | the `fast` profile: change, tests, diff review, CI | 60 minutes |
+| `standard` | short spec and design with one critic round, one critique and QA pass for up to 3 tasks, exploratory QA when a UI or a command changed | 180 minutes |
+| `thorough` | longer docs, critique and QA per task, exploratory QA, a second reviewer | 360 minutes |
+
+```json
+"pipeline": { "effort": "standard" }
+```
+
+With `auto` (the default) the session picks a level for each change and says why.
+`/sdd:ship --effort light|standard|thorough` sets it for one run. An automatic pick stays within
+`pipeline.profile`, and `light` is refused when that is `strict`.
+
+`effort.py` counts fix rounds and active minutes, so a run cannot argue its way past them. Time spent
+waiting for you does not count. At the limit the run asks whether to go on; with `--autonomous` it finishes
+the required stages without more fix rounds. The pull request gets a Cost table with minutes, fix rounds and,
+when the host reports them, tokens per stage.
 
 ### Pipeline profile in `/sdd:ship`
 

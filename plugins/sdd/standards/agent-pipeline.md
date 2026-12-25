@@ -167,7 +167,7 @@ Under `standard` one executor does both, in two commits. In both profiles `gate-
 Opt-in via `pipeline.mutate` or `--mutate`, and requires `commands.mutate` (`<MUTATE_CMD>`). Once unit tests pass, mutation testing runs on the files in `git diff <base>..HEAD` only. Each surviving mutant is fed to the executor (`mode: kill-mutant`) to write a failing test that kills it, for at most 2 cycles, before Code Critique starts. Provably equivalent mutants are recorded and excluded.
 
 ### Code Critique
-After each task, the critic checks design adherence (no unspecced keys/modules/components), test quality (behaviour-focused, covers design scenarios), mutant inversion (an existing test fails if a changed branch is inverted or a return nullified), and code quality. On REVISE the orchestrator routes back to the executor (max 2 cycles).
+After each task, or once over the whole change at `standard` effort with 3 tasks or fewer, the critic checks design adherence (no unspecced keys/modules/components), test quality (behaviour-focused, covers design scenarios), mutant inversion (an existing test fails if a changed branch is inverted or a return nullified), and code quality. On REVISE the orchestrator routes back to the executor (max 2 cycles).
 
 ### Stage 4: QA
 Tests observable behaviour against `design.md` QA Scenarios. **Never reads source code** — and
@@ -176,6 +176,7 @@ read source, so that part of the rule is an instruction and is not enforced. See
 in [harness.md](harness.md) for why. On FAIL, gives behavioural feedback to the executor (max 3 cycles).
 
 ### Stage 4b — Explore (on by default; `--no-explore` opts out)
+At `standard` effort it runs only when the change affects a UI or a command a person runs.
 Runs by default on `/sdd:ship` (`"pipeline": {"explore": true}` in `config.schema.json`), or when
 `/sdd:ship --explore` is passed; pass `--no-explore` to skip it for one run, or set
 `"pipeline": {"explore": false}` in `.claude/sdd/config.json` to turn it off by default for a repo.

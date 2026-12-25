@@ -119,6 +119,9 @@ no PR.
 
 ## Step 5: Build through the ship pipeline
 
+First run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py start --profile <profile>` (the runbook's Effort
+section); code critique and QA stay per task here at every effort, because the criteria differ by label.
+
 Follow `${CLAUDE_PLUGIN_ROOT}/standards/ship-runbook.md` from Stage 1 with the domain
 `productionize-<slug>`, the profile from `--profile`, `--autonomous` when given, and the approved
 gaps plus the readiness report as the feature input. The runbook applies unchanged, with these

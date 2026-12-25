@@ -79,6 +79,9 @@ with no `<STANDARDS_DIR>` folder, or no Stage rules in it, adds no rules: carry 
 
 Read `${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md` and `${CLAUDE_PLUGIN_ROOT}/templates/docs/requirements.md` for the canonical structure, then create or update `docs/specs/<domain>/requirements.md`.
 
+At `standard` effort aim for 120 lines or fewer, the same for design.md: cut background and repetition, never an
+acceptance criterion or a failure mode.
+
 **Completeness checks:**
 - Every goal is independently testable
 - Every user story has Given/When/Then acceptance criteria
@@ -92,7 +95,7 @@ Spawn the `critic` agent with:
 - `context`: `"requirements"`
 - Contents of requirements.md
 
-On REVISE: apply feedback and re-spawn critic. Max 2 revision cycles.
+On REVISE: apply feedback and re-spawn critic. Max 2 revision cycles; in a ship run, ask `effort.py spend spec-critic` before each (see the runbook's Effort section).
 On PASS: continue.
 
 ### 4. Human approval gate (interactive mode only)
@@ -126,7 +129,7 @@ Spawn the `critic` agent with:
 - Contents of requirements.md
 - Contents of design.md
 
-On REVISE: apply feedback and re-spawn critic. Max 2 revision cycles.
+On REVISE: apply feedback and re-spawn critic. Max 2 revision cycles; in a ship run, ask `effort.py spend design-critic` before each (see the runbook's Effort section).
 On PASS: continue.
 
 ### 7. Write tasks.md

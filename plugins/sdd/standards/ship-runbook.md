@@ -92,7 +92,7 @@ always a separate agent, except Stage 4c, which runs the read-only `/sdd:review-
 
 ## Profiles
 
-The ship skill resolves the profile (`--profile`, then `pipeline.profile`, then `standard`). It
+`effort.py start` resolves the profile together with the effort (see [Effort](#effort)). The profile
 scales the pipeline to the risk of the change. A stage marked `-` is skipped and logged as
 `[Orchestrator] <stage>: skipped (profile <name>)`.
 
@@ -107,9 +107,9 @@ scales the pipeline to the risk of the change. A stage marked `-` is skipped and
 | Readonly gate | - | after each code commit of a task | after each Defender and kill-mutant commit |
 | Boundary Gate | when `boundaries` is set, after `<TEST_CMD>` | when `boundaries` is set, after each task's tests | when `boundaries` is set, after each task's tests |
 | Mutation Gate | - | only with `--mutate` | yes, when `commands.mutate` is set |
-| Code Critique | - | yes | yes |
-| 4 QA (tester) | - | yes | yes |
-| 4b Explore | only with `--explore` | yes | yes |
+| Code Critique | - | yes, scope set by the effort | per task |
+| 4 QA (tester) | - | yes, scope set by the effort | per task |
+| 4b Explore | only with `--explore` | yes, unless the effort skips it | yes, unless the effort skips it |
 | Proof Gate | only with `--explore`, no `--design` | yes | yes |
 | 4c Review | yes | yes | yes |
 | 5 Publish + CI | yes | yes | yes |
@@ -123,7 +123,76 @@ design decision, stop and ask the user to rerun with `--profile standard`.
 
 Explicit flags win over the profile: `--explore` / `--no-explore` for Stage 4b and `--mutate` for
 the Mutation Gate. `pipeline.explore` and `pipeline.mutate` in config set a repo default that the
-profile does not override.
+profile and the effort do not override.
+
+---
+
+## Effort
+
+Effort sets how much the run does; the profile sets which risk controls it has. `effort.py` holds the
+levels, counts fix rounds and time, and records what each stage cost. All commands are
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py <command>`, from the repo root.
+
+| | `light` | `standard` | `thorough` |
+|---|---|---|---|
+| Profile | `fast` | `standard` | `standard` |
+| Active minutes | 60 | 180 | 360 |
+| Code Critique and Stage 4 QA | - | once over the whole change when tasks.md has 3 tasks or fewer, else per task | per task |
+| Stage 4b Explore | - | only when the change affects a UI or a command a person runs | on |
+| Second opinion in Stage 4c | - | - | on |
+| Length to aim for, requirements.md and design.md | - | 120 lines each | no limit |
+
+Under `strict` critique and QA are always per task and the second opinion is on, at either effort.
+
+**Start.** The first command of every run:
+
+- The user gave `--effort` or `--profile`: `effort.py start` with those flags.
+- Neither was given: pick a level from the change description and pass it with one line of reason,
+  `effort.py start --pick <level> --reason "<why>"`. Pick `light` for a small fix, UI tweak or docs with no
+  design decision, `standard` for an ordinary feature, `thorough` for a change across several domains or one
+  that is hard to undo. `pipeline.effort` in the config wins over the pick.
+
+Show the user the `[Ship] Effort:` line it prints; they can answer with another level
+(`effort.py start --change --effort <level>`, which keeps the time and rounds already used). Use the
+profile it prints for the rest of the run. Exit 2 with "a run is already open" means this run's state survived
+a lost context when the branch it names is this run's: read it with `effort.py show` and carry on. When it names
+another change, that run was abandoned: use `--new`.
+When the printed `session_reasoning` differs from this session's setting, say so once: only the user or the host can change it.
+
+**Stages.** Run `effort.py stage <name>` when a stage starts; it closes the one before. Names: `readiness`,
+`spec`, `plan`, `implement`, `critique`, `qa`, `explore`, `proof`, `review`, `refresh`, `publish`. When the
+host reports the tokens an agent used, add them with `effort.py tokens <count>`.
+
+**Fix rounds.** Before every fix round, ask for it: `effort.py spend <loop>`, with `--key <task number>` in the loops
+marked per task below (leave it out when one pass covers the whole change). Exit 0 allows the round. Exit 1 means the cap is used: do what the stage says for a spent
+budget. The script decides; the cycle numbers written in the stages below are the `thorough` caps.
+
+| Loop | Ask before |
+|---|---|
+| `spec-critic`, `design-critic` | revising requirements.md or design.md after a critic REVISE |
+| `design-gate` | revising design.md after `gate-design.py` fails |
+| `test-gate`, `boundary-gate`, `readonly-gate`, `mutation-gate` (per task) | sending that gate's failure to the executor |
+| `red-test` (per task) | sending a red `<TEST_CMD>` to the executor |
+| `code-critic` (per task) | sending a code critic REVISE to the executor |
+| `qa` (per task) | sending a tester FAIL to the executor |
+| `review` | the fixes between pass 1 and pass 2 of Stage 4c |
+| `pre-pr` | a fix round in create-pr Step 2d |
+| `ci` | a code fix after CI fails |
+
+When `spec-critic` or `design-critic` has no round left and the critic still says REVISE, apply that feedback
+without another review, list its points at the Spec gate and in the PR's Review notes, and go on.
+
+**Time.** Run `effort.py pause` before waiting for the user (the Spec gate, an escalation, any question) and
+`effort.py resume` when they answer. Exit 3 from `stage` or `spend` means the time limit is reached:
+
+- Interactive: pause, tell the user what is done and what is left, and ask whether to go on. On yes, run
+  `effort.py resume` and `effort.py extend --minutes <n>`. On no, run `effort.py finish`, stop there and leave the branch as it is.
+- Autonomous: skip Stage 4b when it has not run (reason `time limit`), give no more fix rounds, and finish the
+  required stages. One that is still failing is an escalation. Never skip a required gate for time.
+
+**End.** Run `effort.py finish` after CI passes, or when the run is abandoned. `effort.py render` prints the
+Cost section for the PR description. After `finish`, replace that section in the open PR once, so it includes the
+publish stage.
 
 ---
 
@@ -375,9 +444,12 @@ and record the warning in the run notes.
 
 ---
 
-## Code Critique (after each implement task)
+## Code Critique (after the implement tasks)
 
 Skipped under `fast`.
+
+Under `standard` effort with 3 tasks or fewer (never under `strict`), run this once, after the last task,
+and pass the changed files of the whole change and the readonly `NOTE:` lines of every task. Otherwise run it after each task.
 
 Spawn `critic` agent with:
 - `context`: `"code"`
@@ -407,11 +479,12 @@ Spawn `critic` agent with:
 
 ## Stage 4: QA
 
-Skipped under `fast`. After code critique passes, spawn `tester` agent with **only**:
-- Domain name + task ID
+Skipped under `fast`. After code critique passes, spawn `tester` agent. When Code Critique ran once over the
+whole change, spawn one tester with every QA scenario. Pass **only**:
+- Domain name + task ID (no task ID for the whole change)
 - QA Scenarios section of design.md
 - Acceptance Criteria section of requirements.md
-- The specific QA scenario to test
+- The specific QA scenario to test (all of them for the whole change)
 - `verify.cli` from `.claude/sdd/config.json`, when set: the command only, never the feature map.
   The tester starts and drives the app with it.
 
@@ -442,8 +515,9 @@ Do NOT pass: code, diffs, executor reasoning, source file paths.
 
 ## Stage 4b: Explore (optional)
 
-Exploratory QA is on under `standard` and `strict` and off under `fast`; `--explore` and
-`--no-explore` override the profile for one run, and `pipeline.explore` sets the repo default. Skip
+Exploratory QA is off at `light` effort, on at `thorough`, and at `standard` on only when the change affects a
+UI or a command a person runs (otherwise the skip reason is `effort standard, no UI or command changed`).
+`--explore` and `--no-explore` override that for one run, and `pipeline.explore` sets the repo default. Skip
 this stage when explore is off; log `[Orchestrator] Explore: off` and go to the Proof Gate. When explore
 is on but the change has nothing to run (docs, config or harness only), skip it too, go to the Proof Gate, and keep the
 line `Exploratory QA skipped: <reason>` for the publisher. Under `fast`, Stage 4c comes next. The Proof Gate needs Stage 4b to have run.
@@ -542,7 +616,7 @@ most two passes, and `${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py` enforces the
 because review-diff reads the committed change.
 
 1. **Pass 1.** Run `/sdd:review-diff` (read-only; it writes `.review/findings.json`). Under `strict`, run
-   `/sdd:review-diff --second-opinion` instead: the skill then runs a second reviewer after its own pass and
+   `/sdd:review-diff --second-opinion` instead (at `thorough` effort too): the skill then runs a second reviewer after its own pass and
    records `review-second` (`ledger.py record --stage review-second`) as ran or skipped with the printed
    reason, or as failed on exit 2. The second opinion runs on the audit pass only, never on pass 2. Then:
    ```
@@ -606,7 +680,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/agents/publisher.md` yourself with the inputs belo
   domain-doc steps and draft the description from the change description and the commits
 - When explore was on: the Stage 4b report, or its `Exploratory QA skipped: <reason>` line,
   for an "Exploratory QA" section of the PR description
-- The Stage 0 readiness `--md` table, for the Verification section (create-pr renders the ledger there)
+- The Stage 0 readiness `--md` table, for the Verification section (create-pr renders the ledger and the cost there)
 - The Stage 4c summary and non-blocking findings, for the "Review notes" section
 - create-pr reuses the Stage 4c findings (the `/prepare-docs` checkpoint commit only touches documentation) and runs the checks once at the final HEAD (its Step 2)
 
@@ -649,8 +723,8 @@ commit it attests, never on a dirty tree. The step that runs a gate records it:
 | Boundary Gate | `ledger.py record --stage boundaries` |
 | Readonly gate (standard, strict) | `ledger.py record --stage tests-readonly` |
 | Mutation Gate | `ledger.py record --stage mutation` |
-| Code Critique, per task | `ledger.py record --stage critique` |
-| Stage 4 QA, per task | `ledger.py record --stage qa` |
+| Code Critique, per task or once for the whole change | `ledger.py record --stage critique` |
+| Stage 4 QA, per task or once for the whole change | `ledger.py record --stage qa` |
 | Stage 4b Explore | `ledger.py record --stage explore` |
 | Proof Gate | `ledger.py record --stage proof` |
 | Stage 4c review, after each `gate-review.py` run | `ledger.py record --stage review` |
@@ -673,6 +747,9 @@ stage as `--status failed --exit 2 --reason "<message>"` when a record makes sen
 the same ledger with `ledger.py check`.
 
 ## State Machine
+
+The cycle numbers are the `thorough` caps; `effort.py spend` decides whether a round is left (see [Effort](#effort)).
+With one critique and QA pass over the whole change, IMPLEMENTATION runs for every task first.
 
 ```
 READINESS        → exit 0 → SPEC (fast: IMPLEMENTATION)
