@@ -361,7 +361,11 @@ def cmd_retro_skills(args):
                 print(f"error: {option} {folder}: not a folder")
                 return EXIT_UNREADABLE
     try:
-        rows, log_files = skilluse.count(args.logs, skilluse.skill_names(args.skills), start, now)
+        names = skilluse.skill_names(args.skills)
+        if not names:  # an empty table would read as "no skill is unused"
+            print(f"error: --skills {args.skills}: no <name>/SKILL.md folders")
+            return EXIT_UNREADABLE
+        rows, log_files = skilluse.count(args.logs, names, start, now)
     except OSError as exc:
         print(f"error: {exc.filename}: {exc.strerror or exc}")
         return EXIT_UNREADABLE

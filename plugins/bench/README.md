@@ -462,6 +462,7 @@ The JSON has `schema`, `since`, `now`, `log_files` (the number of log files read
 of `name`, `uses` and `sessions`.
 
 Errors: `error: --logs <folder>: not a folder`, `error: --skills <folder>: not a folder`,
+`error: --skills <folder>: no <name>/SKILL.md folders`,
 `error: no session logs (*.jsonl) under <folders>` when no log file can be read under the `--logs`
 folders (nothing is written, since zeros would read as unused skills), an invalid `SDD_BENCH_NOW`, or
 an output that cannot be written. Exit codes: 0 when the counts are printed, 2 otherwise.
