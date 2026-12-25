@@ -226,6 +226,11 @@ lets a person approve, reject and edit each prompt. `sdd-bench curate` then keep
 that `validate` found valid. Neither command makes a network request; see the org dataset section of the
 README.
 
+From 0.4.0, `sdd-bench retro gates` reports, over the merged pull requests of several repositories, what
+each gate of `/sdd:ship` cost and found, and `sdd-bench retro skills` counts skill uses in session logs.
+The `/bench:harness-review` skill turns those numbers into ranked actions (fix, keep, scale, cut, watch)
+with evidence and follows up earlier ones. It changes nothing in the harness.
+
 ```
 plugins/bench/
   .claude-plugin/plugin.json   — plugin manifest
@@ -235,6 +240,9 @@ plugins/bench/
                                   prsfmt (prs@1 file), ledger_group, ghcollect (gh api), followups (escapes.py
                                   and reverts), retro (report rows and Markdown/JSON); mine.py (candidate tasks),
                                   prompt.py (drafted prompts), testfiles.py (test and doc files), gitrepo.py
-                                  (read-only git), review.py (the review sheet), curate.py (the final task file)
+                                  (read-only git), review.py (the review sheet), curate.py (the final task file);
+                                  records.py (ledger and cost lines), gates.py (numbers and signals per
+                                  gate), skilluse.py (skill uses in logs)
   scripts/adapters/             — jsonl, swebench, featbench (one module per format)
+  skills/harness-review/        — /bench:harness-review: SKILL.md and its evaluations
 ```

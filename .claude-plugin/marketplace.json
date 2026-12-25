@@ -85,8 +85,8 @@
     {
       "name": "bench",
       "source": "./plugins/bench",
-      "description": "Benchmark coding agents on your own datasets and public ones: a sdd-bench/task@1 task format, adapters that convert SWE-bench-schema and FeatBench data, a validate step that checks each task's hidden tests fail before and pass after its reference patch, a retro report over merged pull requests grouped by run-ledger profile, and mining of merged pull requests into candidate tasks, reviewed in a sheet and curated into an organization dataset.",
-      "version": "0.3.0",
+      "description": "Benchmark coding agents on your own datasets and public ones: a sdd-bench/task@1 task format, adapters that convert SWE-bench-schema and FeatBench data, a validate step that checks each task's hidden tests fail before and pass after its reference patch, a retro report over merged pull requests grouped by run-ledger profile, and mining of merged pull requests into candidate tasks, reviewed in a sheet and curated into an organization dataset. Also measures what each ship gate cost and found, and a harness-review skill turns that into proposed actions.",
+      "version": "0.4.0",
       "author": {
         "name": "zenithml"
       },

@@ -31,7 +31,8 @@
     "productionize",
     "migrate",
     "codify",
-    "verify-kit"
+    "verify-kit",
+    "harness-review"
   ],
   "_evals_required": "Skills required to ship evaluations/baseline-evals.json with three real scenarios. Same ratchet.",
   "evals_required": [
@@ -44,7 +45,8 @@
     "codify",
     "verify-kit",
     "ship",
-    "review-diff"
+    "review-diff",
+    "harness-review"
   ],
   "_skill_max_lines": "Line ceiling for every SKILL.md (skill_size.py; 500 per the Agent Skills guidance). skill_size_allowances records skills that were already over it when the gate landed; an allowance may only shrink and is deleted once the skill fits.",
   "skill_max_lines": 500,
@@ -70,6 +72,7 @@
   "_script_refs_project_side": "Script paths named in skills that exist only in the consuming project, so script_refs does not look for them here.",
   "script_refs_project_side": [
     "scripts/make-character-models.ts",
-    ".claude/scripts/proof.py"
+    ".claude/scripts/proof.py",
+    ".claude/scripts/escapes.py"
   ]
 }

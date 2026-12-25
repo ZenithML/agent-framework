@@ -516,6 +516,15 @@ four commands, before any file is read or request made: it prints
 `error: SDD_BENCH_NOW: must be an ISO 8601 date-time with seconds and an offset: <value>` and exits 2.
 Set it in tests to make the output the same every run.
 
+## The harness-review skill
+
+`/bench:harness-review [--config <path>] [--report-only]` runs `retro collect`, `gates` and `skills` over the
+repositories named in `harness-review/config.json`, sorts the later fixes, and writes a report with
+ranked actions into a results folder, for example every two weeks. Each action has its evidence, the
+harness file, the risk and how to undo it. The next review shows whether an approved action helped.
+It never changes the harness: an approved action becomes a change description for `/sdd:ship`.
+The settings file and the steps are in [the skill](skills/harness-review/SKILL.md).
+
 ## Org dataset: mine and curate
 
 `mine` turns your organization's merged pull requests into candidate tasks, so the benchmark has
