@@ -58,13 +58,17 @@ def _timestamp(value):
 
 
 def count(folders, names, start, end):
-    """[{name, uses, sessions}] for every name, from the **/*.jsonl files under `folders`."""
+    """([{name, uses, sessions}] for every name, the number of files read), from the **/*.jsonl files
+    under `folders`."""
     uses = dict.fromkeys(names, 0)
     sessions = {name: set() for name in names}
-    paths = sorted({path for folder in folders for path in Path(folder).rglob("*.jsonl")})
+    paths = sorted({path for folder in folders for path in Path(folder).rglob("*.jsonl")
+                    if path.is_file()})
+    read = 0
     for path in paths:
         try:
             with open(path, encoding="utf-8", errors="replace") as handle:
+                read += 1
                 for text in handle:
                     try:
                         line = json.loads(text)
@@ -84,4 +88,5 @@ def count(folders, names, start, end):
                             sessions[name].add(session)
         except OSError:
             continue  # a log that cannot be opened is skipped, like a bad line
-    return [{"name": name, "uses": uses[name], "sessions": len(sessions[name])} for name in names]
+    rows = [{"name": name, "uses": uses[name], "sessions": len(sessions[name])} for name in names]
+    return rows, read

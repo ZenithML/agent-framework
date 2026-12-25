@@ -407,8 +407,9 @@ With no ship runs in the rolling window there are no signals.
 Errors, all `error: ...` with exit 2 and no report written: a file that cannot be read or is not valid
 `sdd-bench/prs@1` (the texts of `report`); `two files for the repository <owner/name>`;
 `--clone <owner/name>: no file is for this repository`; `--clone <owner/name>: given twice`;
-`--clone <path>: not a git work tree`; `--window <n> must not be above --rolling <m>`; a missing or
-failing `escapes.py` (as for `report`); an invalid `SDD_BENCH_NOW`; and an output that cannot be
+`--clone <owner/name>: <path>: not a git work tree`; `--window <n> must not be above --rolling <m>`; a missing or
+`escapes.py` (as for `report`); a failing `escapes.py` or `git` in one clone,
+as `--clone <owner/name>: <reason>`, where the reason is the text `report` prints; an invalid `SDD_BENCH_NOW`; and an output that cannot be
 written. A `--clone` value without `=` is a usage error.
 
 Exit codes: 0 when the report is written, also when there is nothing to measure. 2 otherwise.
@@ -450,16 +451,20 @@ sdd-bench retro skills --logs <folder>... --skills <folder> [--since <days>] [--
 | `--json` | also write `sdd-bench/skills@1`. Parent folders are created |
 
 It prints a table of every skill in the folder with its uses and sessions in the window, zero
-included. A use is a `Skill` tool call or a typed slash command. A logged name matches a skill after
+included, then `Read <n> log files.` A use is a `Skill` tool call or a typed slash command. A typed
+command counts when the log holds it in the `<command-name>` form, which is how Claude Code stores it;
+plain text that starts with a slash does not count. A logged name matches a skill after
 a leading `/` and everything up to a `:` are dropped, or after a further `sdd-` or `render-` is
 dropped; any other name is ignored. A line that is not valid, or has no timestamp, is skipped. Only
 skill names and counts are printed or written, never other session text.
 
-The JSON has `schema`, `since`, `now` and `skills`, a list of `name`, `uses` and `sessions`.
+The JSON has `schema`, `since`, `now`, `log_files` (the number of log files read) and `skills`, a list
+of `name`, `uses` and `sessions`.
 
-Errors: `error: --logs <folder>: not a folder`, `error: --skills <folder>: not a folder`, an invalid
-`SDD_BENCH_NOW`, or an output that cannot be written. Exit codes: 0 when the counts are printed, 2
-otherwise.
+Errors: `error: --logs <folder>: not a folder`, `error: --skills <folder>: not a folder`,
+`error: no session logs (*.jsonl) under <folders>` when no log file can be read under the `--logs`
+folders (nothing is written, since zeros would read as unused skills), an invalid `SDD_BENCH_NOW`, or
+an output that cannot be written. Exit codes: 0 when the counts are printed, 2 otherwise.
 
 ### The sdd-bench/prs@1 file
 

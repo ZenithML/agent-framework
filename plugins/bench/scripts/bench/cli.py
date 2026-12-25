@@ -270,17 +270,24 @@ def cmd_retro_collect(args):
 
 
 def _gate_fixes(args, clones, prs, now):
-    """The later fixes of every repository that has a clone and a ship run in the rolling window."""
-    for clone in clones.values():
-        followups.check_work_tree(clone)
+    """The later fixes of every repository that has a clone and a ship run in the rolling window.
+    A failure of one clone is raised with its repository in front."""
+    for repo, clone in clones.items():
+        try:
+            followups.check_work_tree(clone)
+        except followups.RetroError:
+            raise followups.RetroError(f"--clone {repo}: {clone}: not a git work tree") from None
     recent = [pr for pr in gates.in_window(prs, now, args.rolling) if pr["ship"]]
     fixes = []
     for repo, clone in clones.items():
         members = [pr for pr in recent if pr["repo"] == repo]
         if members:
             script = followups.find_escapes_script(args.escapes)
-            fixes += gates.later_fixes(followups.work_tree_root(clone), script, members, now,
-                                       args.fix_window)
+            try:
+                fixes += gates.later_fixes(followups.work_tree_root(clone), script, members, now,
+                                           args.fix_window)
+            except followups.RetroError as exc:
+                raise followups.RetroError(f"--clone {repo}: {exc.message}") from None
     return fixes
 
 
@@ -354,13 +361,16 @@ def cmd_retro_skills(args):
                 print(f"error: {option} {folder}: not a folder")
                 return EXIT_UNREADABLE
     try:
-        rows = skilluse.count(args.logs, skilluse.skill_names(args.skills), start, now)
+        rows, log_files = skilluse.count(args.logs, skilluse.skill_names(args.skills), start, now)
     except OSError as exc:
         print(f"error: {exc.filename}: {exc.strerror or exc}")
         return EXIT_UNREADABLE
+    if not log_files:  # zeros would read as "nobody uses these skills"
+        print(f"error: no session logs (*.jsonl) under {', '.join(args.logs)}")
+        return EXIT_UNREADABLE
     if args.json:
         obj = {"schema": skilluse.SKILLS_SCHEMA, "since": clock.format_utc(start),
-               "now": clock.format_utc(now), "skills": rows}
+               "now": clock.format_utc(now), "log_files": log_files, "skills": rows}
         try:
             prsfmt.dump(args.json, obj)
         except OSError as exc:
@@ -370,6 +380,7 @@ def cmd_retro_skills(args):
     print("| Skill | Uses | Sessions |\n|---|---|---|")
     for row in rows:
         print(f"| {row['name']} | {row['uses']} | {row['sessions']} |")
+    print(f"Read {log_files} log files.")
     return EXIT_OK
 
 

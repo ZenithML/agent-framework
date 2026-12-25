@@ -79,9 +79,9 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/sdd-bench retro gates <tmp>/<owner>-<name>
   --out <tmp>/gates.md --json <results>/<date>/gates.json
 ```
 
-If it exits 2 because of one clone (for example `escapes.py` finds no main branch there), run it
-again without that repository's `--clone`, and report that repository's later fixes as not
-measured. When the error does not say which clone, leave out one at a time to find it.
+If it exits 2 because of one clone (for example `escapes.py` finds no main branch there), the
+message names the repository. Run it again without that `--clone`, repeating if another fails, and
+report the later fixes of each repository left out as not measured.
 
 When both `logs` and `skills` are set:
 
@@ -89,7 +89,8 @@ When both `logs` and `skills` are set:
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/sdd-bench retro skills --logs <folder> --skills <folder> --json <tmp>/skills.json
 ```
 
-Give `--logs` every log folder. Otherwise write "skill use was not measured".
+Give `--logs` every log folder. When they are not both set, or `retro skills` exits 2, write "skill
+use was not measured".
 
 ## 3. Sort the later fixes
 
