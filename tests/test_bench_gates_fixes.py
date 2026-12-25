@@ -1,6 +1,7 @@
 """Later fixes of `sdd-bench retro gates` (AC-9) and followups.escapes. escapes.py filters commits on the
 real clock, so these tests take SDD_BENCH_NOW from the real time."""
 import datetime as dt
+import importlib.util
 import json
 import subprocess
 import sys
@@ -8,10 +9,12 @@ import unittest
 from pathlib import Path
 
 from bench_gates_support import BENCH_SCRIPTS, ROOT, GatesCase, body, lrow, pr
+from bench_gates_support import cost, crow, signals, stage
 
 sys.path.insert(0, str(BENCH_SCRIPTS))
 
 from bench import followups  # noqa: E402
+from bench import gates  # noqa: E402
 
 REAL_ESCAPES = ROOT / "plugins/sdd/scripts/escapes.py"
 
@@ -125,6 +128,43 @@ class EscapesFunctionTests(FixesCase):
         found = followups.escapes(str(self.clone), REAL_ESCAPES, 3, 14)
         self.assertEqual([e["subject"] for e in found], ["fix(a): repair | it (#2)"])
         self.assertEqual([o["pr"] for o in found[0]["origins"]], [1])
+
+
+class SharedNumberTests(FixesCase):
+    def test_a_fix_is_attributed_only_to_the_repository_of_its_clone(self):
+        other = self.dir / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        git(other, "symbolic-ref", "HEAD", "refs/heads/main")
+        commit(other, "feat: b (#1)", "x = 1\n")
+        _, data = self.gates(self.prs_file([self.ship(1)]),
+                             self.prs_file([self.ship(1)], repo="o/s"),
+                             "--clone", f"o/r={self.clone}", "--clone", f"o/s={other}", now=self.now)
+        self.assertEqual([(f["repo"], f["pr"]) for f in data["later_fixes"]], [("o/r", 1)])
+
+
+class LedgerStageTests(GatesCase):
+    def test_the_ledger_stages_are_those_of_the_ledger_script(self):
+        spec = importlib.util.spec_from_file_location("ledger", ROOT / "plugins/sdd/scripts/ledger.py")
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        self.assertEqual(gates.LEDGER_STAGES, ledger.STAGES)
+
+    def test_readiness_has_ledger_counts_reasons_a_fix_signal_and_cost_minutes(self):
+        def run(number, row):
+            return pr(number, text=body([row], cost([crow("readiness", 4)])))
+
+        prs = [run(1, lrow("readiness")),
+               run(2, lrow("readiness", "failed", 1, "no test command")),
+               run(3, lrow("readiness", "skipped", reason="no network"))]
+        md, data = self.gates(self.prs_file(prs))
+        row = stage(data, "rolling", "readiness")
+        self.assertEqual([row["ledger"][key] for key in ("listed", "ran", "skipped", "failed")],
+                         [3, 1, 1, 1])
+        self.assertEqual(row["cost"]["median_minutes"], 4)
+        self.assertEqual(signals(data, "readiness"), ["fix"])
+        self.assertIn("no test command", md)
+        self.assertIn("no network", md)
 
 
 if __name__ == "__main__":

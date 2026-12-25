@@ -445,6 +445,21 @@ class FoundCostTests(FoundCase):
         self.assertEqual(payload["harness"], json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())["version"])
 
 
+class FoundCountKeyTests(FoundCase):
+    def test_open_doc_points_and_false_alarms_each_keep_their_own_key(self):
+        self.start()
+        self.run_cli("stage", "spec")
+        code, out = self.found("--open", 2, "--doc-points", 3, "--false-alarms", 4)
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "spec: 2 open, 3 doc points, 4 false alarms (1 pass)\n")
+        self.run_cli("finish")
+        out = self.run_cli("render")[1]
+        self.assertIn("| 2 open, 3 doc points, 4 false alarms (1 pass) |", out)
+        payload = json.loads(base64.b64decode(re.search(r"<!-- sdd-cost:v1:(\S+) -->", out)[1]))
+        rows = {row["s"]: row for row in payload["stages"]}
+        self.assertEqual(rows["spec"]["f"], {"p": 1, "x": 0, "o": 2, "g": 0, "d": 3, "a": 4, "c": []})
+
+
 class HarnessVersionTests(EffortCase):
     def test_flat_install_then_plugin_then_nothing(self):
         flat = self.dir / "flat/.claude"
