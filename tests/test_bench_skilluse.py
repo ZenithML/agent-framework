@@ -152,6 +152,14 @@ class SkillUseTests(SkillUseCase):
         result = self.run_skills("--logs", self.logs, "--skills", missing, code=2)
         self.assertIn("nope", result.stdout)
 
+    def test_a_skills_folder_with_no_skill_exits_2_and_writes_nothing(self):
+        # One level too high (the plugin folder, not its skills folder) listed no skill and passed.
+        self.log("proj/a.jsonl", [typed("/ship")])
+        out = self.dir / "skills.json"
+        result = self.run_skills("--logs", self.logs, "--skills", self.dir, "--json", out, code=2)
+        self.assertIn(f"error: --skills {self.dir}: no <name>/SKILL.md folders", result.stdout)
+        self.assertFalse(out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
