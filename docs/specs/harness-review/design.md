@@ -156,12 +156,23 @@ The skill's scenarios below are its `evaluations/baseline-evals.json`, and the Q
 - **Scenario:** Two loosening signals and a public harness. Given `scale` for `qa` and `cut` for `critique`, when the person approves the ready one, then only one was marked ready, the cut says compare first, and the change description names no private repository, title, link or code. (AC-17, AC-18)
 - **Scenario:** A repository that cannot be read. Given three ship runs in the window and one repository `gh` cannot read, when the skill runs, then the report is one line plus `fix` actions and names the repository as not measured. (AC-16)
 
-### QA Scenarios
+## QA Scenarios
 
-- In a scratch repository, run `start`, `stage critique`, two `found` calls, `pause`, `resume`, `finish`, `render`: the table shows the findings and the line decodes to them.
-- Run `retro collect` on a real repository, then `retro gates` with its clone: the coverage, the skipped gates and the later fixes match the pull requests on GitHub.
-- Run `retro skills` on a folder of real logs: counts are plausible and no message text appears.
-- Follow the skill with `--report-only` on real repositories: the report has its parts in order, each action has evidence that matches `gates.json`, and no harness file changed.
+### S1: effort lifecycle in a scratch repo
+
+In a scratch repository, run `start`, `stage critique`, two `found` calls, `pause`, `resume`, `finish`, `render`: the table shows the findings and the line decodes to them.
+
+### S2: retro gates on real files and clones
+
+Run `retro collect` on a real repository, then `retro gates` with its clone: the coverage, the skipped gates and the later fixes match the pull requests on GitHub.
+
+### S3: retro skills on real logs
+
+Run `retro skills` on a folder of real logs: counts are plausible and no message text appears.
+
+### S4: the skill with --report-only on real repositories
+
+Follow the skill with `--report-only` on real repositories: the report has its parts in order, each action has evidence that matches `gates.json`, and no harness file changed.
 
 ## Edge Cases & Error Handling
 
