@@ -82,8 +82,8 @@ def find_sets(plugin_dir, only):
         yield skill, json.loads(path.read_text(encoding="utf-8"))
 
 
-def build(plugin_dir, only, max_turns):
-    out = plugin_dir / EVAL_DIR
+def clear_output(out):
+    """Empty a generated suite, keeping results/; also used by behaviour_evals_run.py."""
     if out.is_symlink() or (out.exists() and not out.is_dir()):
         raise ValueError(f"refusing to replace non-directory or symlink output: {out}")
     if out.exists():
@@ -94,6 +94,11 @@ def build(plugin_dir, only, max_turns):
                 shutil.rmtree(child)
             else:
                 child.unlink()
+
+
+def build(plugin_dir, only, max_turns):
+    out = plugin_dir / EVAL_DIR
+    clear_output(out)
     counts = {}
     for skill, items in find_sets(plugin_dir, only):
         used = set()

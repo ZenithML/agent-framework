@@ -177,7 +177,8 @@ while real behaviour degrades — artifact and test co-evolve until the test mea
 thing. Published work on self-improving agents that authored both their policy and their own
 tests found every run in a 35-case sweep self-scoring at or above 0.70, while 15 of those
 policies performed *below random* and six sat at the benchmark floor. The seal is the
-mitigation, and it has two halves: the judge cannot see what it judges, and it does not author
+mitigation, and it has two halves: the judge does not look at what it judges (no file-read tool, plus
+an instruction where `Bash` leaves a hole), and it does not author
 its own acceptance criteria (see the freeze rule in
 [agent-pipeline.md](agent-pipeline.md#stage-2-plan)).
 

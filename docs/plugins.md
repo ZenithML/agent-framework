@@ -39,7 +39,7 @@ plugins/sdd/
 > workflow.
 
 `/sdd:qa` dispatches the sealed `tester`: one task's QA
-Scenarios, no source access, report-only. `/sdd:qa-explore <feature-or-flow> [--report-only]`
+Scenarios, no file-read tool and an instruction not to read source (its `Bash` could), report-only. `/sdd:qa-explore <feature-or-flow> [--report-only]`
 dispatches `qa-engineer` to play with the running app like a human tester (a browser for web
 apps, the shell for CLI and TUI apps), and for each bug that reproduces it lands a failing
 regression test, a minimal fix and proof the test bites. UX friction is reported, not changed.
@@ -101,7 +101,8 @@ single standard-library files:
 - `gate-tests.py` has four checks on the test gates. `ran` fails when new test files did not raise
   the test count. `listed` fails for a test file missing from `test.suiteList`. `known` validates
   `.claude/sdd/known-failures.json` and tolerates only named, unexpired failures. `readonly` fails
-  when the Prosecutor's tests changed after their commit, including skip markers added to them.
+  when committed tests lost or changed lines, or were deleted, renamed or skipped, after the task's tests
+  commit; `--all-tests` covers the tests that were there before the task too.
 - `effort.py` sets how much a ship run does (`start`), counts fix rounds and active minutes (`spend`,
   `stage`), and renders the cost per stage (`render`).
 - `ledger.py` records each stage's result with the commit it ran on (`record`), renders the

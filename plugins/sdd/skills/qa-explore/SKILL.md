@@ -49,9 +49,9 @@ and a fix behind for every bug it confirms.
 | | `/sdd:qa` | `/sdd:qa-explore` |
 |---|---|---|
 | Scope | One spec task's QA Scenarios | Any feature, flow or command, spec or not |
-| Agent | `tester` — sealed verifier: no source access, no writes | `qa-engineer` — reads source and fixes code |
+| Agent | `tester` — sealed verifier: no file-read or write tool, told never to read source | `qa-engineer` — reads source and fixes code |
 | On a bug | Reports behavioural feedback; the pipeline hands it to `executor` | Failing regression test (red), minimal fix (green), proof the test bites, separate commits |
-| Independence | Independent verdict: it cannot see the code it grades | Not independent; the red → green → revert proof stands in for it |
+| Independence | Independent verdict: it is not given the code it grades | Not independent; the red → green → revert proof stands in for it |
 | Use when | Inside `/sdd:ship`, task-scoped | Ad hoc: "go poke at this and find problems"; `/sdd:ship --explore` runs the same agent once before publish |
 
 ## Steps

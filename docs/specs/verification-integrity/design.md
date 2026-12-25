@@ -75,7 +75,10 @@ One script, four subcommands, sharing config loading and the test-file matcher h
   `git diff-tree --no-commit-id -r --name-only --diff-filter=AM C`. Changes since C:
   `git diff --name-status -M C HEAD`; a row fails when its status is `M` or `D` and its path is one
   of C's files, or its status is `R*` and its old (first) path is one of C's files. The range
-  starts at C, so C's own lines are never scanned.
+  starts at C, so C's own lines never fail the gate; `NOTE:` lines report the old test lines C itself
+  removed or changed and the skip markers it added (`git diff-tree -p -U0 C`). `--all-tests` adds every
+  test file of `git ls-tree -r C` to C's files. With several commits, files changed by a listed
+  descendant of C are left to that descendant.
   Skip markers: `git diff -U0 --no-renames C HEAD`; the current file is taken from each `+++ b/<path>`
   header (`+++ /dev/null` means deleted: skip); for test files, each added line (`+`, not `+++`) is
   checked with one regex per marker that requires the marker to start a token:
@@ -143,7 +146,7 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 
 - `standards/ship-runbook.md`: a **Stage 0: Readiness** before Stage 1 (VI-1.8); a **Ledger**
   section listing which step records which stage; test gates after each executor task (VI-2.8);
-  `readonly` after Defender and kill-mutant commits (VI-4.4); the known-failures rule; state
+  `readonly` after each code commit under `standard` and `strict` (VI-4.4); the known-failures rule; state
   machine rows for READINESS and TEST_GATES.
 - `skills/ship/SKILL.md`: profile table notes that strict stops on inert required gates.
 - `skills/create-pr/SKILL.md`: Step 2 records `test`, `lint`, `review`, `pre-pr` in the ledger;

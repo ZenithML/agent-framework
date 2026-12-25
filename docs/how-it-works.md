@@ -80,7 +80,7 @@ independence or a clean context. It never writes product code or tests.
 | 3 Implement | `executor`, one per task | One commit per task, tests first |
 | Test gates | `gate-tests.py ran`, `listed`, `known` | After each task that adds tests: the test count rose, every suite is listed, any red test is a named known failure |
 | Mutation gate | `commands.mutate` on the diff | Surviving mutants killed by new tests (`strict` or `--mutate`) |
-| Read-only tests | `gate-tests.py readonly` | After the Defender's and kill-mutant commits: the Prosecutor's tests are unchanged |
+| Read-only tests | `gate-tests.py readonly` | After each code commit (`standard`, `strict`): committed tests are not weakened, deleted or skipped |
 | Code critique | `critic` | PASS or REVISE per task |
 | 4 QA | `tester` | PASS or FAIL per task, from the outside |
 | 4b Explore | `qa-engineer`, once | Fixes for confirmed bugs, a friction report for the PR |
@@ -95,7 +95,8 @@ failed or stale. The CI step and the keys these scripts read are in
 
 ### Test-first, and in `strict` adversarially so
 
-Under `standard` one executor does red, green and refactor in a single commit. Under `strict` the
+Under `standard` one executor commits the failing tests, then the code, and a gate fails the run when
+the code commit weakens a committed test. Under `strict` the
 tests and the code come from two executor invocations with opposite goals, so the code cannot be
 shaped around tests it wrote for itself:
 
@@ -141,17 +142,18 @@ Independence is the point of having separate agents, so each one gets only the i
 needs. A critic that saw the executor's reasoning would tend to agree with it; a tester that
 could read the code would grade the code instead of the behaviour.
 
-![Context isolation: the executor gets the design and one task, the critic sees the design and the changed files but cannot write, and the tester gets QA scenarios and requirements but is blocked from source code](assets/how-it-works/07-isolation.excalidraw.svg)
+![Context isolation: the executor gets the design and one task, the critic sees the design and the changed files but cannot write, and the tester gets QA scenarios and requirements but not the source code](assets/how-it-works/07-isolation.excalidraw.svg)
 
 In Claude Code the boundary is enforced by each agent's `tools:` list, not by asking nicely: a
-tool that is not declared cannot be called. Every agent declares a role, and every role has a
+tool that is not declared cannot be called. The tester is the exception to note: it needs `Bash` to run
+the app, and `Bash` can read files, so its no-source rule rests partly on instruction. Every agent declares a role, and every role has a
 contract that `scripts/check-all.sh` checks.
 
 | Role | Agents | Contract |
 |---|---|---|
 | author | `planner`, `executor`, `qa-engineer` | Needs `Read` and `Write`; writes specs, plans or code |
 | reviewer | `critic` | No write tool: it cannot change what it judges |
-| verifier | `tester` | No `Read`, `Grep` or `Glob`: it cannot see the implementation |
+| verifier | `tester` | No `Read`, `Grep` or `Glob`, and told not to read source; its `Bash` could, so this is not absolute |
 | orchestrator | `publisher` | Must declare `Agent`; broad access |
 | auditor | `archivist` | Read-only inspection and reporting |
 

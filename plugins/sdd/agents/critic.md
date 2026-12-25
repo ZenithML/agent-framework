@@ -75,6 +75,7 @@ Artifacts: changed source files + relevant design.md sections (Architecture + Te
 - [ ] Tests are behaviour-focused — they test what, not how
 - [ ] No tests that only verify internal state shape or implementation details
 - [ ] No skipped or empty test cases
+- [ ] Each `NOTE:` line you were given (an old test that a tests commit changed or skipped) is called for by design.md; otherwise REVISE, naming the test and the assertion that was lost
 
 **Mutant Inversion**
 - [ ] For each changed branch condition, invert it mentally (`<` to `>=`, `&&` to `||`, drop a negation); at least one existing test fails, and you can name it
