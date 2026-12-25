@@ -112,7 +112,7 @@ The signals in `gates.json` are candidates. Read the reasons in `rolling.stages`
   of this kind.
 - **A broken gate**: it cannot read the project's output, it raised a false alarm on a change that
   was merged anyway, or it needs a setting that a person should set. The signal does not count
-  `not set` reasons, so look for them yourself and propose `fix` when the project needs the setting.
+  `not set`, `unset` or `not configured` reasons, so look for them yourself and propose `fix` when the project needs the setting.
 - A `read` signal: weigh the minutes of the stage against what its document points were worth.
   Propose at most a `watch`.
 - For pull requests with no recorded findings you may quote reasons from `gates.json` as context,

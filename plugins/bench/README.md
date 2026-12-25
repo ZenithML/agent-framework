@@ -364,25 +364,30 @@ a field of the wrong type, is counted in the `Unreadable` column and the rest of
 
 The report has, in order: a coverage table per window and repository (merged pull requests, ship runs,
 ledgers, cost records, records with findings, unreadable); totals (ship runs, median active minutes,
-stops and waiting minutes); one stage table per window; the signals; the later fixes; and notes. With
-no ship runs in either window it says `No ship runs in either window.` and has no signals.
+stops and waiting minutes); two stage tables per window; the skip and failure reasons of the rolling
+window; the signals; the later fixes; and notes. With no ship runs in either window it says
+`No ship runs in either window.` and has no signals.
 
-In a stage table:
+The first stage table of a window holds the ledger results, the second cost and findings. Each lists
+only the stages that have them, and is one line saying so when none has.
 
-- `Ran`, `Skipped`, `Failed` and `Reasons` come from the ledger. A stage recorded as ran with an exit
-  code other than 0 counts as failed. The ledger keeps only the last result of a stage, so a failure
-  fixed before the merge is not visible. The reasons are grouped and counted.
+- `Ran`, `Skipped` and `Failed` come from the ledger. A stage recorded as ran with an exit code other
+  than 0 counts as failed. The ledger keeps only the last result of a stage, so a failure fixed before
+  the merge is not visible.
 - `Median minutes` and `Median fix rounds` come from the cost lines.
 - The columns from `Runs with findings` on are for the judged stages (`critique`, `qa`, `explore`,
-  `review`) and the document stages (`spec`, `plan`). A record with no findings for a stage is left
-  out of them, not counted as zero; with no run with findings they are `n/a`. `Bugs` are fixed plus
-  open. `Minutes per bug` is the stage's minutes in the runs with findings over its bugs, `n/a` with
-  no bugs.
+  `review`) and the document stages (`spec`, `plan`); for other stages they are `-`. A record with no
+  findings for a stage is left out of them, not counted as zero; with no run with findings they are
+  `n/a`. `Bugs` are fixed plus open. `Minutes per bug` is the stage's minutes in the runs with findings
+  over its bugs, `n/a` with no bugs.
 
-A cell that does not apply to a stage is `-`. A stage name this version does not know is ignored.
+The reasons are listed per stage: the 3 most common, with their counts, each cut to 120 characters
+(ending in `...` when cut), then how many more there are. `--json` keeps every one in full.
+
+A stage name this version does not know is ignored.
 
 Later fixes are the `fix(...)` commits that `escapes.py` traces to a ship run of that repository merged
-in the rolling window. A repository without `--clone` is named in the notes, and so is a file whose
+in the rolling window. A fix that traces to several pull requests is one line naming all of them. A repository without `--clone` is named in the notes, and so is a file whose
 `since` is later than the start of the rolling window.
 
 The signals are candidates for a person to read, not decisions. `fix` can come with one of the others.
@@ -390,7 +395,7 @@ For a judged stage the first rule that matches of `watch`, `keep`, `scale`, `cut
 
 | Signal | Rule |
 |---|---|
-| `fix` | any stage: a merged pull request whose last status is `failed`; or skipped in at least 3 ship runs and at least 25% of the runs that list it, not counting reasons that start `profile ` or `effort ` or contain `not set`; or, for a judged stage, at least 3 false alarms that outnumber its bugs |
+| `fix` | any stage: a merged pull request whose last status is `failed`; or skipped in at least 3 ship runs and at least 25% of the runs that list it, not counting reasons that start `profile ` or `effort ` or contain `not set`, `unset` or `not configured` (in any case); or, for a judged stage, at least 3 false alarms that outnumber its bugs |
 | `watch` | a judged stage with fewer than `--min-runs` runs with findings |
 | `keep` | a judged stage with bugs in at least 50% of its runs, or at most 30 minutes per bug |
 | `scale` | a judged stage with bugs in at least 10% of its runs; `review` with any share |

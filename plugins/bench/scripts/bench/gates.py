@@ -16,7 +16,9 @@ STAGE_ORDER = ("readiness", "spec", "plan", "implement", *LEDGER_STAGES, "refres
 JUDGED = ("critique", "qa", "explore", "review")
 DOCUMENT = ("spec", "plan")
 LEGITIMATE_STARTS = ("profile ", "effort ")
-LEGITIMATE_PART = "not set"
+LEGITIMATE_PARTS = ("not set", "unset", "not configured")  # matched in any case
+REASONS_SHOWN = 3
+REASON_LIMIT = 120
 NO_SHIP_RUNS = "No ship runs in either window."
 LAST_RESULT_NOTE = ("The run ledger keeps the last result of each stage: a failure that was fixed before "
                     "the merge is not visible.")
@@ -159,7 +161,7 @@ def _counted_skips(ledger):
     """The skips that are not explained by the run's settings."""
     return sum(1 for row in ledger["rows"] if row["status"] == "skipped"
                and not (row["reason"] or "").startswith(LEGITIMATE_STARTS)
-               and LEGITIMATE_PART not in (row["reason"] or ""))
+               and not any(part in (row["reason"] or "").lower() for part in LEGITIMATE_PARTS))
 
 
 def _judgement(name, findings, prs, min_runs):
@@ -285,31 +287,60 @@ def _shown(value):
     return retro.UNKNOWN if value is None else str(value)
 
 
-def _reason_cell(ledger):
-    """Skips and failures grouped by status and reason, with their counts."""
-    counts = {}
-    for row in ledger["rows"] if ledger else []:
-        key = (row["status"], row["reason"] or "no reason")
-        counts[key] = counts.get(key, 0) + 1
-    return "; ".join(f"{status}: {retro._title_cell(reason)} ({count})"
-                     for (status, reason), count in sorted(counts.items())) or "-"
+LEDGER_HEADERS = ("Stage", "Ran", "Skipped", "Failed")
+COST_KEYS = ("median_minutes", "median_fix_rounds")
+FINDING_KEYS_SHOWN = ("runs", "passes", "runs_with_bug", "bugs", "test_gaps", "doc_points",
+                      "false_alarms", "minutes_per_bug")
+COST_HEADERS = ("Stage", "Median minutes", "Median fix rounds", "Runs with findings", "Passes",
+                "Runs with a bug", "Bugs", "Test gaps", "Document points", "False alarms",
+                "Minutes per bug")
 
 
-def _stage_cells(row):
-    ledger, cost, findings = row["ledger"], row["cost"], row["findings"]
-    cells = [row["stage"]]
-    cells += [str(ledger[key]) if ledger else "-" for key in ("ran", "skipped", "failed")]
-    cells.append(_reason_cell(ledger))
-    cells += [_shown(cost[key]) if cost else "-" for key in ("median_minutes", "median_fix_rounds")]
-    keys = ("runs", "passes", "runs_with_bug", "bugs", "test_gaps", "doc_points", "false_alarms",
-            "minutes_per_bug")
-    cells += [_shown(findings[key]) if findings else "-" for key in keys]
-    return cells
+def _stage_tables(stages):
+    """The ledger results, then cost and findings; a table with no row is one line."""
+    ledger = [[row["stage"], *[str(row["ledger"][key]) for key in ("ran", "skipped", "failed")]]
+              for row in stages if row["ledger"]]
+    # Findings come from cost rows, so a stage without cost has none.
+    costs = [[row["stage"], *[_shown(row["cost"][key]) for key in COST_KEYS],
+              *[_shown(row["findings"][key]) if row["findings"] else "-"
+                for key in FINDING_KEYS_SHOWN]]
+             for row in stages if row["cost"]]
+    lines = retro._table(LEDGER_HEADERS, ledger) if ledger else ["No ledger results."]
+    lines.append("")
+    lines += retro._table(COST_HEADERS, costs) if costs else ["No stages with cost or findings."]
+    return lines
 
 
-STAGE_HEADERS = ("Stage", "Ran", "Skipped", "Failed", "Reasons", "Median minutes", "Median fix rounds",
-                 "Runs with findings", "Passes", "Runs with a bug", "Bugs", "Test gaps",
-                 "Document points", "False alarms", "Minutes per bug")
+def _reason_lines(stages):
+    """Per stage, its most common skip and failure reasons with their counts."""
+    lines = []
+    for row in stages:
+        counts = {}
+        for item in row["ledger"]["rows"] if row["ledger"] else []:
+            key = (item["status"], item["reason"] or "no reason")
+            counts[key] = counts.get(key, 0) + 1
+        if not counts:
+            continue
+        ordered = sorted(counts.items(), key=lambda entry: (-entry[1], entry[0]))
+        lines.append(f"- {row['stage']}")
+        for (status, reason), count in ordered[:REASONS_SHOWN]:
+            if len(reason) > REASON_LIMIT:
+                reason = reason[:REASON_LIMIT - 3] + "..."
+            lines.append(f"  - {status}: {retro._title_cell(reason)} ({count})")
+        more = len(ordered) - REASONS_SHOWN
+        if more > 0:
+            lines.append(f"  - and {more} more reason{'s' if more > 1 else ''} in the `--json` report")
+    return lines or ["None."]
+
+
+def _fix_lines(fixes):
+    """One line per fix commit, naming every pull request it traces to."""
+    grouped = {}
+    for fix in fixes:
+        grouped.setdefault((fix["repo"], fix["sha"], fix["subject"]), []).append(fix["pr"])
+    return [f"- {', '.join(f'{repo}#{number}' for number in numbers)}: "
+            f"`{retro._title_cell(sha[:7])}` {retro._title_cell(subject)}"
+            for (repo, sha, subject), numbers in grouped.items()]
 
 
 def render_markdown(data):
@@ -342,9 +373,10 @@ def render_markdown(data):
 
     for window, days in windows:
         lines += ["", f"## Stages, last {days} days", ""]
-        stages = data[window]["stages"]
-        lines += (retro._table(STAGE_HEADERS, [_stage_cells(row) for row in stages]) if stages
-                  else ["No ship runs with stage data."])
+        lines += _stage_tables(data[window]["stages"])
+
+    lines += ["", f"## Reasons, last {data['rolling_days']} days", ""]
+    lines += _reason_lines(data["rolling"]["stages"])
 
     lines += ["", "## Signals", ""]
     lines += (retro._table(("Stage", "Signal", "Numbers"),
@@ -352,8 +384,7 @@ def render_markdown(data):
               if data["signals"] else ["No signals."])
 
     lines += ["", "## Later fixes", ""]
-    lines += [f"- {fix['repo']}#{fix['pr']}: `{retro._title_cell(fix['sha'][:7])}` "
-              f"{retro._title_cell(fix['subject'])}" for fix in data["later_fixes"]] or ["None found."]
+    lines += _fix_lines(data["later_fixes"]) or ["None found."]
 
     lines += ["", "## Notes", ""]
     lines += [f"- {note}" for note in data["notes"]]
