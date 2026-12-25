@@ -79,6 +79,10 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/sdd-bench retro gates <tmp>/<owner>-<name>
   --out <tmp>/gates.md --json <results>/<date>/gates.json
 ```
 
+If it exits 2 because of one clone (for example `escapes.py` finds no main branch there), run it
+again without that repository's `--clone`, and report that repository's later fixes as not
+measured. When the error does not say which clone, leave out one at a time to find it.
+
 When both `logs` and `skills` are set:
 
 ```sh

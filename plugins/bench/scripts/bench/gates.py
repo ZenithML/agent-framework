@@ -7,12 +7,14 @@ from bench import clock, followups, records, retro
 
 GATES_SCHEMA = "sdd-bench/gates@1"
 # Every known ledger and cost stage, in report order. A newer harness's other stages are ignored.
-LEDGER_STAGES = ("test", "lint", "design", "boundaries", "tests-ran", "tests-listed", "tests-readonly",
+LEDGER_STAGES = ("readiness", "test", "lint", "design", "boundaries", "tests-ran", "tests-listed", "tests-readonly",
                  "mutation", "critique", "qa", "explore", "proof", "review", "review-second", "pre-pr",
                  "known-failures")
 COST_STAGES = ("readiness", "spec", "plan", "implement", "critique", "qa", "explore", "proof", "review",
                "refresh", "publish")
-STAGE_ORDER = ("readiness", "spec", "plan", "implement", *LEDGER_STAGES, "refresh", "publish")
+# "readiness" has both a ledger row and a cost row; it is listed once, first.
+STAGE_ORDER = tuple(dict.fromkeys(
+    ("readiness", "spec", "plan", "implement", *LEDGER_STAGES, "refresh", "publish")))
 JUDGED = ("critique", "qa", "explore", "review")
 DOCUMENT = ("spec", "plan")
 LEGITIMATE_STARTS = ("profile ", "effort ")
