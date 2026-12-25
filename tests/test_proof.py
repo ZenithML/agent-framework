@@ -384,6 +384,36 @@ class CheckTests(ProofTestCase):
         r = run(["check", "--design", str(design)], self.root)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_the_heading_level_of_the_design_template_is_read(self):
+        self.add(scenario="Checkout")
+        text = ("# D\n\n## Test Scenarios\n\n### QA Scenarios\n\n#### Checkout\n\nsteps\n\n"
+                "#### Remove an item\n\n## Edge Cases\n\n#### Not a scenario\n")
+        r = run(["check", "--design", str(self.write_design(text))], self.root)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('no proof for QA scenario "Remove an item"', r.stdout)
+        self.assertNotIn("Checkout", r.stdout)
+        self.assertNotIn("Not a scenario", r.stdout)
+
+    def test_a_sibling_heading_ends_the_template_section(self):
+        self.add(scenario="Checkout")
+        text = "### QA Scenarios\n\n#### Checkout\n\n### Notes\n\n#### Other\n"
+        r = run(["check", "--design", str(self.write_design(text))], self.root)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_scenarios_written_as_bullets_only_fail_instead_of_passing_unread(self):
+        self.add()
+        for level in ("##", "###"):
+            design = self.write_design(f"{level} QA Scenarios\n\n- open the cart and check out\n")
+            r = run(["check", "--design", str(design)], self.root)
+            self.assertEqual(r.returncode, 1, level)
+            self.assertIn("give each QA scenario its own heading", r.stdout)
+
+    def test_the_shipped_template_has_a_titled_scenario(self):
+        text = (Path(__file__).resolve().parents[1] / "plugins/sdd/templates/docs/design.md").read_text("utf-8")
+        self.add()
+        r = run(["check", "--design", str(self.write_design(text))], self.root)
+        self.assertIn("no proof for QA scenario", r.stdout)
+
     def test_design_without_qa_heading_fails(self):
         self.add()
         design = self.write_design("# Design\n\n## Architecture\n\n### Thing\n")

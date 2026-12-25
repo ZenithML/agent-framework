@@ -115,6 +115,34 @@ class SnapshotCompareTests(unittest.TestCase):
         self.assertIn("build", s["skipped"])
         self.assertEqual((self.root / ".review/.gitignore").read_text(), "*\n")
 
+    def test_test_files_are_run_one_by_one_and_not_the_suite(self):
+        (self.root / "t").mkdir()
+        (self.root / "t/a b.py").write_text("print('Tests  2 passed (2)')\n")
+        (self.root / "t/bad.py").write_text("import sys; sys.exit(3)\n")
+        self.config(test=py("open('suite-ran', 'w')"), testOne=f"{sys.executable} {{file}}")
+        r = self.snap("after", "--test-files", "./t/a b.py", "t/bad.py")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = json.loads((self.root / ".review/evidence/after.json").read_text())
+        self.assertEqual(s["test_files"]["t/a b.py"]["exit"], 0)
+        self.assertEqual(s["test_files"]["t/a b.py"]["tests"], {"passed": 2, "failed": 0})
+        self.assertEqual(s["test_files"]["t/bad.py"]["exit"], 3)
+        self.assertEqual(s["commands"], {})
+        self.assertFalse((self.root / "suite-ran").exists())
+        self.assertIn("t/bad.py: FAIL (exit 3)", r.stdout)
+
+    def test_test_files_need_a_command_with_a_file_placeholder(self):
+        for commands in ({}, {"testOne": "pytest"}):
+            with self.subTest(commands=commands):
+                self.config(**commands)
+                r = self.snap("after", "--test-files", "src/a.py")
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("commands.testOne", r.stderr)
+
+    def test_a_snapshot_without_test_files_has_none(self):
+        self.config()
+        self.snap("plain", "--only", "test")
+        self.assertIsNone(json.loads((self.root / ".review/evidence/plain.json").read_text())["test_files"])
+
     def test_mutate_without_paths_is_skipped(self):
         self.config(mutate="stryker run --mutate {changed_files}")
         self.snap("baseline", "--only", "mutate")

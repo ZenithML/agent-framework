@@ -120,6 +120,9 @@ class MechanicalTests(SignalCase):
                        "Unset: LINT_CMD"):
             self.assertEqual(self.ledger(skips(3, 3, reason)), [], reason)
 
+    def test_a_suite_left_to_ci_does_not_count(self):
+        self.assertEqual(self.ledger(skips(3, 3, "CI decides: machine overloaded; ran tests/a here")), [])
+
     def test_judged_stage_can_be_fix_and_watch(self):
         self.assertEqual(self.ledger([lrow("qa", "failed", 1)], "qa"), ["fix", "watch"])
 
