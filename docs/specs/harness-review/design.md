@@ -55,6 +55,10 @@ repository in no file, or `--window` above `--rolling` is a usage error (exit 2)
 the start of the rolling window, the report names the repository and the date its data starts.
 A status `ran` with an exit code other than 0 counts as failed. The JSON holds, per window (`window`, `rolling`): `repos`, `totals`, `stages`; then `signals`, `later_fixes`,
 `harness_versions` and `notes`. Each stage row keeps every skip and failure as `{repo, pr, status, reason}`.
+The Markdown stays short: per window one table of ledger results (stage, ran, skipped, failed) and one of cost and findings
+(only the stages that have either), then for the rolling window the reasons as a list per stage: the 3 most
+common, each cut to 120 characters with its count, then how many more are in the JSON. A later fix that traces to
+several pull requests is one line naming all of them.
 
 `retro skills` matches a logged name to a skill folder like this: drop a leading `/` and everything up to a `:`; when
 the rest is a skill in the folder, that is it; otherwise drop a leading `sdd-` or `render-` and look once more. Any
@@ -70,7 +74,7 @@ rule that matches of `watch`, `keep`, `scale`, `cut` applies, in that order.
 
 | Signal | Rule |
 |---|---|
-| `fix` | any stage: 1 or more merged PRs whose last status is `failed`; or skipped in 3 or more ship runs and in at least 25% of the runs that list it, not counting reasons that start `profile ` or `effort ` or contain `not set`; or, for a judged stage, 3 or more false alarms that outnumber its bugs |
+| `fix` | any stage: 1 or more merged PRs whose last status is `failed`; or skipped in 3 or more ship runs and in at least 25% of the runs that list it, not counting reasons that start `profile ` or `effort ` or contain `not set`, `unset` or `not configured`; or, for a judged stage, 3 or more false alarms that outnumber its bugs |
 | `watch` | judged stage with fewer than `--min-runs` runs with findings. |
 | `keep` | judged stage with bugs in at least 50% of its runs, or at most 30 minutes per bug |
 | `scale` | judged stage with bugs in at least 10% of its runs; for `review`, any share |
