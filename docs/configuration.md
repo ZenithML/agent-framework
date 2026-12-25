@@ -103,7 +103,7 @@ With `auto` (the default) the session picks a level for each change and says why
 `effort.py` counts fix rounds and active minutes, so a run cannot argue its way past them. Time spent
 waiting for you does not count. At the limit the run asks whether to go on; with `--autonomous` it finishes
 the required stages without more fix rounds. The pull request gets a Cost table with minutes, fix rounds and,
-when the host reports them, tokens per stage.
+when the host reports them, tokens per stage. Each review pass also records what it found, in a Found column.
 
 ### Pipeline profile in `/sdd:ship`
 

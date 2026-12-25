@@ -104,7 +104,7 @@ single standard-library files:
   when committed tests lost or changed lines, or were deleted, renamed or skipped, after the task's tests
   commit; `--all-tests` covers the tests that were there before the task too.
 - `effort.py` sets how much a ship run does (`start`), counts fix rounds and active minutes (`spend`,
-  `stage`), and renders the cost per stage (`render`).
+  `stage`), records what each review pass found (`found`), and renders the cost per stage (`render`).
 - `ledger.py` records each stage's result with the commit it ran on (`record`), renders the
   Verification section of the PR body (`render`), and checks the latest result per stage against
   the profile in CI (`check`). The record lives in `.review/ledger.json`, which is not committed.
