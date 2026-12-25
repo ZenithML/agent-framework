@@ -108,6 +108,18 @@ class LaterFixTests(FixesCase):
         self.assertEqual([(f["sha"], f["pr"]) for f in data["later_fixes"]], [("abc", 1)])
 
 
+    def test_a_fix_of_several_prs_is_one_line(self):
+        report = {"escapes": [{"sha": "abcdef123", "subject": "fix: y",
+                               "origins": [{"pr": 1}, {"pr": 3}]}]}
+        stub = self.dir / "stub.py"
+        stub.write_text(f"print({json.dumps(report)!r})\n", encoding="utf-8")
+        md, data = self.gates(self.prs_file([self.ship(1), self.ship(3)]),
+                              "--clone", f"o/r={self.clone}", "--escapes", stub, now=self.now)
+        section = md[md.index("## Later fixes"):md.index("## Notes")].split()
+        self.assertEqual(section, "## Later fixes - o/r#1, o/r#3: `abcdef1` fix: y".split())
+        self.assertEqual([f["pr"] for f in data["later_fixes"]], [1, 3])
+
+
 class EscapesFunctionTests(FixesCase):
     def test_returns_the_escape_list(self):
         found = followups.escapes(str(self.clone), REAL_ESCAPES, 3, 14)

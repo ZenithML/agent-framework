@@ -115,6 +115,11 @@ class MechanicalTests(SignalCase):
         for reason in ("profile fast", "effort light: off", "LINT_CMD not set"):
             self.assertEqual(self.ledger(skips(3, 3, reason)), [], reason)
 
+    def test_unset_and_not_configured_do_not_count_in_any_case(self):
+        for reason in ("LINT_CMD unset", "LINT_CMD is Not Configured", "lint_cmd NOT SET",
+                       "Unset: LINT_CMD"):
+            self.assertEqual(self.ledger(skips(3, 3, reason)), [], reason)
+
     def test_judged_stage_can_be_fix_and_watch(self):
         self.assertEqual(self.ledger([lrow("qa", "failed", 1)], "qa"), ["fix", "watch"])
 

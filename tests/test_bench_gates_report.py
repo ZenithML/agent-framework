@@ -99,11 +99,88 @@ class TwoRepositoryTests(GatesCase):
 
     def test_markdown_sections_in_order(self):
         headings = ["## Coverage", "## Totals", "## Stages, last 14 days", "## Stages, last 28 days",
-                    "## Signals", "## Later fixes", "## Notes"]
+                    "## Reasons, last 28 days", "## Signals", "## Later fixes", "## Notes"]
         positions = [self.md.index(h) for h in headings]
         self.assertEqual(positions, sorted(positions))
         self.assertIn("skipped: no UI (1)", self.md)
         self.assertIn("22.5", self.md)
+
+
+def section(md, heading):
+    """The lines under one "## " heading, up to the next one."""
+    lines = md.splitlines()
+    start = lines.index(heading) + 1
+    end = next((n for n in range(start, len(lines)) if lines[n].startswith("## ")), len(lines))
+    return [text for text in lines[start:end] if text]
+
+
+LEDGER_HEADER = "| Stage | Ran | Skipped | Failed |"
+COST_HEADER = ("| Stage | Median minutes | Median fix rounds | Runs with findings | Passes | "
+               "Runs with a bug | Bugs | Test gaps | Document points | False alarms | Minutes per bug |")
+REASONS = "## Reasons, last 28 days"
+
+
+class MarkdownStageTests(GatesCase):
+    def test_each_window_has_a_ledger_table_and_a_cost_table(self):
+        md, _ = self.gates(*two_repositories(self))
+        for days in (14, 28):
+            lines = section(md, f"## Stages, last {days} days")
+            ledger, costs = lines.index(LEDGER_HEADER), lines.index(COST_HEADER)
+            ledger_rows = [text.split(" | ")[0] for text in lines[ledger + 2:costs]]
+            cost_rows = [text.split(" | ")[0] for text in lines[costs + 2:]]
+            self.assertEqual(ledger_rows, ["| test", "| lint", "| qa"])
+            self.assertEqual(cost_rows,
+                             ["| spec", "| critique", "| qa"] if days == 28 else ["| critique", "| qa"])
+        self.assertIn("| test | 2 | 0 | 1 |", section(md, "## Stages, last 14 days"))
+        self.assertIn("| critique | 30.0 | 2.0 | 2 | 3 | 2 | 4 | 1 | 0 | 1 | 15.0 |",
+                      section(md, "## Stages, last 14 days"))
+
+    def test_no_cost_or_findings_is_one_line(self):
+        md, _ = self.gates(self.prs_file([pr(1, text=body([lrow("test")]))]))
+        lines = section(md, "## Stages, last 14 days")
+        self.assertNotIn(COST_HEADER, lines)
+        self.assertEqual(lines[-1], "No stages with cost or findings.")
+
+    def test_no_ledger_results_is_one_line(self):
+        md, _ = self.gates(self.prs_file([pr(1, text=body(cost_obj=cost([crow("plan", 5)])))]))
+        lines = section(md, "## Stages, last 14 days")
+        self.assertNotIn(LEDGER_HEADER, lines)
+        self.assertEqual(lines[0], "No ledger results.")
+
+
+class MarkdownReasonTests(GatesCase):
+    def reasons(self, rows):
+        md, data = self.gates(self.prs_file(
+            [pr(n + 1, text=body([row])) for n, row in enumerate(rows)]))
+        return md, section(md, REASONS), data
+
+    def test_the_three_most_common_reasons_of_a_stage_then_how_many_more(self):
+        counts = {"a": 1, "b": 4, "c": 3, "d": 2, "e": 1}
+        rows = [lrow("qa", "skipped", reason=reason) for reason, n in counts.items()
+                for _ in range(n)]
+        md, lines, data = self.reasons(rows)
+        self.assertEqual(lines, ["- qa", "  - skipped: b (4)", "  - skipped: c (3)",
+                                 "  - skipped: d (2)", "  - and 2 more reasons in the `--json` report"])
+        self.assertEqual(md.count("skipped: b (4)"), 1)  # the rolling window only
+        self.assertEqual(len(stage(data, "rolling", "qa")["ledger"]["rows"]), 11)
+
+    def test_one_more_reason_is_singular_and_three_have_no_more_line(self):
+        _, lines, _ = self.reasons([lrow("qa", "skipped", reason=r) for r in "abcd"])
+        self.assertEqual(lines[-1], "  - and 1 more reason in the `--json` report")
+        _, lines, _ = self.reasons([lrow("qa", "skipped", reason=r) for r in "abc"])
+        self.assertEqual(len(lines), 4)
+
+    def test_a_long_reason_is_cut_to_120_characters(self):
+        exact, long = "e" * 120, "l" * 121
+        _, lines, data = self.reasons([lrow("lint", "skipped", reason=exact),
+                                       lrow("qa", "failed", 1, reason=long)])
+        self.assertIn(f"  - skipped: {exact} (1)", lines)
+        self.assertIn(f"  - failed: {'l' * 117}... (1)", lines)
+        self.assertEqual(stage(data, "rolling", "qa")["ledger"]["rows"][0]["reason"], long)
+
+    def test_no_skips_or_failures(self):
+        _, lines, _ = self.reasons([lrow("test")])
+        self.assertEqual(lines, ["None."])
 
 
 class WindowBoundaryTests(GatesCase):
