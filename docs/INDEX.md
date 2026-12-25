@@ -37,6 +37,7 @@
 | bench-retro: retro report over merged PRs grouped by run-ledger profile (bench 0.2.0) | [requirements.md](specs/bench-retro/requirements.md), [design.md](specs/bench-retro/design.md) | Approved |
 | bench-mine: mine merged PRs into candidate tasks, review sheet, curate (bench 0.3.0) | [requirements.md](specs/bench-mine/requirements.md), [design.md](specs/bench-mine/design.md) | Approved |
 | run-effort: one effort setting for ship, enforced fix-round and time limits, cost on the PR (0.30.0) | [`requirements.md`](specs/run-effort/requirements.md), [`design.md`](specs/run-effort/design.md) | Approved |
+| harness-review: findings per gate in each ship run, numbers per gate over merged PRs, a skill that proposes what to fix, keep, scale or cut (0.31.0, bench 0.4.0) | [`requirements.md`](specs/harness-review/requirements.md), [`design.md`](specs/harness-review/design.md) | Approved |
 
 ## Research
 
