@@ -132,7 +132,7 @@ family, configured by `review.secondOpinion` in `.claude/sdd/config.json`.
 2. Record `review-second` as ran or skipped with the printed reason:
    - Exit 0 and findings merged: `ledger.py record --stage review-second --status ran --exit 0`.
    - Exit 0 and a `SKIPPED: <reason>` line: `ledger.py record --stage review-second --status skipped --reason "<reason>"`.
-     An unset command prints `SKIPPED: review.secondOpinion.command is not set`. A skipped second opinion
+     `SKIPPED: review.secondOpinion.command is not set` is the exception: record nothing. A skipped second opinion
      leaves the findings as they were.
    - Exit 2 is any usage or setup error (a missing or invalid findings file, bad config, a git failure):
      stop and report it, record `--status failed --exit 2 --reason "<message>"`, and do not go on to Step 5.

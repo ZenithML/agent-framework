@@ -15,7 +15,7 @@ Harness-agnostic (python3 standard library only). Two subcommands:
 Usage:
   evidence.py snapshot --label <name> [--out DIR] [--config PATH] [--only test,lint,...]
                        [--paths P ...] [--metric-cmd CMD ...] [--bench-runs N]
-                       [--timeout SECONDS] [--json]
+                       [--timeout SECONDS] [--json] [--test-files FILE ...]
   evidence.py compare BEFORE.json AFTER.json [--max-coverage-drop PTS] [--max-mutation-drop PTS]
                        [--max-bench-regression PCT] [--allow-fewer-tests]
                        [--lower-is-better NAME ...] [--higher-is-better NAME ...]
@@ -28,6 +28,8 @@ change end to end). Commands come from `commands.<name>` in the config. A `{chan
 `commands.bench` runs --bench-runs times (default 5) and records the median wall time.
 --metric-cmd runs an extra command only for the `METRIC` lines it prints (for example a count of
 remaining uses of an old API); a failing --metric-cmd is a usage error, not evidence.
+--test-files runs `commands.testOne` once for each file (its `{file}` is filled in) and records the
+result per file under `test_files`. Without --only, nothing else runs.
 Snapshots land in --out (default .review/evidence) as <label>.json; a .review/ directory gets a
 `.gitignore` of `*` so evidence is never committed by accident.
 """
@@ -228,17 +230,22 @@ def snapshot(args):
         print(f"{cfg_path} is not valid JSON: {e}", file=sys.stderr)
         return 2
     commands = cfg.get("commands", {})
-    only = [c.strip() for c in args.only.split(",")] if args.only else CHECKS
+    only = [c.strip() for c in args.only.split(",")] if args.only else [] if args.test_files else CHECKS
     unknown = [c for c in only if c not in CHECKS]
     if unknown:
         print(f"unknown check(s): {', '.join(unknown)}; choose from {', '.join(CHECKS)}", file=sys.stderr)
+        return 2
+    test_one = commands.get("testOne") or ""
+    if args.test_files and "{file}" not in test_one:
+        print("--test-files needs commands.testOne with a {file} placeholder", file=sys.stderr)
         return 2
 
     snap = {"version": VERSION, "label": args.label,
             "created": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "git": {"sha": git(root, "rev-parse", "HEAD"), "branch": git(root, "branch", "--show-current"),
                     "dirty": bool(git(root, "status", "--porcelain"))},
-            "paths": args.paths, "commands": {}, "skipped": {}, "tests": None, "coverage": None,
+            "paths": args.paths, "commands": {}, "skipped": {}, "tests": None,
+            "test_files": None, "coverage": None,
             "mutation": None, "bench": None, "metrics": {}, "size": None}
 
     for name in only:
@@ -274,6 +281,13 @@ def snapshot(args):
             snap["mutation"] = found if found is not None else mutation_from_output(out)
         if name == "bench" and code == 0:
             snap["bench"] = {"runs": durations, "median": statistics.median(durations)}
+    for given in args.test_files:
+        name = os.path.normpath(given).replace(os.sep, "/")
+        cmd = test_one.replace("{file}", shlex.quote(name))
+        code, out, secs, _ = run(cmd, root, args.timeout)
+        snap["test_files"] = snap["test_files"] or {}
+        snap["test_files"][name] = {"cmd": cmd, "exit": code, "seconds": secs, "tests": parse_tests(out),
+                                    "tail": "\n".join(clean(out).rstrip().splitlines()[-TAIL:])}
     for cmd in args.metric_cmd:
         code, out, _, _ = run(cmd, root, args.timeout)
         found = metrics_from_output(out)
@@ -304,6 +318,8 @@ def snapshot(args):
               f"{' (dirty tree)' if snap['git']['dirty'] else ''} -> {target}")
         for name, c in snap["commands"].items():
             print(f"  {name}: {'pass' if c['ok'] else 'FAIL (exit %d)' % c['exit']} in {c['seconds']}s")
+        for name, c in (snap["test_files"] or {}).items():
+            print(f"  {name}: {'pass' if c['exit'] == 0 else 'FAIL (exit %d)' % c['exit']} in {c['seconds']}s")
         for name, why in snap["skipped"].items():
             print(f"  {name}: skipped, {why}")
     return 0
@@ -463,6 +479,8 @@ def main(argv=None):
                    help="relative to --root (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     s.add_argument("--only", help="comma-separated subset of: " + ",".join(CHECKS))
     s.add_argument("--paths", nargs="*", default=[], help="area paths: fills {changed_files}, measures size")
+    s.add_argument("--test-files", nargs="+", default=[], metavar="FILE",
+                   help="run commands.testOne for each of these test files")
     s.add_argument("--metric-cmd", action="append", default=[], metavar="CMD",
                    help="extra command run only for its METRIC lines (repeatable)")
     s.add_argument("--bench-runs", type=int, default=5)

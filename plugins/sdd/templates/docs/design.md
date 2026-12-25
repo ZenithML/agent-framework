@@ -51,9 +51,12 @@
 
 ### QA Scenarios
 
-<!-- Observable behaviour tests. Must be executable without reading source code. -->
+<!-- Observable behaviour tests. Must be executable without reading source code.
+     One heading per scenario: the proof check matches recorded proof to these titles. -->
 
-- <describe observable behaviour to verify>
+#### <scenario title>
+
+<steps, and what must be seen>
 
 ## Edge Cases & Error Handling
 

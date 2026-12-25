@@ -232,25 +232,28 @@ def norm(text):
 
 
 def qa_titles(text):
-    """Titles of the ### headings under '## QA Scenarios', or None when that heading is absent."""
+    """(titles, bullets) of the QA Scenarios section, or None when that heading is absent. The
+    heading is level 2 or, as in the design template, level 3; the titles are the headings one
+    level below it. bullets says whether the section has list items."""
     lines = text.splitlines()
-    start = None
+    start = level = None
     for i, line in enumerate(lines):
-        if line.strip() == "## QA Scenarios":
-            start = i + 1
+        if line.strip() in ("## QA Scenarios", "### QA Scenarios"):
+            start, level = i + 1, line.strip().index(" ")
             break
     if start is None:
         return None
-    titles = []
+    titles, bullets = [], False
     for line in lines[start:]:
-        if line.startswith("## "):  # the next level-2 heading ends the section
+        if re.match(rf"#{{1,{level}}}\s", line):  # a heading of the same or a higher level ends it
             break
-        m = re.match(r"###\s+(.*)$", line)
+        bullets = bullets or re.match(r"[-*]\s", line) is not None
+        m = re.match(rf"#{{{level + 1}}}\s+(.*)$", line)
         if m:
             title = " ".join(TITLE_PREFIX.sub("", m.group(1).strip(), count=1).split())
             if title:
                 titles.append(title)
-    return titles
+    return titles, bullets
 
 
 def manifest_problems(data, proof_dir):
@@ -319,11 +322,14 @@ def coverage_problems(design, entries):
     if not design.is_file():
         return [f"no design file at {design}"]
     try:
-        titles = qa_titles(design.read_text(encoding="utf-8"))
+        found = qa_titles(design.read_text(encoding="utf-8"))
     except UnicodeDecodeError:
         return [f"design is not UTF-8: {design}"]
-    if titles is None:
-        return ["design has no ## QA Scenarios heading"]
+    if found is None:
+        return ["design has no QA Scenarios heading (level 2 or 3)"]
+    titles, bullets = found
+    if bullets and not titles:
+        return ["the QA Scenarios are a list: give each QA scenario its own heading, one level below"]
     covered = {norm(e["scenario"]) for e in entries
                if isinstance(e, dict) and isinstance(e.get("scenario"), str)}
     return [f'no proof for QA scenario "{t}"' for t in titles if norm(t) not in covered]

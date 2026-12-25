@@ -973,8 +973,10 @@ class MergedFromMainTests(ReadonlyBase):
     def test_changed_deleted_and_skipped_on_main_passes(self):
         self.main_changes()
         self.merge()
-        code, out = self.readonly()
-        self.assertEqual(code, 0, out)
+        for commit in (self.red, self.start):  # the start commit is on main itself
+            self.red = commit
+            code, out = self.readonly()
+            self.assertEqual(code, 0, out)
 
     def test_the_branch_named_in_the_config_is_used(self):
         self.main_changes()

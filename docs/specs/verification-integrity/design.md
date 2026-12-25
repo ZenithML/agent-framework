@@ -64,6 +64,14 @@ One script, four subcommands, sharing config loading and the test-file matcher h
 - `ran --before B --after A --added F...`: reads the two snapshots' `tests` objects; `total =
   passed + failed`. No `--added`: OK. Either `tests` null: UNKNOWN, exit 0. `after <= before`:
   FAIL, exit 1.
+- `ran --files S --added F...`: reads `test_files` of one snapshot (`{path: {cmd, exit, seconds, tests,
+  tail}}`), which `evidence.py --test-files` writes. The commands run in `evidence.py`, so `gate-tests.py`
+  itself still starts nothing but git, and a host may keep allowing it without asking.
+- `readonly` and merges from main: the changes since C count only when this branch made them. Its own
+  commits are `rev-list C..HEAD --not <main refs>`. A plain commit counts for the files it took lines from
+  or deleted and the markers it added. A two-parent merge counts for a test file whose content is not what
+  `git merge-file` gives for its two parents and their merge base. Main refs that already hold HEAD are left
+  out, so work on main itself is checked in full.
 - `listed`: reads `test.suiteList`; parses JSON array, else lines. Lists tracked files with
   `git ls-files`, keeps test files not matched by `test.suiteExclude`, and fails for each one not in
   the list (paths compared after stripping `./`).
