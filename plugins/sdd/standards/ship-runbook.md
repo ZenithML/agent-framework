@@ -152,29 +152,31 @@ Under `strict` critique and QA are always per task and the second opinion is on,
   design decision, `standard` for an ordinary feature, `thorough` for a change across several domains or one
   that is hard to undo. `pipeline.effort` in the config wins over the pick.
 
-Show the user the `[Ship] Effort:` line it prints; they can answer with another level (`start --new`). Use the
+Show the user the `[Ship] Effort:` line it prints; they can answer with another level
+(`effort.py start --change --effort <level>`, which keeps the time and rounds already used). Use the
 profile it prints for the rest of the run. Exit 2 with "a run is already open" means this run's state survived
-a lost context: read it with `effort.py show` and carry on. Use `--new` only when that run was abandoned or the
-user changed the level.
+a lost context when the branch it names is this run's: read it with `effort.py show` and carry on. When it names
+another change, that run was abandoned: use `--new`.
 When the printed `session_reasoning` differs from this session's setting, say so once: only the user or the host can change it.
 
 **Stages.** Run `effort.py stage <name>` when a stage starts; it closes the one before. Names: `readiness`,
 `spec`, `plan`, `implement`, `critique`, `qa`, `explore`, `proof`, `review`, `refresh`, `publish`. When the
 host reports the tokens an agent used, add them with `effort.py tokens <count>`.
 
-**Fix rounds.** Before every fix round, ask for it: `effort.py spend <loop>`, with `--key <task id>` in a loop
-that runs per task. Exit 0 allows the round. Exit 1 means the cap is used: do what the stage says for a spent
+**Fix rounds.** Before every fix round, ask for it: `effort.py spend <loop>`, with `--key <task number>` in the loops
+marked per task below (leave it out when one pass covers the whole change). Exit 0 allows the round. Exit 1 means the cap is used: do what the stage says for a spent
 budget. The script decides; the cycle numbers written in the stages below are the `thorough` caps.
 
 | Loop | Ask before |
 |---|---|
 | `spec-critic`, `design-critic` | revising requirements.md or design.md after a critic REVISE |
 | `design-gate` | revising design.md after `gate-design.py` fails |
-| `test-gate`, `boundary-gate`, `readonly-gate`, `mutation-gate` | sending that gate's failure to the executor |
-| `red-test` | sending a red `<TEST_CMD>` to the executor |
-| `code-critic` | sending a code critic REVISE to the executor |
-| `qa` | sending a tester FAIL to the executor |
+| `test-gate`, `boundary-gate`, `readonly-gate`, `mutation-gate` (per task) | sending that gate's failure to the executor |
+| `red-test` (per task) | sending a red `<TEST_CMD>` to the executor |
+| `code-critic` (per task) | sending a code critic REVISE to the executor |
+| `qa` (per task) | sending a tester FAIL to the executor |
 | `review` | the fixes between pass 1 and pass 2 of Stage 4c |
+| `pre-pr` | a fix round in create-pr Step 2d |
 | `ci` | a code fix after CI fails |
 
 When `spec-critic` or `design-critic` has no round left and the critic still says REVISE, apply that feedback
@@ -184,12 +186,13 @@ without another review, list its points at the Spec gate and in the PR's Review 
 `effort.py resume` when they answer. Exit 3 from `stage` or `spend` means the time limit is reached:
 
 - Interactive: pause, tell the user what is done and what is left, and ask whether to go on. On yes, run
-  `effort.py resume` and `effort.py extend --minutes <n>`. On no, stop there and leave the branch as it is.
+  `effort.py resume` and `effort.py extend --minutes <n>`. On no, run `effort.py finish`, stop there and leave the branch as it is.
 - Autonomous: skip Stage 4b when it has not run (reason `time limit`), give no more fix rounds, and finish the
   required stages. One that is still failing is an escalation. Never skip a required gate for time.
 
 **End.** Run `effort.py finish` after CI passes, or when the run is abandoned. `effort.py render` prints the
-Cost section for the PR description.
+Cost section for the PR description. After `finish`, replace that section in the open PR once, so it includes the
+publish stage.
 
 ---
 
@@ -427,7 +430,7 @@ and record the warning in the run notes.
 
 ---
 
-## Code Critique (after each implement task)
+## Code Critique (after the implement tasks)
 
 Skipped under `fast`.
 
@@ -703,8 +706,8 @@ commit it attests, never on a dirty tree. The step that runs a gate records it:
 | Boundary Gate | `ledger.py record --stage boundaries` |
 | Readonly gate (strict) | `ledger.py record --stage tests-readonly` |
 | Mutation Gate | `ledger.py record --stage mutation` |
-| Code Critique, per task | `ledger.py record --stage critique` |
-| Stage 4 QA, per task | `ledger.py record --stage qa` |
+| Code Critique, per task or once for the whole change | `ledger.py record --stage critique` |
+| Stage 4 QA, per task or once for the whole change | `ledger.py record --stage qa` |
 | Stage 4b Explore | `ledger.py record --stage explore` |
 | Proof Gate | `ledger.py record --stage proof` |
 | Stage 4c review, after each `gate-review.py` run | `ledger.py record --stage review` |

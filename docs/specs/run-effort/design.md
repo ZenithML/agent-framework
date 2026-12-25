@@ -12,9 +12,9 @@ runbook calls it; `ledger.py` is untouched.
 
 | Command | Does | Exit |
 |---|---|---|
-| `start [--effort E] [--profile P] [--pick E --reason R] [--new]` | resolves the level, writes the state, prints the settings | 0, 2 |
+| `start [--effort E] [--profile P] [--pick E --reason R] [--change \| --new]` | resolves the level, writes the state, prints the settings | 0, 2 |
 | `stage NAME` | closes the open stage and opens NAME | 0, 3 over time |
-| `spend LOOP [--key TASK]` | counts one fix round | 0 go, 1 cap used, 3 over time |
+| `spend LOOP [--key TASK]` | counts one fix round; refused while paused; a key only for per-task loops | 0 go, 1 cap used, 3 over time |
 | `pause`, `resume` | stops and restarts the clock while waiting for the user | 0 |
 | `extend --minutes N` | raises the limit | 0 |
 | `tokens N [--stage NAME]` | adds tokens to a stage | 0 |
@@ -37,7 +37,7 @@ Exit 2 is always a usage or setup problem, as in the other gate scripts.
 | Suggested session reasoning | medium | high | high |
 
 All levels: 2 rounds for the design, test, boundary and mutation gates, red tests and code critique, 1 for
-the readonly gate and diff review, 3 for CI.
+the readonly gate and diff review, 3 for the checks before the PR and 3 for CI.
 
 ### Resolution
 
@@ -47,12 +47,12 @@ the readonly gate and diff review, 3 for CI.
    fits it.
 3. Only `--effort`, or else `pipeline.effort`: `light` is `fast`; the others are `strict` when
    `pipeline.profile` is `strict`, else `standard`. `light` with a `strict` repository is exit 2.
-4. Otherwise `--pick`, raised to `standard` when `pipeline.profile` is `standard`, and to `thorough` when it
-   is `strict`; with no pick, the default level of `pipeline.profile`, else `standard`.
+4. Otherwise `--pick`, kept within `pipeline.profile` when that is set: `fast` is always `light`, `standard` is
+   at least `standard`, `strict` is `thorough`; with no pick, the default level of `pipeline.profile`, else `standard`.
 
 ### Data Model
 
-`.review/effort.json`, replaced whole on each write, ignored by git: version, effort, profile, source,
+`.review/effort.json`, replaced whole on each write, ignored by git: version, branch, effort, profile, source,
 reason, limit in minutes, `started`, `finished`, `paused_at`, `active` seconds with `ticked_at`, the open
 stage, per-stage `{seconds, tokens}`, and rounds keyed `loop` or `loop:task`.
 

@@ -129,7 +129,7 @@
             "thorough"
           ],
           "default": "auto",
-          "description": "How much a ship run does: number of critic, QA and fix rounds, exploratory QA, second-opinion review and a limit on active minutes (light 60, standard 180, thorough 360). auto (default): the session picks a level for each change, says why, and never goes below pipeline.profile. light runs the fast profile. The ship flag --effort overrides it for one run."
+          "description": "How much a ship run does: number of critic, QA and fix rounds, exploratory QA, second-opinion review and a limit on active minutes (light 60, standard 180, thorough 360). auto (default): the session picks a level for each change, says why, and stays within pipeline.profile. light runs the fast profile. The ship flag --effort overrides it for one run."
         },
         "profile": {
           "type": "string",

@@ -97,7 +97,7 @@ One setting for how much a run does:
 ```
 
 With `auto` (the default) the session picks a level for each change and says why.
-`/sdd:ship --effort light|standard|thorough` sets it for one run. An automatic pick never goes below
+`/sdd:ship --effort light|standard|thorough` sets it for one run. An automatic pick stays within
 `pipeline.profile`, and `light` is refused when that is `strict`.
 
 `effort.py` counts fix rounds and active minutes, so a run cannot argue its way past them. Time spent

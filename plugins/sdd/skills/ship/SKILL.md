@@ -64,7 +64,7 @@ time limit ask the user whether to go on. The PR shows what each stage cost.
 ## Profiles: scale the pipeline to the risk
 
 The profile comes from `--profile`, otherwise from the effort and `pipeline.profile` in
-`.claude/sdd/config.json` (`$SDD_CONFIG` when set), otherwise it is `standard`; `effort.py start` prints it. No automatic pick goes below `pipeline.profile`. An unknown value stops the run and asks the user.
+`.claude/sdd/config.json` (`$SDD_CONFIG` when set), otherwise it is `standard`; `effort.py start` prints it. An automatic pick stays within `pipeline.profile`. An unknown value stops the run and asks the user.
 Log `[Ship] Profile: <profile> (<flag | config | default>)`.
 
 | Profile | Runs | Use for |

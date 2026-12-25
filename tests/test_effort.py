@@ -26,6 +26,9 @@ class EffortCase(unittest.TestCase):
         self.clock = 1_000_000.0
         real = effort.now
         effort.now = lambda: self.clock
+        self.branch = "feat/a"
+        self.addCleanup(setattr, effort, "branch", effort.branch)
+        effort.branch = lambda: self.branch
         self.addCleanup(setattr, effort, "now", real)
 
     def run_cli(self, *args):
@@ -88,7 +91,7 @@ class ResolveTests(EffortCase):
             ([P, "fast"], {"profile": "strict"}, ("light", "fast")),
             ([E, "light"], {"profile": "standard"}, ("light", "fast")),
             ([K, "light"], None, ("light", "fast")),
-            ([K, "thorough"], {"profile": "fast"}, ("thorough", "standard")),
+            ([K, "thorough"], {"profile": "fast"}, ("light", "fast")),
             ([K, "light"], {"profile": "standard"}, ("standard", "standard")),
             ([K, "standard"], {"profile": "strict"}, ("thorough", "strict")),
             ([K, "light"], {"effort": "thorough"}, ("thorough", "standard")),
@@ -104,7 +107,7 @@ class ResolveTests(EffortCase):
     def test_a_raised_pick_says_so_and_keeps_the_reason(self):
         out = self.check(["--pick", "light", "--reason", "one file"], {"profile": "standard"},
                          ("standard", "standard"))
-        self.assertIn("(picked): one file; raised from light by pipeline.profile standard", out)
+        self.assertIn("(picked): one file; changed from light by pipeline.profile standard", out)
 
     def test_broken_config_is_a_setup_problem(self):
         self.config.write_text("{")
@@ -179,11 +182,44 @@ class BudgetTests(EffortCase):
             self.assertEqual(self.run_cli(*bad)[0], 2, bad)
         good = json.loads(self.state.read_text())
         for broken in ["{", "[]", "{}", json.dumps({**good, "stages": {"spec": 1}}),
-                       json.dumps({**good, "effort": []}), json.dumps({**good, "active": "1"})]:
+                       json.dumps({**good, "effort": []}), json.dumps({**good, "source": None}),
+                       json.dumps({k: v for k, v in good.items() if k != "branch"}), json.dumps({**good, "active": "1"})]:
             self.state.write_text(broken)
             for cmd in (["spend", "qa"], ["render"], ["show"]):
                 self.assertEqual(self.run_cli(*cmd)[0], 2, broken)
                 self.assertIn("effort.json", self.err)
+
+    def test_a_key_works_only_for_per_task_loops(self):
+        self.start()
+        for loop in effort.LOOP_STAGE:
+            want = 0 if loop in effort.PER_TASK else 2
+            self.assertEqual(self.run_cli("spend", loop, "--key", 1)[0], want, loop)
+        self.assertEqual(self.run_cli("spend", "qa", "--key", "task-1")[0], 2)
+
+    def test_extending_a_run_far_past_its_limit_gives_the_agreed_time(self):
+        self.start()
+        self.wait(600)
+        self.run_cli("extend", "--minutes", 60)
+        self.assertEqual(self.run_cli("spend", "qa")[0], 0)
+        self.wait(60)
+        self.assertEqual(self.run_cli("spend", "qa")[0], 3)
+
+    def test_changing_the_level_keeps_what_was_used(self):
+        self.assertEqual(self.start("--change", "--effort", "light")[0], 2)
+        self.start()
+        self.run_cli("stage", "review")
+        self.run_cli("spend", "review")
+        self.wait(170)
+        self.assertEqual(self.start("--change", "--effort", "thorough")[0], 0)
+        self.assertEqual(self.run_cli("spend", "review")[0], 1)
+        self.assertIn("170 of 360", self.run_cli("render")[1])
+
+    def test_no_round_while_paused(self):
+        self.start()
+        self.run_cli("pause")
+        self.assertEqual(self.run_cli("spend", "qa")[0], 2)
+        self.run_cli("resume")
+        self.assertEqual(self.run_cli("spend", "qa")[0], 0)
 
     def test_state_is_ignored_by_git(self):
         self.start()
@@ -193,6 +229,13 @@ class BudgetTests(EffortCase):
 class RenderTests(EffortCase):
     def test_nothing_recorded_prints_nothing(self):
         self.assertEqual(self.run_cli("render"), (0, ""))
+
+    def test_another_branch_gets_no_cost(self):
+        self.start()
+        self.branch = "feat/b"
+        self.assertEqual(self.run_cli("render"), (0, ""))
+        self.run_cli("stage", "spec")
+        self.assertIn("### Cost", self.run_cli("render")[1])
 
     def test_cost_table_and_payload(self):
         self.start()
@@ -234,6 +277,20 @@ class WiringTests(unittest.TestCase):
             self.assertIn(str(level["minutes"]), section)
         for command in ("start", "stage", "spend", "pause", "resume", "extend", "tokens", "finish"):
             self.assertIn(f"effort.py {command}", section)
+
+    def test_standard_effort_batches_critique_and_limits_explore(self):
+        level = effort.LEVELS["standard"]
+        self.assertIn("up to 3 tasks", level["critique_scope"])
+        self.assertIn("UI or a command", level["explore"])
+        runbook = self.read("standards/ship-runbook.md")
+        critique = runbook.split("## Code Critique", 1)[1].split("## Stage 4: QA", 1)[0]
+        self.assertIn("with 3 tasks or fewer (never under `strict`), run this once", critique)
+        qa = runbook.split("## Stage 4: QA", 1)[1].split("## Stage 4b", 1)[0]
+        self.assertIn("spawn one tester with every QA scenario", qa)
+        explore = runbook.split("## Stage 4b", 1)[1].split("## Stage 4c", 1)[0]
+        self.assertIn("at `standard` on only when the change affects a UI or a command", explore)
+        self.assertIn("effort.py start --profile", self.read("skills/productionize/SKILL.md"))
+        self.assertIn("effort.py spend pre-pr", self.read("skills/create-pr/SKILL.md"))
 
     def test_ship_offers_the_flag_and_pr_shows_the_cost(self):
         self.assertIn("[--effort light|standard|thorough]", self.read("skills/ship/SKILL.md"))

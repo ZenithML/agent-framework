@@ -4,17 +4,18 @@
 Harness-agnostic (python3 standard library only). The state is `.review/effort.json`.
 
 Usage:
-  effort.py start [--effort E] [--profile P] [--pick E --reason R] [--config PATH] [--new]
+  effort.py start [--effort E] [--profile P] [--pick E --reason R] [--config PATH]
+                  [--change | --new]   change the level and keep what was used | drop an open run
   effort.py stage NAME            close the open stage and open NAME
-  effort.py spend LOOP [--key K]  ask for one more fix round of LOOP (K: the task id)
+  effort.py spend LOOP [--key K]  ask for one more fix round of LOOP (K: the task number)
   effort.py pause | resume        stop the clock while the run waits for the user
   effort.py extend --minutes N    raise the time limit after the user agreed
   effort.py tokens N [--stage S]  add tokens the host reported to a stage
   effort.py finish                close the run
   effort.py show | render         print the settings | the Cost section of the PR description
 
-  --effort and --profile are the user's flags. --pick is the session's own choice; it never goes
-  below pipeline.profile in the config, and a flag or pipeline.effort wins over it.
+  --effort and --profile are the user's flags. --pick is the session's own choice; it stays
+  within pipeline.profile in the config, and a flag or pipeline.effort wins over it.
 
 Exit:  0 ok, 1 the loop's rounds are used up, 2 usage or setup problem, 3 the time limit is reached.
        `stage` still opens the stage on exit 3; `spend` counts nothing on exit 1 or 3.
@@ -23,6 +24,7 @@ import argparse
 import base64
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -39,14 +41,15 @@ LEVELS = {
 FITS = {"fast": ("light",), "standard": ("standard", "thorough"),
         "strict": ("thorough", "standard")}  # the first one is the profile's default
 SAME = {"design-gate": 2, "test-gate": 2, "boundary-gate": 2, "readonly-gate": 1, "mutation-gate": 2,
-        "red-test": 2, "code-critic": 2, "review": 1, "ci": 3}
+        "red-test": 2, "code-critic": 2, "review": 1, "pre-pr": 3, "ci": 3}
 CAPS = {"light": {**SAME, "spec-critic": 0, "design-critic": 0, "qa": 0},
         "standard": {**SAME, "spec-critic": 1, "design-critic": 1, "qa": 2},
         "thorough": {**SAME, "spec-critic": 2, "design-critic": 2, "qa": 3}}
 LOOP_STAGE = {"spec-critic": "spec", "design-critic": "plan", "design-gate": "plan",
               "test-gate": "implement", "boundary-gate": "implement", "readonly-gate": "implement",
               "mutation-gate": "implement", "red-test": "implement", "code-critic": "critique",
-              "qa": "qa", "review": "review", "ci": "publish"}
+              "qa": "qa", "review": "review", "pre-pr": "publish", "ci": "publish"}
+PER_TASK = ("test-gate", "boundary-gate", "readonly-gate", "mutation-gate", "red-test", "code-critic", "qa")
 STAGES = ("readiness", "spec", "plan", "implement", "critique", "qa", "explore", "proof", "review",
           "refresh", "publish")
 STATE = ".review/effort.json"
@@ -59,6 +62,16 @@ class UsageError(Exception):
 
 def now():
     return time.time()
+
+
+def branch():
+    """The checked-out branch, or None outside git or on a detached HEAD."""
+    try:
+        r = subprocess.run(["git", "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True,
+                           encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return r.stdout.strip() or None
 
 
 # ---- resolving the level ----------------------------------------------------
@@ -99,15 +112,17 @@ def resolve(effort, profile, pick, cfg_effort, cfg_profile):
         if chosen == "light":
             return chosen, "fast", source, None
         return chosen, "strict" if cfg_profile == "strict" else "standard", source, None
-    floor = FITS[cfg_profile][0] if cfg_profile else None
-    if pick:
-        order = list(LEVELS)
-        if floor and order.index(pick) < order.index(floor):
-            return floor, cfg_profile, "picked", f"raised from {pick} by pipeline.profile {cfg_profile}"
-        if pick == "light":
-            return pick, "fast", "picked", None
-        return pick, "strict" if cfg_profile == "strict" else "standard", "picked", None
-    return floor or "standard", cfg_profile or "standard", "config" if floor else "default", None
+    if not pick:
+        profile = cfg_profile or "standard"
+        return FITS[profile][0], profile, "config" if cfg_profile else "default", None
+    if not cfg_profile:
+        return pick, "fast" if pick == "light" else "standard", "picked", None
+    level = pick
+    order = list(LEVELS)
+    if pick not in FITS[cfg_profile] or order.index(pick) < order.index(FITS[cfg_profile][0]):
+        level = FITS[cfg_profile][0]
+    note = None if level == pick else f"changed from {pick} by pipeline.profile {cfg_profile}"
+    return level, cfg_profile, "picked", note
 
 
 # ---- state ------------------------------------------------------------------
@@ -124,6 +139,8 @@ def well_formed(s):
             and (s.get("stage") is None or s.get("stage") in STAGES)
             and isinstance(s.get("rounds"), dict)
             and all(isinstance(v, int) for v in s["rounds"].values())
+            and isinstance(s.get("source"), str)
+            and all(k in s and (s[k] is None or isinstance(s[k], str)) for k in ("reason", "branch"))
             and isinstance(s.get("stages"), dict)
             and all(k in STAGES and isinstance(v, dict) and is_number(v.get("seconds"))
                     and (v.get("tokens") is None or is_number(v["tokens"]))
@@ -191,7 +208,7 @@ def time_line(state):
 def settings(state):
     level = LEVELS[state["effort"]]
     strict = state["profile"] == "strict"
-    return {"effort": state["effort"], "profile": state["profile"], "source": state["source"],
+    return {"branch": state["branch"], "effort": state["effort"], "profile": state["profile"], "source": state["source"],
             "reason": state["reason"], "minutes": state["minutes"],
             "critique_scope": "per task" if strict else level["critique_scope"],
             "explore": level["explore"], "second_opinion": level["second_opinion"] or strict,
@@ -203,15 +220,24 @@ def settings(state):
 
 def cmd_start(args):
     path = Path(args.state)
-    if path.exists() and not args.new and not load(path)["finished"]:
-        raise UsageError("a run is already open: carry on with it, or pass --new to start over")
+    old = None
+    if args.change:
+        old = open_run(path)
+    elif path.exists() and not args.new:
+        found = load(path)
+        if not found["finished"]:
+            raise UsageError(f"a run is already open on branch {found['branch']}: carry on with it, "
+                             "or pass --new to drop it")
     effort, profile, source, note = resolve(args.effort, args.profile, args.pick,
                                             *load_pipeline(args.config))
     reason = "; ".join(r for r in ((args.reason or "").strip(), note) if r) or None
     current = now()
     state = {"version": 1, "effort": effort, "profile": profile, "source": source, "reason": reason,
              "minutes": LEVELS[effort]["minutes"], "active": 0.0, "waited": 0.0, "ticked_at": current,
-             "paused": False, "finished": False, "stage": None, "stages": {}, "rounds": {}}
+             "paused": False, "finished": False, "stage": None, "stages": {}, "rounds": {},
+             "branch": branch()}
+    if old:  # a new level gives a new limit, never the used time or rounds back
+        state.update({k: old[k] for k in ("active", "waited", "stage", "stages", "rounds")})
     save(path, state)
     because = f": {reason}" if reason else ""
     print(f"[Ship] Effort: {effort}, profile {profile} ({source}){because}")
@@ -223,6 +249,7 @@ def cmd_stage(args):
     path = Path(args.state)
     state = open_run(path)
     state["stage"], state["paused"] = args.name, False
+    state["branch"] = branch()  # `start` runs before the feature branch exists
     state["stages"].setdefault(args.name, {"seconds": 0.0, "tokens": None})
     save(path, state)
     print(f"{args.name}: {time_line(state)}")
@@ -235,6 +262,10 @@ def cmd_stage(args):
 def cmd_spend(args):
     path = Path(args.state)
     state = open_run(path)
+    if state["paused"]:
+        raise UsageError("the run is paused: run `effort.py resume` first")
+    if args.key and args.loop not in PER_TASK:
+        raise UsageError(f"{args.loop} runs once per change: no --key")
     key = f"{args.loop}:{args.key}" if args.key else args.loop
     used, cap = state["rounds"].get(key, 0), CAPS[state["effort"]][args.loop]
     code = 1 if used >= cap else 3 if over_time(state) else 0
@@ -259,7 +290,8 @@ def cmd_pause(args):
 def cmd_extend(args):
     path = Path(args.state)
     state = open_run(path)
-    state["minutes"] += args.minutes
+    # Count from now when the run is already past its limit, so the user gets the time they agreed to.
+    state["minutes"] = max(state["minutes"], state["active"] / 60) + args.minutes
     save(path, state)
     print(f"extended: {time_line(state)}")
     return 0
@@ -321,8 +353,9 @@ def cmd_render(args):
     path = Path(args.state)
     if path.exists():
         state = load(path)
-        tick(state)  # in memory only: count the stage that is still open
-        sys.stdout.write(render_text(state))
+        if state["branch"] == branch():  # another branch's cost does not belong on this one's PR
+            tick(state)  # in memory only: count the stage that is still open
+            sys.stdout.write(render_text(state))
     return 0
 
 
@@ -345,14 +378,16 @@ def build_parser():
     p.add_argument("--pick", choices=tuple(LEVELS))
     p.add_argument("--reason")
     p.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG)
-    p.add_argument("--new", action="store_true", help="drop a run that is still open")
+    again = p.add_mutually_exclusive_group()
+    again.add_argument("--change", action="store_true", help="change the level of the open run")
+    again.add_argument("--new", action="store_true", help="drop a run that is still open")
     p.set_defaults(func=cmd_start)
     p = sub.add_parser("stage", help="open a stage")
     p.add_argument("name", choices=STAGES)
     p.set_defaults(func=cmd_stage)
     p = sub.add_parser("spend", help="ask for one more fix round")
     p.add_argument("loop", choices=sorted(LOOP_STAGE))
-    p.add_argument("--key", help="the task id, for loops that run per task")
+    p.add_argument("--key", type=positive, help="the task number, for loops that run per task")
     p.set_defaults(func=cmd_spend)
     for name in ("pause", "resume"):
         sub.add_parser(name).set_defaults(func=cmd_pause)
