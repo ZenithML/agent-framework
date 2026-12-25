@@ -91,7 +91,30 @@ class LaterFixTests(FixesCase):
         result = self.run_cli("gates", self.prs_file([self.ship(1)]), "--clone", f"o/r={self.clone}",
                               "--escapes", stub, now=self.now)
         self.assertEqual(result.returncode, 2)
-        self.assertEqual(result.stdout, "error: escapes.py failed (exit 3): boom\n")
+        self.assertEqual(result.stdout, "error: --clone o/r: escapes.py failed (exit 3): boom\n")
+
+    def test_the_error_names_the_repository_of_the_clone_that_fails(self):
+        other = self.dir / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        stub = self.dir / "stub.py"
+        stub.write_text("import os, sys\nif os.path.basename(os.getcwd()) == 'other':\n"
+                        "    sys.stderr.write('boom\\n')\n    sys.exit(3)\n"
+                        "print('{\"escapes\": []}')\n", encoding="utf-8")
+        second = self.prs_file([self.ship(1)], repo="o/s", name="second.json")
+        result = self.run_cli("gates", self.prs_file([self.ship(1)]), second,
+                              "--clone", f"o/r={self.clone}", "--clone", f"o/s={other}",
+                              "--escapes", stub, now=self.now)
+        self.assertEqual((result.returncode, result.stdout),
+                         (2, "error: --clone o/s: escapes.py failed (exit 3): boom\n"))
+
+    def test_a_clone_that_is_no_work_tree_names_its_repository(self):
+        plain = self.dir / "plain"
+        plain.mkdir()
+        result = self.run_cli("gates", self.prs_file([self.ship(1)]), "--clone", f"o/r={plain}",
+                              now=self.now)
+        self.assertEqual((result.returncode, result.stdout),
+                         (2, f"error: --clone o/r: {plain}: not a git work tree\n"))
 
     def test_fix_window_and_malformed_escapes(self):
         record = self.dir / "argv.json"

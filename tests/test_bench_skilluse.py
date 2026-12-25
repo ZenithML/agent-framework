@@ -122,6 +122,28 @@ class SkillUseTests(SkillUseCase):
         ship = [row for row in rows if row["name"] == "ship"][0]
         self.assertEqual((ship["uses"], ship["sessions"]), (4, 3))
 
+    def test_no_log_file_exits_2_and_writes_nothing(self):
+        self.logs.mkdir()
+        (self.logs / "notes.txt").write_text("x", encoding="utf-8")
+        (self.logs / "folder.jsonl").mkdir()
+        other = self.dir / "more"
+        other.mkdir()
+        out = self.dir / "out" / "skills.json"
+        result = self.run_skills("--logs", self.logs, other, "--skills", self.skills, "--json", out,
+                                 code=2)
+        self.assertEqual(result.stdout, f"error: no session logs (*.jsonl) under {self.logs}, {other}\n")
+        self.assertFalse(out.parent.exists())
+
+    def test_the_number_of_log_files_read_follows_the_table(self):
+        self.log("proj/a.jsonl", [call("ship")])
+        self.log("proj/nested/b.jsonl", ["not json"])
+        out = self.dir / "skills.json"
+        result = self.run_skills("--logs", self.logs, self.logs / "proj", "--skills", self.skills,
+                                 "--json", out)
+        self.assertTrue(result.stdout.endswith("| unused | 0 | 0 |\nRead 2 log files.\n"),
+                        result.stdout)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["log_files"], 2)
+
     def test_missing_folders_exit_2(self):
         self.logs.mkdir()
         missing = self.dir / "nope"
