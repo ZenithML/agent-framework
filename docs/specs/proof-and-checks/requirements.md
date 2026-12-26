@@ -72,8 +72,8 @@ it; give agents one reusable verification tool and a feature map.
   every run of characters other than `a-z0-9` replaced by `-`, trimmed of `-`, cut to 40
   characters, or `entry` when that leaves nothing. A file with no extension keeps none. `bug`
   and `agent` are free non-empty strings.
-- **QA scenario title.** In design.md, the text of each `###` heading under the `## QA Scenarios`
-  heading (up to the next `##`), with a leading `Scenario <n>:` or `QA<n>:` prefix and
+- **QA scenario title.** In design.md, the text of each heading one level below the `QA Scenarios`
+  heading (level 2, or level 3 as in the design template; up to the next heading of its level or higher), with a leading `Scenario <n>:` or `QA<n>:` prefix and
   surrounding whitespace removed. A manifest entry matches when its `scenario` equals the title,
   ignoring case and surrounding whitespace.
 - **Grouping.** Corrections are read in time order. Each joins the first existing group whose
@@ -137,9 +137,10 @@ stops a run instead of being noticed by a person later.
   kind or phase, a duplicate id, or an entry whose file is missing, empty or outside
   `.review/proof/`, When `proof.py check` runs, Then it prints one `FAIL:` line per problem and
   exits 1.
-- **AC2.2** Given `--design D` and a scenario title under D's `## QA Scenarios` heading with no
+- **AC2.2** Given `--design D` and a scenario title under D's QA Scenarios heading with no
   entry whose `scenario` equals it, When `check` runs, Then it prints `FAIL: no proof for QA
-  scenario "<title>"` and exits 1.
+  scenario "<title>"` and exits 1. Given the section has list items and no titles, Then it prints a
+  `FAIL:` line that asks for a heading per scenario and exits 1.
 - **AC2.3** Given a bug id with a `before` entry and no `after` entry (or the reverse), When
   `check` runs, Then it prints a `FAIL:` line for that bug and exits 1.
 - **AC2.4** Given `proof.py skip --reason R` with a non-empty R, When `check` runs, Then the

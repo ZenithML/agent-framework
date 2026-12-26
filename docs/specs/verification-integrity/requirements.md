@@ -1,7 +1,7 @@
 # Verification Integrity — Requirements
 
 **Status:** Approved
-**Last Updated:** 2026-12-03
+**Last Updated:** 2026-12-25
 
 ## Problem Statement
 
@@ -141,6 +141,11 @@ tolerated failure to have an owner.
   test count did not rise (<before> -> <after>); is the new file run by commands.test?`.
 - **VI-2.2** Given `--added` files and either snapshot has `tests: null`, Then it prints `UNKNOWN: <which> snapshot has
   no parsed test counts` and exits 0. It never prints `OK` in that case.
+- **VI-2.2a** Given `ran --files S.json --added F...`, where S comes from `evidence.py snapshot
+  --test-files F...` (it runs `commands.testOne` once per file and nothing else), Then it fails once for
+  each added file that was not run, did not exit 0, or passed with a readable count of 0 tests. A count it
+  cannot read is a `NOTE:`, and so is an unset `test.suiteList`, because then nothing shows that
+  `commands.test` runs the file. `--files` together with `--before` or `--after` exits 2.
 - **VI-2.3** Given `--added` with no files, Then it prints `OK: no test files added` and exits 0.
   Given a snapshot path that cannot be read or parsed, or an `--added` path that does not
   exist, Then it exits 2.
@@ -159,11 +164,16 @@ tolerated failure to have an owner.
 - **VI-2.7** Given `--failing NAME...`, Then `known` also fails for each name that is not exactly
   the `test` of a valid entry. Given no known-failures file, Then every `--failing` name fails and
   a run with no `--failing` prints `OK: no known failures` and exits 0.
-- **VI-2.8 (pipeline)** After each executor task that adds test files, the ship runbook takes an
-  `evidence.py` snapshot and runs `ran`, plus `listed` when `test.suiteList` is set; exit 1 goes
+- **VI-2.8 (pipeline)** After each executor task that adds test files, the ship runbook runs those files
+  with `--test-files` when `commands.testOne` is set, else takes two full snapshots, and runs `ran`, plus `listed` when `test.suiteList` is set; exit 1 goes
   back to the executor like a red test (max 2 cycles). When `<TEST_CMD>` is red in a ship run or in
   `create-pr`, the agent runs `known --failing` with the failing names and continues only on exit
   0; the PR's Testing section names each tolerated failure with its owner and `expires`.
+- **VI-2.9 (pipeline)** Given the full `<TEST_CMD>` cannot finish or be trusted on this machine and CI runs
+  the whole suite, Then the run records `test` as skipped with a reason that starts `CI decides:` and names
+  what passed locally (at least every test file the change adds or touches), and it is finished only when
+  CI's full suite is green. A failure in what ran locally is still red. Where CI does not run the whole
+  suite the rule does not apply.
 
 ### Story 3: Run ledger
 
@@ -210,6 +220,9 @@ commit, and CI to fail when that record is missing a stage or is out of date.
   replace it on every push. `docs/configuration.md` shows the consumer CI step
   `python3 .claude/scripts/ledger.py check --from-body "$GITHUB_EVENT_PATH" --head
   "${{ github.event.pull_request.head.sha }}"` with `fetch-depth: 0`.
+- **VI-3.10 (pipeline)** Given an optional check (`lint`, `boundaries`, `tests-listed`, `review-second`, and
+  `mutation` outside `strict`) whose setting is missing or that the profile or effort leaves out, Then the
+  run records no ledger entry for it; the readiness table shows it.
 
 ### Story 4: Independent checks
 
@@ -227,6 +240,10 @@ by a script, and a second opinion from another model family when I ask for one.
   `@unittest.skip`, `.skipTest(`, `t.Skip(`, `@Disabled`, `@Ignore`, `#[ignore]`. A marker matches
   as a substring, so `@unittest.skipIf` and `@pytest.mark.skipif` count, except `@Disabled` and
   `@Ignore`, which match only as whole annotations (so `@IgnoreRest` does not count).
+- **VI-4.2a** Given commits that a merge brought in from `branching.mainBranch` (default `main`, local or
+  `origin/`), Then what they changed in test files does not count. The branch's own commits, merges of other
+  branches, and an edit made in a merge commit (its content is not what git's merge gives by itself) do.
+  Given HEAD is on the main branch, Then every change counts.
 - **VI-4.3** Given C is not an ancestor of HEAD, Then it exits 2. Given no violations, Then it
   prints `OK: <n> test files unchanged since <short C>` and exits 0.
 - **VI-4.4 (pipeline)** Under `standard` and `strict`, the ship runbook runs `readonly --all-tests`

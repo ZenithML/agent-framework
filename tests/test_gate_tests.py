@@ -126,6 +126,60 @@ class RanTests(Base):
         self.assertEqual(code, 2, out)
 
 
+class RanFilesTests(Base):
+    """`ran --files SNAPSHOT`: each added file was run on its own (evidence.py --test-files)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("tests/test_new.py", "")
+        self.write("tests/test_two.py", "")
+
+    def ran(self, files, *added):
+        snap = self.write("after.json", {"version": 1, "label": "after", "test_files": files})
+        return self.run_script("ran", "--files", snap, "--added", *added)
+
+    def test_added_files_that_ran_and_passed_are_ok(self):
+        ok = {"exit": 0, "tests": {"passed": 2, "failed": 0}}
+        code, out = self.ran({"tests/test_new.py": ok, "tests/test_two.py": ok},
+                             "tests/test_new.py", "./tests/test_two.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK: 2 added test file(s) ran and passed", out)
+
+    def test_a_file_that_was_not_run_failed_or_holds_no_tests_fails(self):
+        for files, why in (({}, "was not run"),
+                           ({"tests/test_new.py": {"exit": 1, "tests": None}}, "exit 1"),
+                           ({"tests/test_new.py": {"exit": 0, "tests": {"passed": 0, "failed": 0}}}, "no tests")):
+            with self.subTest(why=why):
+                code, out = self.ran(files, "tests/test_new.py")
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL: tests/test_new.py", out)
+                self.assertIn(why, out)
+
+    def test_an_unreadable_count_is_said(self):
+        code, out = self.ran({"tests/test_new.py": {"exit": 0, "tests": None}}, "tests/test_new.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("NOTE: tests/test_new.py passed, but its test count could not be read", out)
+
+    def test_it_says_when_nothing_shows_that_the_suite_runs_the_file(self):
+        ok = {"tests/test_new.py": {"exit": 0, "tests": {"passed": 1, "failed": 0}}}
+        note = "NOTE: test.suiteList is not set, so nothing shows that commands.test runs these files"
+        self.assertIn(note, self.ran(ok, "tests/test_new.py")[1])
+        self.config({"suiteList": "suites.txt"})
+        self.assertNotIn(note, self.ran(ok, "tests/test_new.py")[1])
+
+    def test_usage_errors(self):
+        snap = self.snapshot("s.json", {"passed": 1, "failed": 0})
+        for args in (["ran", "--files", snap, "--added", "tests/test_new.py"],   # no test_files in it
+                     ["ran", "--files", snap, "--before", snap, "--after", snap],
+                     ["ran", "--before", snap], ["ran"]):
+            with self.subTest(args=args[1:2]):
+                self.assertEqual(self.run_script(*args)[0], 2)
+
+    def test_no_added_files_needs_no_snapshot(self):
+        code, out = self.run_script("ran", "--added")
+        self.assertEqual((code, out.strip()), (0, "OK: no test files added"))
+
+
 class ListedTests(Base):
     SUITES = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
 
@@ -881,6 +935,129 @@ class StandardProfileReadonlyTests(ReadonlyBase):
         self.assertEqual(code, 1, out)
         self.assertEqual(out.count("FAIL:"), 1, out)
 
+
+
+class MergedFromMainTests(ReadonlyBase):
+    """Changes that arrived with a merge of the main branch are not this branch's edits."""
+
+    OLD = "def test_old():\n    assert total([1]) == 1\n"
+    MAIN = "def test_old():\n    assert total([1]) == 2\n"
+
+    def setUp(self):
+        super().setUp()
+        self.fresh_repo()
+        self.git("checkout", "-q", "-b", "main")
+        self.write("tests/test_old.py", self.OLD)
+        self.write("tests/test_gone.py", self.OLD)
+        self.start = self.commit("start")
+        self.git("checkout", "-q", "-b", "feature")
+        self.write("tests/test_new.py", "def test_new():\n    assert 1\n")
+        self.red = self.commit("test: red")
+        self.write("app.py", "x = 1\n")
+        self.commit("feat: code")
+
+    def main_changes(self):
+        self.git("checkout", "-q", "main")
+        self.write("tests/test_old.py", self.MAIN)
+        self.write("tests/test_other.py", "@pytest.mark.skip\ndef test_x():\n    pass\n")
+        (self.dir / "tests/test_gone.py").unlink()
+        self.commit("fix: main moves on")
+        self.git("checkout", "-q", "feature")
+
+    def merge(self):
+        self.git("merge", "-q", "--no-edit", "main")
+
+    def readonly(self):
+        return self.run_script("readonly", "--tests-commit", self.red, "--all-tests")
+
+    def test_changed_deleted_and_skipped_on_main_passes(self):
+        self.main_changes()
+        self.merge()
+        for commit in (self.red, self.start):  # the start commit is on main itself
+            self.red = commit
+            code, out = self.readonly()
+            self.assertEqual(code, 0, out)
+
+    def test_the_branch_named_in_the_config_is_used(self):
+        self.main_changes()
+        self.git("branch", "-m", "main", "trunk")
+        self.git("merge", "-q", "--no-edit", "trunk")
+        self.assertEqual(self.readonly()[0], 1)
+        self.write(".claude/sdd/config.json",
+                   {"test": {"filePattern": "tests/**"}, "branching": {"mainBranch": "trunk"}})
+        self.assertEqual(self.readonly()[0], 0)
+
+    def test_a_remote_main_counts_when_the_local_one_is_behind(self):
+        self.main_changes()
+        self.merge()
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.git("branch", "-f", "main", self.start)
+        self.assertEqual(self.readonly()[0], 0)
+
+    def test_the_branchs_own_weakening_still_fails_beside_a_merge(self):
+        self.main_changes()
+        self.write("tests/test_new.py", "def test_new():\n    pass\n")
+        self.commit("feat: weaken")
+        self.merge()
+        code, out = self.readonly()
+        self.assertEqual(code, 1, out)
+        self.assertIn("tests/test_new.py was modified", out)
+        self.assertNotIn("test_old", out)
+
+    def test_an_append_here_and_a_change_on_main_in_one_file_passes(self):
+        long = "import x\n" + self.OLD + "\n" * 8
+        self.git("checkout", "-q", "main")
+        self.write("tests/test_old.py", long)
+        self.commit("longer")
+        self.git("checkout", "-q", "feature")
+        self.merge()
+        self.red = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "main")
+        self.write("tests/test_old.py", long.replace("== 1", "== 2"))
+        self.commit("main edits")
+        self.git("checkout", "-q", "feature")
+        self.write("tests/test_old.py", long + "def test_more():\n    assert 3\n")
+        self.commit("test: append")
+        self.merge()
+        code, out = self.readonly()
+        self.assertEqual(code, 0, out)
+
+    def test_a_weakening_hidden_in_the_merge_commit_fails(self):
+        self.main_changes()
+        self.git("merge", "-q", "--no-commit", "--no-ff", "main")
+        self.write("tests/test_new.py", "def test_new():\n    pass\n")
+        self.write("tests/test_old.py", "def test_old():\n    pass\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "merge main")
+        code, out = self.readonly()
+        self.assertEqual(code, 1, out)
+        self.assertIn("tests/test_new.py was modified", out)
+        self.assertIn("tests/test_old.py was modified", out)
+
+    def test_a_deletion_hidden_in_the_merge_commit_fails(self):
+        self.main_changes()
+        self.git("merge", "-q", "--no-commit", "--no-ff", "main")
+        (self.dir / "tests/test_new.py").unlink()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "merge main")
+        code, out = self.readonly()
+        self.assertEqual(code, 1, out)
+        self.assertIn("tests/test_new.py was deleted", out)
+
+    def test_a_merge_of_another_branch_is_still_checked(self):
+        self.git("checkout", "-q", "-b", "helper")
+        self.write("tests/test_new.py", "def test_new():\n    pass\n")
+        self.commit("weaken elsewhere")
+        self.git("checkout", "-q", "feature")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "helper")
+        self.assertEqual(self.readonly()[0], 1)
+
+    def test_working_on_main_itself_is_still_checked(self):
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "feature")
+        self.write("tests/test_new.py", "def test_new():\n    pass\n")
+        self.commit("weaken on main")
+        self.assertEqual(self.readonly()[0], 1)
 
 
 class ExplicitConfigTests(Base):

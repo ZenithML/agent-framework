@@ -222,7 +222,8 @@ record. Three optional keys shape the test gates and the second reviewer; all th
   runs. The file is a JSON array of paths, or one path per line; blank lines and lines starting
   with `#` are ignored. `gate-tests.py listed` fails for each tracked test file that is neither in
   the list nor matched by `test.suiteExclude`, so a test file no command runs cannot pass. Unset,
-  the check prints `SKIP`.
+  the check prints `SKIP`. Set it when `commands.testOne` is set: `gate-tests.py ran` then runs only the added
+  files, and this list is what shows that the full command runs them too.
 - `test.suiteExclude` lists globs (fnmatch, as for `test.filePattern`) for test files that the test
   command deliberately does not run, such as end-to-end or integration suites.
 - `review.secondOpinion` runs a reviewer from another model family after `/sdd:review-diff`.

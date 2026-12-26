@@ -98,11 +98,12 @@ single standard-library files:
 - `gate-readiness.py` reports which gates run, skip or warn for the config and the profile
   (`--md` prints the table). It runs first, as Stage 0 of the ship runbook and in `sdd-init`; under
   `strict` it stops on a required gate that is not configured.
-- `gate-tests.py` has four checks on the test gates. `ran` fails when new test files did not raise
-  the test count. `listed` fails for a test file missing from `test.suiteList`. `known` validates
+- `gate-tests.py` has four checks on the test gates. `ran` fails when a new test file did not run
+  and pass on its own (or, without `commands.testOne`, did not raise the test count). `listed` fails for a test file missing from `test.suiteList`. `known` validates
   `.claude/sdd/known-failures.json` and tolerates only named, unexpired failures. `readonly` fails
   when committed tests lost or changed lines, or were deleted, renamed or skipped, after the task's tests
-  commit; `--all-tests` covers the tests that were there before the task too.
+  commit; `--all-tests` covers the tests that were there before the task too. Changes merged in from
+  the main branch do not count.
 - `effort.py` sets how much a ship run does (`start`), counts fix rounds and active minutes (`spend`,
   `stage`), records what each review pass found (`found`), and renders the cost per stage (`render`).
 - `ledger.py` records each stage's result with the commit it ran on (`record`), renders the

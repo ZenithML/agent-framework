@@ -121,8 +121,8 @@ test) → `/sdd:ship` → PR.
   empty stdin exits 2. An existing `.review/.gitignore` is left alone if any line is `*`;
   otherwise `*` is appended. The extension is the source name's last suffix lower-cased (`a.tar.gz`
   → `.gz`, `X.PNG` → `.png`).
-- **proof.py check.** `--design` naming a missing file, or a design with no `## QA Scenarios`
-  heading, prints `FAIL:` and exits 1. Under `skip`, every AC2.1 and AC2.3 check still runs; only
+- **proof.py check.** `--design` naming a missing file, or a design with no QA Scenarios
+  heading (level 2 or 3), prints `FAIL:` and exits 1. Under `skip`, every AC2.1 and AC2.3 check still runs; only
   the scenario coverage check is dropped.
 - **proof.py list.** With `skipped` set, `list` and `list --md` print `Proof skipped: <reason>`
   first, then the entries if any. With no entries and no skip, both print `No proof recorded.`.

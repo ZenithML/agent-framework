@@ -123,7 +123,7 @@ class RunbookStageZeroAndLedgerTests(unittest.TestCase):
         for stage in STAGES:
             with self.subTest(stage=stage):
                 self.assertRegex(ledger, ledger_record(stage))
-        self.assertIn("Every gate and stage is either ran (with its exit code) or skipped (with a reason)", ledger)
+        self.assertIn("ran (with its exit code) or skipped (with a reason)", ledger)
 
     def test_verdict_mapping_and_exit_two_rule_in_ledger_section(self):
         ledger = flat(section(self.raw, "## Ledger", "## State Machine"))
@@ -177,19 +177,36 @@ class RunbookTestGateTests(unittest.TestCase):
     def test_test_gates_run_on_every_task_and_record_tests_ran(self):
         gates = flat(section(self.raw, "**Test gates (after each executor task).**", "**Boundary gate (when"))
         for needle in [
+            "evidence.py snapshot --label after-<task> --test-files <test files>",
+            "gate-tests.py ran --files .review/evidence/after-<task>.json --added <test files>",
             "evidence.py snapshot --label before-<task> --only test",
             "gate-tests.py ran --before .review/evidence/before-<task>.json",
-            "Run it on every task, including one that adds no test files: with no `--added` it prints "
-            "`OK: no test files added`.",
+            "Run the `ran` check on every task. For one that adds no test files, "
+            "`gate-tests.py ran --added` prints `OK: no test files added`.",
             "ledger.py record --stage tests-ran --status ran --exit 0",
             "Send it back to the executor like a red test (max 2 cycles)",
             "Exit 2 is a setup problem: escalate",
             "gate-tests.py listed",
             "ledger.py record --stage tests-listed --status ran --exit <code>",
-            "`--reason \"test.suiteList is not set\"`",
+            "When it is not set, record nothing: the readiness table already says so.",
         ]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, gates)
+
+    def test_a_suite_left_to_ci_is_recorded_as_such_and_waits_for_ci(self):
+        rule = flat(section(self.raw, "**CI decides.**", "### 3a. Prosecutor"))
+        create_pr = flat((ROOT / "plugins/sdd/skills/create-pr/SKILL.md").read_text(encoding="utf-8"))
+        record = ('ledger.py record --stage test --status skipped --reason '
+                  '"CI decides: <why>; passed here: <what ran>"')
+        for text in (rule, create_pr):
+            self.assertIn(record, text)
+            self.assertIn("finished only when CI's full suite is green", text)
+        self.assertIn("Where CI does not run the whole suite this rule does not apply.", rule)
+
+    def test_optional_checks_that_are_off_get_no_ledger_entry(self):
+        ledger = flat(section(self.raw, "## Ledger\n", "| Step | Record |"))
+        self.assertIn("gets no entry: `lint`, `boundaries`, `tests-listed`, `mutation` (except under `strict`) "
+                      "and `review-second`", ledger)
 
     def test_known_failures_rule_records_test_skipped_and_known_failures_ran(self):
         known = flat(section(self.raw, "**Known failures.**", "### 3a. Prosecutor"))
@@ -347,7 +364,7 @@ class ReviewDiffSecondOpinionTests(unittest.TestCase):
             "Record `review-second` as ran or skipped with the printed reason:",
             "ledger.py record --stage review-second --status ran --exit 0",
             "ledger.py record --stage review-second --status skipped --reason \"<reason>\"",
-            "An unset command prints `SKIPPED: review.secondOpinion.command is not set`.",
+            "`SKIPPED: review.secondOpinion.command is not set` is the exception: record nothing.",
             "Exit 2 is any usage or setup error (a missing or invalid findings file, bad config, a git failure): "
             "stop and report it, record `--status failed --exit 2 --reason \"<message>\"`, and do not go on to Step 5.",
             "`gate-review.py` runs as before.",

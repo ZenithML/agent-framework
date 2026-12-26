@@ -334,25 +334,30 @@ Every invocation receives **only**:
 
 Do NOT pass: other tasks' diffs, tester history, your internal state.
 
-**Test gates (after each executor task).** Take a snapshot of the test counts before the executor starts the
-task and another after it commits, then run the `ran` check. Run it on every task, including one that
-adds no test files: with no `--added` it prints `OK: no test files added`.
+**Test gates (after each executor task).** Run the `ran` check on every task. For one that adds no test files,
+`gate-tests.py ran --added` prints `OK: no test files added`. When `commands.testOne` is set, run only the
+added files, after the executor commits:
+```
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label after-<task> --test-files <test files>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py ran --files .review/evidence/after-<task>.json --added <test files>
+```
+When it is not set, compare the test counts of two full runs, one before the executor starts and one after it
+commits:
 ```
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label before-<task> --only test
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label after-<task> --only test
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py ran --before .review/evidence/before-<task>.json --after .review/evidence/after-<task>.json [--added <test files>]
 ```
 `--added` lists the test files the task added. Exit 0 passes: record it at the task's commit with
-`ledger.py record --stage tests-ran --status ran --exit 0`. Exit 1 means the test count did not rise:
-the `FAIL:` line says the new file may not be run by `commands.test`. Send it back to the executor
+`ledger.py record --stage tests-ran --status ran --exit 0`. Exit 1 means an added file did not run, did not
+pass or holds no tests, or that the test count did not rise: the `FAIL:` line says which. Send it back to the executor
 like a red test (max 2 cycles). If it is still exit 1 after two cycles, escalate and record
 `--status failed --exit 1 --reason "<FAIL line>"`. Exit 2 is a setup problem: escalate (see Exit 2 in
 the Ledger section).
 
 Then, when `test.suiteList` is set, run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py listed` and
 record it with `ledger.py record --stage tests-listed --status ran --exit <code>`; exit 1 goes back to
-the executor too. When `test.suiteList` is not set, record `tests-listed` as skipped with
-`--reason "test.suiteList is not set"`.
+the executor too. When it is not set, record nothing: the readiness table already says so.
 
 **Readonly gate (`standard` and `strict`).** It stops the code from being made green by weakening a
 committed test. Before each task record `START=$(git rev-parse HEAD)`. The task's **tests commit** is the
@@ -367,7 +372,8 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py readonly --tests-commit <tes
 ```
 The gate fails when a test file that existed at the tests commit was deleted or renamed, or had a line
 removed or changed, and on a skip marker in an added line. A modification that only adds lines passes, so a
-kill-mutant test or a regression test appended later passes. Record it as
+kill-mutant test or a regression test appended later passes. Changes that came in with a merge of the main
+branch are left out; an edit made in the merge commit itself is not. Record it as
 `ledger.py record --stage tests-readonly --status ran --exit 0` on exit 0. Exit 1 lists what changed: send
 the `FAIL:` lines back to the executor once, to restore the tests and fix the code, then escalate, recording
 `--status failed --exit 1 --reason "<FAIL line>"`. Exit 2 means a commit is not an ancestor of HEAD or git
@@ -402,6 +408,16 @@ record `ledger.py record --stage known-failures --status ran --exit 0`, and cont
 section names each tolerated failure with its owner and `expires`. Exit 1 means at least one failure is
 unknown: it is a red test, back to the executor as above. Exit 2 is a setup problem: stop and escalate.
 Never edit the known-failures file to get green.
+
+**CI decides.** When the full `<TEST_CMD>` cannot finish or be trusted on this machine (it runs out of time,
+the machine is overloaded, or the user asked not to run it here), and CI runs the whole suite on the pull
+request, do not record it as failed. Run every test file the change adds or touches, and the suites that cover
+the changed code, one at a time. When all of them pass, record
+`ledger.py record --stage test --status skipped --reason "CI decides: <why>; passed here: <what ran>"` and go
+on. The PR's Testing section says the same in an unticked line. A test that fails here is still a red test,
+unless it is known or fails the same way on the base commit; name those in the reason. The run is finished
+only when CI's full suite is green: red CI is a CI_FAIL (Stage 5). Where CI does not run the whole suite this
+rule does not apply.
 
 ### 3a. Prosecutor — author the failing tests (`strict`)
 
@@ -669,13 +685,14 @@ is checked against the whole final diff. Every other stage is recorded again at 
 1. `readiness`: run `gate-readiness.py --profile <profile>` and record it.
 2. `design`, `boundaries`, `mutation`, `proof` and `lint`: where the stage ran earlier in this run, run its
    command again at HEAD (`gate-design.py`, `gate-boundaries.py`, `<MUTATE_CMD>` on the changed files,
-   `proof.py check`, `<LINT_CMD>`) and record the result. Where it was skipped, record the skip again with
+   `proof.py check`, `<LINT_CMD>`) and record the result. Where a skip was recorded, record it again with
    the same reason.
 3. `tests-listed` and `tests-readonly` (standard, strict): run `gate-tests.py listed`, and run
    `gate-tests.py readonly --tests-commit C1 --tests-commit C2 ... --all-tests` with the first task's `START`
    and every tests commit of the run (each task's, each accepted dispute's, and the `test:` commits of Stage 4b
    and Stage 4c that were not reverted), then record them. Appended regression tests pass this check. Where skipped, record the skip again.
-4. `test`: run `<TEST_CMD>` at HEAD and record it, with the known-failures rule when it is red.
+4. `test`: run `<TEST_CMD>` at HEAD and record it, with the known-failures rule when it is red, or by the
+   CI decides rule in Stage 3.
 5. `review`: if a code commit came after the last `review` record, the review is stale. Run the verification
    pass on the new commits. Keep the last audit pass as `.review/pass1.json` (copy `.review/findings.json` there only when its `pass_mode` is `audit`; after an earlier verification pass, `.review/pass1.json` already holds it, and `gate-review.py` accepts only an audit pass as `--previous`). Run `/sdd:review-diff --verify`
    (no `--second-opinion`), then `gate-review.py .review/findings.json --previous .review/pass1.json --final`,
@@ -724,9 +741,11 @@ executor itself.
 
 ## Ledger
 
-Each gate and stage writes one entry to `.review/ledger.json` with `ledger.py record`. Every gate and
-stage is either ran (with its exit code) or skipped (with a reason). A gate the profile does not run is
-recorded as skipped, for example `--status skipped --reason "profile fast"`. Record a result after the
+Each gate and stage writes one entry to `.review/ledger.json` with `ledger.py record`: ran (with its exit
+code) or skipped (with a reason). An optional check that is off, because its setting is missing or the profile
+or effort does not run it, gets no entry: `lint`, `boundaries`, `tests-listed`, `mutation` (except under
+`strict`) and `review-second`. The readiness table in the PR already shows it. A stage the profile requires is
+always recorded. Record a result after the
 commit it attests, never on a dirty tree. The step that runs a gate records it:
 
 | Step | Record |

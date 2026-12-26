@@ -3,8 +3,9 @@
 
 Harness-agnostic (python3 standard library only). Subcommands:
 
-  ran     when test files were added, the test count rose from the before snapshot to the
-          after snapshot (evidence.py snapshots; passed + failed). Unparsed counts are UNKNOWN.
+  ran     when test files were added, each one ran and passed on its own (--files, an evidence.py
+          snapshot taken with --test-files), or the test count rose from the before snapshot to
+          the after snapshot (passed + failed). Unparsed counts are UNKNOWN there.
   listed  every tracked test file is in test.suiteList (a file holding a JSON array of paths,
           or one path per line) unless a test.suiteExclude glob matches it.
   known   every failing test named with --failing has a valid entry in
@@ -17,6 +18,8 @@ Harness-agnostic (python3 standard library only). Subcommands:
           not only the files of C. When several commits are given, a file that a later one of them
           changes is checked from that later commit on. A change such a commit itself makes to
           tests that were already there prints a NOTE line for a reviewer and does not fail.
+          Changes that a merge brought in from branching.mainBranch (default main; its origin/
+          copy counts too) are left out. An edit made in the merge commit itself is not.
 
 Test file: a repo-relative path matching a glob of test.filePattern (comma-separated; default
 `**/*.test.*, **/*.spec.*, **/*_test.*, **/test_*.py`; a path under a `__pycache__/` directory is
@@ -24,7 +27,8 @@ never a test file). A glob matches with fnmatch (`*` crosses
 `/`); a leading `**/` also matches at the repository root; a glob with no `/` also matches the
 basename. Run from the repository root. A non-empty SDD_CONFIG replaces the default config path.
 
-Usage: gate-tests.py ran --before B.json --after A.json [--added FILE ...]
+Usage: gate-tests.py ran --files SNAPSHOT.json [--added FILE ...]
+       gate-tests.py ran --before B.json --after A.json [--added FILE ...]
        gate-tests.py listed [--config PATH]        (default config: $SDD_CONFIG, else .claude/sdd/config.json)
        gate-tests.py known [--failing NAME ...] [--file PATH]
                                                    (default file: .claude/sdd/known-failures.json)
@@ -39,6 +43,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 DEFAULT_CONFIG = ".claude/sdd/config.json"
@@ -160,15 +165,49 @@ def total_tests(snapshot):
     return passed + failed
 
 
+def files_result(args):
+    """The exit code of `ran --files`: every added file has a passing run of its own."""
+    runs = read_snapshot(args.files, "files").get("test_files")
+    if args.added and not isinstance(runs, dict):
+        raise UsageError(f"{args.files} has no test_files; take it with evidence.py snapshot --test-files")
+    problems, notes = [], []
+    for path in args.added:
+        entry = runs.get(os.path.normpath(norm(path)).replace(os.sep, "/"))
+        if not isinstance(entry, dict):
+            problems.append(f"FAIL: {path} was not run")
+        elif entry.get("exit") != 0:
+            problems.append(f"FAIL: {path} did not pass (exit {entry.get('exit')})")
+        elif total_tests(entry) == 0:
+            problems.append(f"FAIL: {path} passed but no tests ran in it")
+        elif total_tests(entry) is None:
+            notes.append(f"NOTE: {path} passed, but its test count could not be read")
+    if test_settings(config_for(args))["suite_list"] is None:
+        notes.append("NOTE: test.suiteList is not set, so nothing shows that commands.test runs these files")
+    for line in problems + notes:
+        print(line)
+    if problems:
+        return 1
+    print(f"OK: {len(args.added)} added test file(s) ran and passed")
+    return 0
+
+
 def cmd_ran(args):
-    before = read_snapshot(args.before, "before")
-    after = read_snapshot(args.after, "after")
+    given = [args.files is not None, args.before is not None, args.after is not None]
+    if given not in ([True, False, False], [False, True, True]) and not (args.added == [] and not any(given)):
+        raise UsageError("ran needs --files, or both --before and --after")
+    args.added = args.added or []
+    before = after = None
+    if args.before is not None:
+        before = read_snapshot(args.before, "before")
+        after = read_snapshot(args.after, "after")
     missing = [p for p in args.added if not Path(p).exists()]
     if missing:
         raise UsageError(f"--added file does not exist: {missing[0]}")
     if not args.added:
         print("OK: no test files added")
         return 0
+    if args.files is not None:
+        return files_result(args)
     b, a = total_tests(before), total_tests(after)
     if b is None or a is None:
         which = "before" if b is None else "after"
@@ -424,7 +463,73 @@ def commit_paths(commit, *options):
                                  "-z", "--name-only", *options, commit).split("\0") if p}
 
 
-def readonly_problems(commit, short, settings, all_tests, superseded):
+def main_refs(config):
+    """The refs of the main branch that do not already hold HEAD. When HEAD is on main there is
+    none, and every change counts as this branch's own."""
+    section = config.get("branching")
+    name = section.get("mainBranch") if isinstance(section, dict) else None
+    name = name if isinstance(name, str) and name.strip() else "main"
+    refs = []
+    for ref in (f"refs/remotes/origin/{name}", f"refs/heads/{name}"):
+        r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], capture_output=True)
+        if r.returncode == 0 and not is_ancestor("HEAD", ref):
+            refs.append(ref)
+    return refs
+
+
+def blob(commit, path):
+    """The content of a file at a commit as bytes, or None when it is not there."""
+    r = subprocess.run(["git", "cat-file", "blob", f"{commit}:{path}"], capture_output=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def clean_merge(ours, base, theirs):
+    """What git makes of the three versions by itself, or None when they conflict."""
+    if ours == base:
+        return theirs
+    if theirs == base:
+        return ours
+    if None in (ours, base, theirs):
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        names = []
+        for name, data in (("ours", ours), ("base", base), ("theirs", theirs)):
+            Path(tmp, name).write_bytes(data)
+            names.append(str(Path(tmp, name)))
+        r = subprocess.run(["git", "merge-file", "-p", *names], capture_output=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def merge_edits(merge, parents, is_test):
+    """The test files whose content in a merge commit is not what the merge gives by itself."""
+    first = parents[0]
+    changed = {norm(p) for p in git("diff", "--name-only", "--no-renames", "-z", first, merge).split("\0") if p}
+    changed = {p for p in changed if is_test(p)}
+    if len(parents) != 2:
+        return changed
+    base = git("merge-base", first, parents[1]).split()[0]
+    return {p for p in changed
+            if blob(merge, p) != clean_merge(blob(first, p), blob(base, p), blob(parents[1], p))}
+
+
+def own_edits(commit, refs, is_test):
+    """(paths, markers) that this branch's own commits after `commit` account for: the files that
+    lost a line, were deleted or were edited in a merge commit, and the added skip markers as
+    (path, text). Commits of the main branch in `refs` are left out."""
+    paths, markers = set(), set()
+    for line in git("rev-list", "--parents", f"{commit}..HEAD", "--not", *refs).splitlines():
+        own, *parents = line.split()
+        if len(parents) > 1:
+            paths |= merge_edits(own, parents, is_test)
+            continue
+        found, removed = scan_patch(git("diff-tree", "--no-commit-id", "-r", "--root", "-p", "-U0",
+                                        "--no-renames", own), is_test)
+        paths |= removed | commit_paths(own, "--diff-filter=D")
+        markers |= {(path, text) for path, _, _, text in found}
+    return paths, markers
+
+
+def readonly_problems(commit, short, settings, all_tests, superseded, refs):
     """The violations after one tests commit, and the test files it protects. Files in
     `superseded` belong to a later tests commit, which is checked on its own."""
     def is_test(path):
@@ -438,8 +543,9 @@ def readonly_problems(commit, short, settings, all_tests, superseded):
     problems = []
     rows = parse_name_status(git("diff", "--name-status", "-M", "-z", commit, "HEAD"))
     markers, removed = scan_patch(git("diff", "-U0", "--no-renames", commit, "HEAD"), is_test)
+    own = own_edits(commit, refs, is_test) if refs else None
     for status, old, new in rows:
-        if old not in protected:
+        if old not in protected or (own is not None and old not in own[0]):
             continue
         if status == "D":
             problems.append(f"FAIL: {old} was deleted after the tests commit {short}")
@@ -449,7 +555,8 @@ def readonly_problems(commit, short, settings, all_tests, superseded):
             problems.append(f"FAIL: {old} was modified after the tests commit {short}"
                             " (a line was removed or changed)")
     for path, line_no, label, text in markers:
-        if path not in superseded:
+        mine = own is None or path in own[0] or (path, text) in own[1]
+        if mine and path not in superseded:
             problems.append(f"FAIL: {path}:{line_no} adds a skip marker ({label}): {text}")
     return protected, problems
 
@@ -470,7 +577,8 @@ def tests_commit_notes(commit, short, settings):
 
 
 def cmd_readonly(args):
-    settings = test_settings(config_for(args))
+    config = config_for(args)
+    settings = test_settings(config)
     commits = args.tests_commit
     for commit in commits:
         if not is_ancestor(commit):
@@ -484,7 +592,8 @@ def cmd_readonly(args):
         for later in commits:
             if later != commit and is_ancestor(commit, later):
                 superseded |= commit_paths(later)
-        protected, found = readonly_problems(commit, short, settings, args.all_tests, superseded)
+        protected, found = readonly_problems(commit, short, settings, args.all_tests, superseded,
+                                             main_refs(config))
         unchanged |= protected
         problems.extend(found)
         notes.extend(tests_commit_notes(commit, short, settings))
@@ -503,9 +612,11 @@ def build_parser():
     sub = ap.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("ran", help="the test count rose when test files were added")
-    p.add_argument("--before", required=True, help="evidence.py snapshot taken before the change")
-    p.add_argument("--after", required=True, help="evidence.py snapshot taken after the change")
-    p.add_argument("--added", nargs="*", default=[], help="test files the change added")
+    p.add_argument("--files", help="evidence.py snapshot taken with --test-files")
+    p.add_argument("--before", help="evidence.py snapshot taken before the change")
+    p.add_argument("--after", help="evidence.py snapshot taken after the change")
+    p.add_argument("--added", nargs="*", help="test files the change added")
+    p.add_argument("--config", help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json; the default may be absent)")
     p.set_defaults(func=cmd_ran)
 
     p = sub.add_parser("listed", help="every test file is in test.suiteList")

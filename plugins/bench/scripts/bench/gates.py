@@ -17,7 +17,7 @@ STAGE_ORDER = tuple(dict.fromkeys(
     ("readiness", "spec", "plan", "implement", *LEDGER_STAGES, "refresh", "publish")))
 JUDGED = ("critique", "qa", "explore", "review")
 DOCUMENT = ("spec", "plan")
-LEGITIMATE_STARTS = ("profile ", "effort ")
+LEGITIMATE_STARTS = ("profile ", "effort ", "CI decides")
 LEGITIMATE_PARTS = ("not set", "unset", "not configured")  # matched in any case
 REASONS_SHOWN = 3
 REASON_LIMIT = 120
