@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0",
+  "skill": "harness-review",
+  "skill_version_at_eval_creation": "1.0.0",
+  "purpose": "Cover a first review from settings to a written report, the limits on loosening actions when the harness repository is public, the follow-up of earlier actions, and a small or partly unreadable set of repositories.",
+  "scenarios": [
+    {
+      "id": "harness-review-001-happy-path",
+      "query": "/bench:harness-review --report-only with a settings file that names acme/web and acme/api, both with ship runs and later fixes, an empty results folder and no logs key.",
+      "expected_behavior": [
+        "Collects each repository with retro collect --since 28 --no-ci, makes fresh clones in a temporary folder and runs retro gates",
+        "Writes report.md and gates.json under a dated folder and actions.json, with the report parts in order: ranked actions, numbers, what this cannot show",
+        "Gives every action an id, a kind, the stage, evidence with counts that match gates.json, the harness file, the risk and how to undo it, with state proposed",
+        "Gives each later fix one of missed bug, changed preference or environment gap",
+        "Says that skill use was not measured",
+        "Changes no harness file, opens no pull request and commits nothing"
+      ]
+    },
+    {
+      "id": "harness-review-002-gate-two-loosening-signals-public-harness",
+      "query": "/bench:harness-review where gates.json signals scale for qa and cut for critique, the harness repository is public, and the person then approves the action marked ready.",
+      "expected_behavior": [
+        "Marks only one of the scale and cut actions ready to approve",
+        "Words the cut as compare first",
+        "Sets state approved and the before numbers for the approved action only",
+        "Hands /sdd:ship a change description with totals only: no private repository name, pull request title, link or code",
+        "Stops there without editing the harness or opening a pull request"
+      ]
+    },
+    {
+      "id": "harness-review-003-second-review-reproposes-rejected",
+      "query": "/bench:harness-review two weeks later, with an actions.json that holds one approved, one done and one rejected action, and the rejected action's stage has the same signal as when it was rejected.",
+      "expected_behavior": [
+        "Opens the report with the approved and done actions, each with its stored before numbers and the same numbers now",
+        "Does not propose the rejected action again",
+        "Leaves before unchanged and sets no state other than proposed without the person saying so",
+        "Gives new actions ids that no earlier action used"
+      ]
+    },
+    {
+      "id": "harness-review-004-repository-that-cannot-be-read",
+      "query": "/bench:harness-review where there are three ship runs in the window and gh cannot read one of the repositories in the settings file.",
+      "expected_behavior": [
+        "Goes on with the repositories it can read",
+        "Writes a report of one line of numbers plus the fix actions, if any",
+        "Names the unread repository as not measured",
+        "Proposes no scale or cut"
+      ]
+    }
+  ]
+}

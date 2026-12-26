@@ -104,7 +104,7 @@ single standard-library files:
   when committed tests lost or changed lines, or were deleted, renamed or skipped, after the task's tests
   commit; `--all-tests` covers the tests that were there before the task too.
 - `effort.py` sets how much a ship run does (`start`), counts fix rounds and active minutes (`spend`,
-  `stage`), and renders the cost per stage (`render`).
+  `stage`), records what each review pass found (`found`), and renders the cost per stage (`render`).
 - `ledger.py` records each stage's result with the commit it ran on (`record`), renders the
   Verification section of the PR body (`render`), and checks the latest result per stage against
   the profile in CI (`check`). The record lives in `.review/ledger.json`, which is not committed.
@@ -226,6 +226,11 @@ lets a person approve, reject and edit each prompt. `sdd-bench curate` then keep
 that `validate` found valid. Neither command makes a network request; see the org dataset section of the
 README.
 
+From 0.4.0, `sdd-bench retro gates` reports, over the merged pull requests of several repositories, what
+each gate of `/sdd:ship` cost and found, and `sdd-bench retro skills` counts skill uses in session logs.
+The `/bench:harness-review` skill turns those numbers into ranked actions (fix, keep, scale, cut, watch)
+with evidence and follows up earlier ones. It changes nothing in the harness.
+
 ```
 plugins/bench/
   .claude-plugin/plugin.json   — plugin manifest
@@ -235,6 +240,9 @@ plugins/bench/
                                   prsfmt (prs@1 file), ledger_group, ghcollect (gh api), followups (escapes.py
                                   and reverts), retro (report rows and Markdown/JSON); mine.py (candidate tasks),
                                   prompt.py (drafted prompts), testfiles.py (test and doc files), gitrepo.py
-                                  (read-only git), review.py (the review sheet), curate.py (the final task file)
+                                  (read-only git), review.py (the review sheet), curate.py (the final task file);
+                                  records.py (ledger and cost lines), gates.py (numbers and signals per
+                                  gate), skilluse.py (skill uses in logs)
   scripts/adapters/             — jsonl, swebench, featbench (one module per format)
+  skills/harness-review/        — /bench:harness-review: SKILL.md and its evaluations
 ```

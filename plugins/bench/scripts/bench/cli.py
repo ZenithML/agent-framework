@@ -10,8 +10,8 @@ import tempfile
 from pathlib import Path
 
 from adapters import _common
-from bench import (clock, curate, followups, ghcollect, gitrepo, mine, prsfmt, registry, retro, review,
-                   taskfmt, testfiles, validate)
+from bench import (clock, curate, followups, gates, ghcollect, gitrepo, mine, prsfmt, registry, retro,
+                   review, skilluse, taskfmt, testfiles, validate)
 
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
@@ -269,6 +269,125 @@ def cmd_retro_collect(args):
     return EXIT_OK
 
 
+def _gate_fixes(args, clones, prs, now):
+    """The later fixes of every repository that has a clone and a ship run in the rolling window.
+    A failure of one clone is raised with its repository in front."""
+    for repo, clone in clones.items():
+        try:
+            followups.check_work_tree(clone)
+        except followups.RetroError:
+            raise followups.RetroError(f"--clone {repo}: {clone}: not a git work tree") from None
+    recent = [pr for pr in gates.in_window(prs, now, args.rolling) if pr["ship"]]
+    fixes = []
+    for repo, clone in clones.items():
+        members = [pr for pr in recent if pr["repo"] == repo]
+        if members:
+            script = followups.find_escapes_script(args.escapes)
+            try:
+                fixes += gates.later_fixes(followups.work_tree_root(clone), script, members, now,
+                                           args.fix_window)
+            except followups.RetroError as exc:
+                raise followups.RetroError(f"--clone {repo}: {exc.message}") from None
+    return fixes
+
+
+def cmd_retro_gates(args):
+    if args.window > args.rolling:
+        print(f"error: --window {args.window} must not be above --rolling {args.rolling}")
+        return EXIT_UNREADABLE
+    try:
+        now = clock.now()
+        now - dt.timedelta(days=args.rolling)
+    except ValueError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    except OverflowError:
+        print(f"error: --rolling {args.rolling}: the window is outside the dates 0001 to 9999")
+        return EXIT_UNREADABLE
+    try:
+        files = [prsfmt.load(path) for path in args.files]
+    except prsfmt.PrsError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    repos = [obj["repo"] for obj in files]
+    for repo in repos:
+        if repos.count(repo) > 1:
+            print(f"error: two files for the repository {repo}")
+            return EXIT_UNREADABLE
+    clones = {}
+    for repo, path in args.clone:
+        if repo not in repos:
+            print(f"error: --clone {repo}: no file is for this repository")
+            return EXIT_UNREADABLE
+        if repo in clones:
+            print(f"error: --clone {repo}: given twice")
+            return EXIT_UNREADABLE
+        clones[repo] = path
+    prs = gates.pull_requests(files)
+    try:
+        fixes = _gate_fixes(args, clones, prs, now)
+    except followups.RetroError as exc:
+        print(f"error: {exc.message}")
+        return EXIT_UNREADABLE
+    settings = {"window": args.window, "rolling": args.rolling, "min_runs": args.min_runs,
+                "fix_window": args.fix_window}
+    data = gates.build(files, prs, fixes, clones, now, settings)
+    out = args.out or os.path.join("bench-results", "gates.md")
+    outputs = [(out, gates.render_markdown(data))]
+    if args.json:
+        outputs.append((args.json, taskfmt.dumps(data, indent=2) + "\n"))
+    try:
+        _write_all(outputs)
+    except _OutputError as exc:
+        print(f"error: {exc.path}: {exc.reason}")
+        return EXIT_UNREADABLE
+    print(f"Wrote {out}")
+    return EXIT_OK
+
+
+def cmd_retro_skills(args):
+    try:
+        now = clock.now()
+        start = now - dt.timedelta(days=args.since)
+    except ValueError as exc:
+        print(f"error: {exc}")
+        return EXIT_UNREADABLE
+    except OverflowError:
+        print(f"error: --since {args.since}: the window is outside the dates 0001 to 9999")
+        return EXIT_UNREADABLE
+    for option, folders in (("--logs", args.logs), ("--skills", [args.skills])):
+        for folder in folders:
+            if not os.path.isdir(folder):
+                print(f"error: {option} {folder}: not a folder")
+                return EXIT_UNREADABLE
+    try:
+        names = skilluse.skill_names(args.skills)
+        if not names:  # an empty table would read as "no skill is unused"
+            print(f"error: --skills {args.skills}: no <name>/SKILL.md folders")
+            return EXIT_UNREADABLE
+        rows, log_files = skilluse.count(args.logs, names, start, now)
+    except OSError as exc:
+        print(f"error: {exc.filename}: {exc.strerror or exc}")
+        return EXIT_UNREADABLE
+    if not log_files:  # zeros would read as "nobody uses these skills"
+        print(f"error: no session logs (*.jsonl) under {', '.join(args.logs)}")
+        return EXIT_UNREADABLE
+    if args.json:
+        obj = {"schema": skilluse.SKILLS_SCHEMA, "since": clock.format_utc(start),
+               "now": clock.format_utc(now), "log_files": log_files, "skills": rows}
+        try:
+            prsfmt.dump(args.json, obj)
+        except OSError as exc:
+            print(f"error: {args.json}: {exc.strerror or exc}")
+            return EXIT_UNREADABLE
+    print(f"Skill use in the last {args.since} days")
+    print("| Skill | Uses | Sessions |\n|---|---|---|")
+    for row in rows:
+        print(f"| {row['name']} | {row['uses']} | {row['sessions']} |")
+    print(f"Read {log_files} log files.")
+    return EXIT_OK
+
+
 class _OutputError(Exception):
     def __init__(self, path, exc):
         super().__init__(path)
@@ -379,6 +498,13 @@ def _repo_arg(text):
     return text
 
 
+def _clone_arg(text):
+    repo, equals, path = text.partition("=")
+    if not equals or not path:
+        raise argparse.ArgumentTypeError(f"must be owner/name=path: {text}")
+    return _repo_arg(repo), path
+
+
 def _timeout(text):
     try:
         value = float(text)
@@ -424,6 +550,21 @@ def build_parser():
     retro_report.add_argument("--fix-window", type=_positive_int, default=14)
     retro_report.add_argument("--out")
     retro_report.add_argument("--json")
+    retro_gates = retro_commands.add_parser("gates", help="what each ship gate cost and found")
+    retro_gates.add_argument("files", nargs="+", metavar="file")
+    retro_gates.add_argument("--clone", action="append", default=[], type=_clone_arg)
+    retro_gates.add_argument("--window", type=_positive_int, default=14)
+    retro_gates.add_argument("--rolling", type=_positive_int, default=28)
+    retro_gates.add_argument("--min-runs", type=_positive_int, default=20)
+    retro_gates.add_argument("--escapes")
+    retro_gates.add_argument("--fix-window", type=_positive_int, default=14)
+    retro_gates.add_argument("--out")
+    retro_gates.add_argument("--json")
+    retro_skills = retro_commands.add_parser("skills", help="count skill uses in session logs")
+    retro_skills.add_argument("--logs", required=True, nargs="+", action="extend")
+    retro_skills.add_argument("--skills", required=True)
+    retro_skills.add_argument("--since", type=_positive_int, default=28)
+    retro_skills.add_argument("--json")
     mine_cmd = commands.add_parser("mine", help="turn merged pull requests into candidate tasks")
     mine_cmd.add_argument("file")
     mine_cmd.add_argument("--clone", required=True)
@@ -471,5 +612,9 @@ def main(argv=None, adapters_dir=None):
     if args.command == "retro":
         if args.retro_command == "collect":
             return cmd_retro_collect(args)
+        if args.retro_command == "gates":
+            return cmd_retro_gates(args)
+        if args.retro_command == "skills":
+            return cmd_retro_skills(args)
         return cmd_retro_report(args)
     parser.error(f"unknown command: {args.command}")
