@@ -408,6 +408,13 @@ class CheckTests(ProofTestCase):
             self.assertEqual(r.returncode, 1, level)
             self.assertIn("give each QA scenario its own heading", r.stdout)
 
+    def test_indented_and_numbered_lists_fail_like_plain_bullets(self):
+        self.add()
+        for item in ("  - open the cart", "+ open the cart", "1. open the cart"):
+            with self.subTest(item=item):
+                r = run(["check", "--design", str(self.write_design(f"### QA Scenarios\n\n{item}\n"))], self.root)
+                self.assertEqual(r.returncode, 1, r.stdout)
+
     def test_the_shipped_template_has_a_titled_scenario(self):
         text = (Path(__file__).resolve().parents[1] / "plugins/sdd/templates/docs/design.md").read_text("utf-8")
         self.add()

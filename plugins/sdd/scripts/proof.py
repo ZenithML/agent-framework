@@ -247,7 +247,7 @@ def qa_titles(text):
     for line in lines[start:]:
         if re.match(rf"#{{1,{level}}}\s", line):  # a heading of the same or a higher level ends it
             break
-        bullets = bullets or re.match(r"[-*]\s", line) is not None
+        bullets = bullets or re.match(r"\s*([-*+]|\d+[.)])\s", line) is not None
         m = re.match(rf"#{{{level + 1}}}\s+(.*)$", line)
         if m:
             title = " ".join(TITLE_PREFIX.sub("", m.group(1).strip(), count=1).split())
