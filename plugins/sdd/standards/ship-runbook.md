@@ -119,7 +119,7 @@ scales the pipeline to the risk of the change. A stage marked `-` is skipped and
 requirements, design or tasks file, the executor gets the change description as its one task and
 adds a regression test with a fix, and the orchestrator runs `<TEST_CMD>` after it (red goes back to
 the executor, max 2 cycles). When `boundaries` is set, the boundary gate (`gate-boundaries.py`) runs after the orchestrator's `<TEST_CMD>` too. Use it only for small bugfixes, UI tweaks and docs. If the work needs a
-design decision, stop and ask the user to rerun with `--profile standard`.
+design decision, pause and ask the user whether to go on at `standard` (`effort.py start --change --pick standard --reason "needs a design"`; when `pipeline.profile` is `fast`, `--effort standard`).
 
 Explicit flags win over the profile: `--explore` / `--no-explore` for Stage 4b and `--mutate` for
 the Mutation Gate. `pipeline.explore` and `pipeline.mutate` in config set a repo default that the
@@ -129,7 +129,8 @@ profile and the effort do not override.
 
 ## Effort
 
-Effort sets how much the run does; the profile sets which risk controls it has. `effort.py` holds the
+Effort is the one dial a user needs: small fix, ordinary feature or risky change. It sets how much the run
+does, and the profile (which risk controls it has) follows from it, except that `strict` is asked for by name. `effort.py` holds the
 levels, counts fix rounds and time, and records what each stage cost. All commands are
 `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py <command>`, from the repo root.
 
@@ -148,9 +149,14 @@ Under `strict` critique and QA are always per task and the second opinion is on,
 
 - The user gave `--effort` or `--profile`: `effort.py start` with those flags.
 - Neither was given: pick a level from the change description and pass it with one line of reason,
-  `effort.py start --pick <level> --reason "<why>"`. Pick `light` for a small fix, UI tweak or docs with no
-  design decision, `standard` for an ordinary feature, `thorough` for a change across several domains or one
-  that is hard to undo. `pipeline.effort` in the config wins over the pick.
+  `effort.py start --pick <level> --reason "<why>" --paths <file> ...`. Pick `light` for a small fix, UI tweak or
+  docs with no design decision that you expect to stay under 200 changed lines, `standard` for an ordinary
+  feature, `thorough` for a change across several domains or one that is hard to undo. `pipeline.effort` in the
+  config wins over the pick.
+
+In both cases pass `--paths` with the files you expect to change; a look at the code is enough, it does not
+have to be complete. A file that matches `review.sensitivePaths` raises a level that no flag set to `thorough`.
+Show the user every `NOTE:` line the script prints.
 
 Show the user the `[Ship] Effort:` line it prints; they can answer with another level
 (`effort.py start --change --effort <level>`, which keeps the time and rounds already used). Use the
@@ -158,6 +164,32 @@ profile it prints for the rest of the run. Exit 2 with "a run is already open" m
 a lost context when the branch it names is this run's: read it with `effort.py show` and carry on. When it names
 another change, that run was abandoned: use `--new`.
 When the printed `session_reasoning` differs from this session's setting, say so once: only the user or the host can change it.
+
+**Fit.** Run `effort.py fit` after the last implement task, before Code Critique (under `fast`: before Stage 4b or
+4c), and again at the start of every Ledger refresh. It compares the real change with the level. The script
+compares with `branching.devBranch`, else `mainBranch`, from the config: when the pull request goes to another
+branch, or the config names neither, pass that branch with `--base`. Exit 0 goes on. Exit 4
+means a `light` run grew past `pipeline.lightMaxLines` or the change touches a sensitive file:
+
+- Interactive: pause, show the reason, and ask whether to go on at the higher level (recommended) or to stay.
+  Higher is `effort.py fit --raise`, stay is `effort.py fit --keep`; then `effort.py resume`. Never answer with
+  `start --change`: that is for a level the user names, and it ends these checks.
+- Autonomous: `effort.py fit --raise`.
+
+When you propose a higher level yourself and the user agrees, use `start --change --pick <level>`, so the checks
+stay on. `--effort` is for a level the user named.
+
+**After a raise.** Use the new profile from here on, also when the raise came in the Ledger refresh:
+
+1. Run `gate-readiness.py` with the new profile and record `readiness` again.
+2. Do not write a spec or design for code that exists. When there is none, record `design` as skipped with the
+   reason `raised from light after the code was written`.
+3. Run every stage the new level needs that this run has not done, in the usual order: Code Critique, Stage 4 QA,
+   Stage 4b as the new level says, the Proof Gate and the test gates. Without a design their input is the change
+   description, a list of what a user should now see (write it from the description, not from the code) and
+   the diff since the merge base; the Proof Gate runs without `--design`, and the readonly gate takes the merge
+   base as `START`. A missing design is never a reason to skip one of them.
+4. After a raise to `thorough`, Stage 4c starts again with a new audit pass and `--second-opinion`.
 
 **Stages.** Run `effort.py stage <name>` when a stage starts; it closes the one before. Names: `readiness`,
 `spec`, `plan`, `implement`, `critique`, `qa`, `explore`, `proof`, `review`, `refresh`, `publish`. When the
@@ -395,7 +427,8 @@ escalate. When `boundaries` is not set, skip this step.
 
 Under `fast`, after the executor commits, run `<TEST_CMD>` yourself. If it is red, send the output
 back to the executor (max 2 cycles), then escalate. Then run the boundary gate above when
-`boundaries` is set. Skip to Stage 4c.
+`boundaries` is set, then `effort.py fit` (see **Fit** in [Effort](#effort)). Go on to Stage 4b with
+`--explore`, else to Stage 4c.
 
 **Known failures.** A red `<TEST_CMD>` (in Stage 3, Stage 4c, the Ledger refresh or `create-pr`) lets the
 run continue only when every failing test is known. Run
@@ -449,7 +482,7 @@ design, it returns a `TEST_DISPUTE` handoff instead of changing the test.
 }
 ```
 
-**If DESIGN_GAP:** Route back to the spec or plan stage (`--spec-only` or `--design-and-tasks`; revise it yourself by following planner.md, then re-run the Design Gate) for targeted revision, then resume executor. Under `fast` there is no design: stop and ask the user to rerun with `--profile standard`.
+**If DESIGN_GAP:** Route back to the spec or plan stage (`--spec-only` or `--design-and-tasks`; revise it yourself by following planner.md, then re-run the Design Gate) for targeted revision, then resume executor. Under `fast` there is no design: stop and ask the user whether to go on at `standard`.
 
 **If TEST_DISPUTE:** Re-run the Prosecutor (under `standard`, spawn a fresh `executor` in `mode: test-author`)
 with the dispute (test, quoted design clause, reason). The Prosecutor either fixes the test or defends it by citing the design clause. If the
@@ -680,7 +713,9 @@ Runs after the last fix commit of Stage 4c, or straight after Stage 4c when ther
 Stage 5. It makes the ledger fresh at the final HEAD, so `ledger.py check` can pass. It runs again after
 any later code commit: a create-pr 2d fix or a CI_FAIL fix (see CI_FAIL in Stage 5). The per-task stages
 (`tests-ran`, `critique`, `qa`, `explore`) stay as recorded: each passed on its own commit, and `review`
-is checked against the whole final diff. Every other stage is recorded again at HEAD:
+is checked against the whole final diff. Start with `effort.py fit`: a later fix can make the change too big or
+touch a sensitive file, and a raise adds stages to run first (see **After a raise** in [Effort](#effort)). Every
+other stage is recorded again at HEAD:
 
 1. `readiness`: run `gate-readiness.py --profile <profile>` and record it.
 2. `design`, `boundaries`, `mutation`, `proof` and `lint`: where the stage ran earlier in this run, run its
@@ -843,6 +878,12 @@ REVIEWING        → pass 1 pass       → PUBLISHING
                  → pass 2 pass       → PUBLISHING
                  → pass 2 revise / gate-review fails → ESCALATION (no third pass)
 
+FIT (after the last task) → exit 0 → the next stage
+FIT              → exit 4, raised → READINESS record, then the stages the new level adds
+FIT              → exit 4, kept   → the next stage
+FIT              → exit 2 → ESCALATION (setup problem)
+
+LEDGER_REFRESH  → FIT raised → the stages the new level adds → LEDGER_REFRESH (to thorough: REVIEWING first)
 LEDGER_REFRESH  → check exit 0 → PUBLISHING
 LEDGER_REFRESH  → check exit 1 or 2 → ESCALATION (do not publish)
 LEDGER_REFRESH  → review stale (code after last review) → REVIEWING (pass 2)

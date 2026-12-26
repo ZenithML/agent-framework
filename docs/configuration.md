@@ -84,21 +84,32 @@ On by default (at `standard` effort, only when a UI or a command changed). A `/s
 
 ### Effort in `/sdd:ship`
 
-One setting for how much a run does:
+One setting moves a run between a small fix, an ordinary feature and a risky change:
 
-| Effort | Runs | Time limit |
-|---|---|---|
-| `light` | the `fast` profile: change, tests, diff review, CI | 60 minutes |
-| `standard` | short spec and design with one critic round, one critique and QA pass for up to 3 tasks, exploratory QA when a UI or a command changed | 180 minutes |
-| `thorough` | longer docs, critique and QA per task, exploratory QA, a second reviewer | 360 minutes |
+| Effort | Use for | Runs | Time limit |
+|---|---|---|---|
+| `light` | small fixes, UI tweaks, docs | the `fast` profile: change, tests, diff review, CI | 60 minutes |
+| `standard` | ordinary features | short spec and design with one critic round, one critique and QA pass for up to 3 tasks, exploratory QA when a UI or a command changed | 180 minutes |
+| `thorough` | several domains, hard to undo, sensitive files | longer docs, critique and QA per task, exploratory QA, a second reviewer | 360 minutes |
 
 ```json
-"pipeline": { "effort": "standard" }
+"pipeline": { "effort": "auto", "lightMaxLines": 200 },
+"review": { "sensitivePaths": ["src/auth/**", "db/migrations/**"] }
 ```
 
-With `auto` (the default) the session picks a level for each change and says why.
-`/sdd:ship --effort light|standard|thorough` sets it for one run. An automatic pick stays within
-`pipeline.profile`, and `light` is refused when that is `strict`.
+With `auto` (the default) the session picks a level for each change and says why in one line.
+`/sdd:ship --effort light|standard|thorough` sets it for one run. Leave `pipeline.effort` on `auto` and
+list your sensitive files: that is all most repositories need.
+
+Two things raise a level that you did not set with a flag:
+
+- **A sensitive file.** A change that touches `review.sensitivePaths` runs at `thorough`.
+- **Size.** A `light` run whose change grows past `pipeline.lightMaxLines` (default 200, added plus removed)
+  asks whether to go on at `standard`. In our own merged pull requests, larger changes needed a later fix
+  about twice as often. With `--autonomous` it goes on at `standard`.
+
+Both are checked again on the real change before the review. When you say "stay", the run stays and asks only
+about something new. With a flag you get a note, not a question.
 
 `effort.py` counts fix rounds and active minutes, so a run cannot argue its way past them. Time spent
 waiting for you does not count. At the limit the run asks whether to go on; with `--autonomous` it finishes
@@ -112,7 +123,8 @@ plan and PR, and spawns the critic, executor, tester and qa-engineer as separate
 scoped inputs. To run several missions at once, start one session or thread per mission in your
 host (for example agent-anywhere); the pipeline does not orchestrate across missions.
 
-How much of the pipeline runs depends on the risk of the change:
+The profile says which risk controls run. It follows from the effort, so set it only when the whole
+repository needs `strict` (or `fast`). `standard` is the default, and writing it down changes nothing:
 
 | Profile | Runs | Use for |
 |---|---|---|

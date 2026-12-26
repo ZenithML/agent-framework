@@ -3,7 +3,7 @@ name: ship
 description: >
   Use when a code change should run the whole pipeline end to end without stopping at each stage
   — a feature, fix or refactor described in one sentence. Runs inline in this session, scaled by
-  --effort light, standard or thorough and by risk with --profile: spec, plan, implement, critique, QA, exploratory
+  --effort light, standard or thorough: spec, plan, implement, critique, QA, exploratory
   QA, diff review and publish. Does not trigger when the caller names a single stage (use that
   stage's own skill) or when no change is described yet.
 ---
@@ -30,7 +30,7 @@ When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the ag
 `docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
 *Config and specs outside the repository*).
 
-**Usage:** `/sdd:ship <feature-description> [--profile fast|standard|strict] [--autonomous] [--explore | --no-explore] [--mutate] [--effort light|standard|thorough]`
+**Usage:** `/sdd:ship <feature-description> [--effort light|standard|thorough] [--autonomous] [--explore | --no-explore] [--mutate] [--profile fast|standard|strict]`
 
 The primary entry point for all code changes. The full (`standard`) pipeline:
 
@@ -47,25 +47,30 @@ agent-anywhere); each one runs `/sdd:ship` for its own change.
 - **interactive** (default): human approval gate after the spec, before design begins
 - **autonomous** (`--autonomous`): no human gates; runs to completion
 
-## Effort: how much the run does
+## Effort: the one dial
 
 The first command of a run is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py start`, as the runbook's **Effort**
 section says: with the user's flags, or with your own `--pick` and a one-line reason when they gave none.
 
-| Effort | Does | Time limit |
-|---|---|---|
-| `light` | the `fast` profile: change, tests, diff review, CI | 60 minutes |
-| `standard` | short spec and design with one critic round, one critique and QA pass for up to 3 tasks, exploratory QA when a UI or command changed | 180 minutes |
-| `thorough` | longer docs, critique and QA per task, exploratory QA, second-opinion review | 360 minutes |
+| Effort | Use for | Does | Time limit |
+|---|---|---|---|
+| `light` | small fixes, UI tweaks and docs, up to 200 changed lines | the `fast` profile: change, tests, diff review, CI | 60 minutes |
+| `standard` | ordinary features and fixes | short spec and design with one critic round, one critique and QA pass for up to 3 tasks, exploratory QA when a UI or command changed | 180 minutes |
+| `thorough` | several domains, hard to undo, or a file in `review.sensitivePaths` | longer docs, critique and QA per task, exploratory QA, second-opinion review | 360 minutes |
+
+The run shows its level and why in one line, and the user can name another at any time. A file in
+`review.sensitivePaths` raises it to `thorough`. After the code is written, `effort.py fit` checks the real change:
+a `light` run that grew past the limit, or a sensitive file nobody expected, pauses and asks whether to go on
+higher. Only a user's own flag stays below that, and the run then says so.
 
 The script counts fix rounds and active minutes, not the session: ask it before every fix round, and at the
 time limit ask the user whether to go on. The PR shows what each stage cost.
 
-## Profiles: scale the pipeline to the risk
+## Profiles: which risk controls run
 
-The profile comes from `--profile`, otherwise from the effort and `pipeline.profile` in
-`.claude/sdd/config.json` (`$SDD_CONFIG` when set), otherwise it is `standard`; `effort.py start` prints it. An automatic pick stays within `pipeline.profile`. An unknown value stops the run and asks the user.
-Log `[Ship] Profile: <profile> (<flag | config | default>)`.
+The profile follows from the effort; a user names one only for `strict`. It comes from `--profile`, otherwise from the effort and `pipeline.profile` in
+`.claude/sdd/config.json` (`$SDD_CONFIG` when set), otherwise it is `standard`; `effort.py start` prints it. `pipeline.profile: strict` or `fast` fixes an automatic pick; `standard` does not. An unknown value stops the run and asks the user.
+Log `[Ship] Profile: <profile> (<flag | config | default | picked | raised>)`.
 
 | Profile | Runs | Use for |
 |---|---|---|
@@ -75,8 +80,8 @@ Log `[Ship] Profile: <profile> (<flag | config | default>)`.
 
 The runbook's **Profiles** section has the per-stage table. Before Stage 1 the run checks readiness
 with `gate-readiness.py`. Under `strict`, a `gate-readiness.py` exit 1 (an inert test or mutation gate) stops the run before Stage 1, and the user sets the key the output names. If a `fast` change turns out to need a
-design decision (it touches an interface, data or auth), stop and ask the user whether to rerun
-with `--profile standard`; do not escalate silently.
+design decision (it touches an interface, data or auth), pause and ask the user whether to go on at
+`standard` effort; do not escalate silently.
 
 **Exploratory QA (`--explore`):** on in `standard` and `strict`, off in `fast`; `standard` effort
 runs it only when a UI or a command a person runs changed. The
