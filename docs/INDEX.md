@@ -5,6 +5,8 @@
 | Guide | Document |
 |---|---|
 | How it works: diagrams of the pipeline, agents, profiles, upgrades and layering | [`how-it-works.md`](how-it-works.md) |
+| The pipeline, stage by stage: each stage and gate for a new user | [`pipeline-stages.md`](pipeline-stages.md) |
+| Reviewing the pipeline's work: what to check at each stage | [`reviewing.md`](reviewing.md) |
 | Installation: flat copy, marketplace, vendored copy | [`installation.md`](installation.md) |
 | Plugins: `sdd`, `render` and `ci-runner`, and every skill | [`plugins.md`](plugins.md) |
 | Configuration: `sdd-init`, `config.json`, placeholders, SessionStart hook | [`configuration.md`](configuration.md) |

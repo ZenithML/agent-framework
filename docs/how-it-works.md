@@ -9,10 +9,14 @@ This page explains; it does not define. The procedure is
 [`ship-runbook.md`](../plugins/sdd/standards/ship-runbook.md), the design reasons are in
 [`agent-pipeline.md`](../plugins/sdd/standards/agent-pipeline.md), and the role contracts are in
 [`harness.md`](../plugins/sdd/standards/harness.md). When this page and those disagree, they win.
-It describes sdd **0.20.0**.
+It describes sdd **0.30.0**.
 
 Commands are written in plugin form (`/sdd:ship`). In a [flat copy](installation.md#flat-copy-recommended)
 they are prefixed instead (`/sdd-ship`), and in Codex and agy they are `$sdd-ship`.
+
+Two companion pages go deeper: [The pipeline, stage by stage](pipeline-stages.md) explains each
+stage and gate for a new user, and [Reviewing the pipeline's work](reviewing.md) says what to check
+in each thing a run produces.
 
 - [The agentic SDLC in one picture](#the-agentic-sdlc-in-one-picture)
 - [What the harness is made of](#what-the-harness-is-made-of)
@@ -69,7 +73,7 @@ The session you type `/sdd:ship` into is the **orchestrator**. It follows the ru
 spec, design, tasks and PR itself, and spawns a separate agent for every step that needs
 independence or a clean context. It never writes product code or tests.
 
-![Sequence of one /sdd:ship run between you, the orchestrator session, critic, executor, tester, qa-engineer and CI](assets/how-it-works/03-ship-run.excalidraw.svg)
+![Sequence of one run between you, the orchestrator session, critic, executor, tester, qa-engineer and CI, including readiness, the design gate, the test gates per task, the proof gate, the diff review and the ledger refresh](assets/how-it-works/03-ship-run.excalidraw.svg)
 
 | Stage | Who | Produces |
 |---|---|---|
@@ -106,11 +110,11 @@ shaped around tests it wrote for itself:
 
 ## Retry budgets and escalation
 
-Every loop has a budget. When one runs out, the run stops and tells you which budget, gate or
+Every loop has a budget, and the run has a time limit; both scale with the effort level. When one runs out, the run stops and tells you which budget, gate or
 design gap needs a decision. It never skips a gate, edits a gate script, or relaxes the profile
 to get past one.
 
-![Retry budgets: design gate 1 retry, code critique up to 2 revisions, QA up to 3 failures, diff review 2 passes, flaky CI retried once; any budget used up stops and asks you](assets/how-it-works/05-retry-budgets.excalidraw.svg)
+![Retry budgets for every loop at thorough effort: critic revisions, design gate, red tests and gates, code critique, QA, missing proof, diff review passes and CI fixes; a used-up budget or time limit stops and asks you](assets/how-it-works/05-retry-budgets.excalidraw.svg)
 
 The authoritative version, including the `fast` shortcuts, is the
 [state machine in the runbook](../plugins/sdd/standards/ship-runbook.md#state-machine).
@@ -123,11 +127,15 @@ The authoritative version, including the `fast` shortcuts, is the
 `fast` for small bugfixes, UI tweaks and docs; `standard` (the default) for ordinary features and
 fixes; `strict` for payments, auth, data loss and concurrency.
 
-![Three profiles: fast (one executor, diff review, publish), standard (spec and plan, design gate, per-task implement critique QA, explore, diff review, publish) and strict (full failure modes, strict design gate, Prosecutor Defender and mutation gate)](assets/how-it-works/06-profiles.excalidraw.svg)
+![Three profiles: fast runs readiness, one executor, the existing tests, diff review and publish; standard adds spec and plan, the design gate, per-task tests, critique and QA, exploratory QA and the proof gate; strict adds full failure modes, Prosecutor and Defender, the mutation gate and a second-opinion review](assets/how-it-works/06-profiles.excalidraw.svg)
 
 `--effort light|standard|thorough` (or `pipeline.effort`) sets how much a run does within that: how many fix
 rounds, whether critique and QA run per task or once, and a time limit. With neither set, the session picks a
-level and says why. [Effort in `/sdd:ship`](configuration.md#effort-in-sddship) has the table.
+level and says why.
+
+![Effort levels: light implies the fast profile with a 60 minute limit and no critique, QA or exploration; standard has a 180 minute limit, critique and QA once for three tasks or fewer, and exploration only when a UI or command changed; thorough has 360 minutes, critique and QA per task, exploration and a second-opinion review](assets/how-it-works/14-effort.excalidraw.svg)
+
+[Effort in `/sdd:ship`](configuration.md#effort-in-sddship) has the details.
 
 Flags beat the profile for one run: `--explore` / `--no-explore` and `--mutate`. If a `fast`
 change turns out to need a design decision, the run stops and asks whether to rerun with
@@ -168,9 +176,11 @@ and the [context engineering table](../plugins/sdd/standards/ship-runbook.md#con
 ## What a run leaves in your repository
 
 Specs are the source of truth, so they are written before code and kept current as the code
-changes. A domain's docs move through `Draft` → `Review` → `Approved`.
+changes. A domain's docs move through `Draft` → `Review` → `Approved`. Only the requirements and
+the design are committed; the task checklist and the run's working files stay local, and what
+matters from them is rendered into the pull request.
 
-![What a run leaves behind: requirements.md, design.md and tasks.md under docs/specs/<domain>/, status in docs/INDEX.md, one commit per task, and a pull request drafted from the specs](assets/how-it-works/08-artifacts.excalidraw.svg)
+![What a run leaves behind: requirements.md and design.md committed under docs/specs/<domain>/; tasks.md, the ledger, review findings and proof kept local; a tests commit then a code commit per task; a pull request with Verification, Proof and Cost; status in docs/INDEX.md](assets/how-it-works/08-artifacts.excalidraw.svg)
 
 Acceptance criteria freeze when the design is approved. If a QA scenario later has to change,
 that is a recorded decision in the design's Decisions table, never a quiet edit to make a test
