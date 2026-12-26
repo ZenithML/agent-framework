@@ -212,7 +212,8 @@ came after them.
 It is observational. The groups did not get the same kind of work, so a difference between them is
 not caused by the workflow alone. Use the A/B runner for a fair comparison. Two commands do the work:
 `collect` reads GitHub into a file, and `report` reads that file. Only `collect` talks to the
-network, and only through `gh api`.
+network, and only through `gh api`. Two more commands measure the gates and the skills of the
+workflow itself: [`gates`](#sdd-bench-retro-gates) and [`skills`](#sdd-bench-retro-skills).
 
 ### sdd-bench retro collect
 
@@ -330,6 +331,142 @@ A `--fix-window` that is not a positive whole number is a usage error.
 Exit codes: 0 when the report is written. 2 for a usage error, an unreadable or invalid file, an invalid
 `SDD_BENCH_NOW`, or a clone, `escapes.py` or `git log` that fails.
 
+### sdd-bench retro gates
+
+```
+sdd-bench retro gates <prs file>... [--clone <owner/name>=<path>]... [--window <days>] [--rolling <days>] [--min-runs <n>]
+                      [--escapes <path>] [--fix-window <days>] [--out <path>] [--json <path>]
+```
+
+`gates` reads one `sdd-bench/prs@1` file per repository and reports what each gate of `/sdd:ship`
+cost and found: the run-ledger line says which stages ran, were skipped or failed, and the cost line
+(`<!-- sdd-cost:v1:... -->`) says what each stage took and what its review passes found. It runs no
+agents and makes no network request.
+
+| Option | Does |
+|---|---|
+| `<prs file>...` | one or more files that `collect` wrote, one per repository (required) |
+| `--clone` | a local clone of one of those repositories, as `owner/name=path`. Repeatable. It adds the later fixes |
+| `--window` | the short window in days. Default 14. Not above `--rolling` |
+| `--rolling` | the long window in days. Default 28. The signals are computed over it |
+| `--min-runs` | runs with findings a judged stage needs before it gets another signal than `watch`. Default 20 |
+| `--escapes` | the path to the sdd plugin's `escapes.py`, as for `report`. Used only with `--clone` |
+| `--fix-window` | how many days after a merge a fix commit still counts. Default 14 |
+| `--out` | the Markdown report to write. Default `bench-results/gates.md`, in the current directory. Parent folders are created. An existing file is replaced |
+| `--json` | also write the JSON report, `sdd-bench/gates@1` (see below) |
+
+It prints `Wrote <path>` when the report is written.
+
+A pull request is in a window when its `merged_at` is between now minus the window and now (see
+[The clock](#the-clock-sdd_bench_now)). A **ship run** is a merged pull request with a readable ledger
+or cost line; the last line of each kind in the body counts. A line that does not decode, or that has
+a field of the wrong type, is counted in the `Unreadable` column and the rest of the report is made.
+
+The report has, in order: a coverage table per window and repository (merged pull requests, ship runs,
+ledgers, cost records, records with findings, unreadable); totals (ship runs, median active minutes,
+stops and waiting minutes); two stage tables per window; the skip and failure reasons of the rolling
+window; the signals; the later fixes; and notes. With no ship runs in either window it says
+`No ship runs in either window.` and has no signals.
+
+The first stage table of a window holds the ledger results, the second cost and findings. Each lists
+only the stages that have them, and is one line saying so when none has.
+
+- `Ran`, `Skipped` and `Failed` come from the ledger. A stage recorded as ran with an exit code other
+  than 0 counts as failed. The ledger keeps only the last result of a stage, so a failure fixed before
+  the merge is not visible.
+- `Median minutes` and `Median fix rounds` come from the cost lines.
+- The columns from `Runs with findings` on are for the judged stages (`critique`, `qa`, `explore`,
+  `review`) and the document stages (`spec`, `plan`); for other stages they are `-`. A record with no
+  findings for a stage is left out of them, not counted as zero; with no run with findings they are
+  `n/a`. `Bugs` are fixed plus open. `Minutes per bug` is the stage's minutes in the runs with findings
+  over its bugs, `n/a` with no bugs.
+
+The reasons are listed per stage: the 3 most common, with their counts, each cut to 120 characters
+(ending in `...` when cut), then how many more there are. `--json` keeps every one in full.
+
+A stage name this version does not know is ignored.
+
+Later fixes are the `fix(...)` commits that `escapes.py` traces to a ship run of that repository merged
+in the rolling window. A fix that traces to several pull requests is one line naming all of them. A repository without `--clone` is named in the notes, and so is a file whose
+`since` is later than the start of the rolling window.
+
+The signals are candidates for a person to read, not decisions. `fix` can come with one of the others.
+For a judged stage the first rule that matches of `watch`, `keep`, `scale`, `cut` applies.
+
+| Signal | Rule |
+|---|---|
+| `fix` | any stage: a merged pull request whose last status is `failed`; or skipped in at least 3 ship runs and at least 25% of the runs that list it, not counting reasons that start `profile ` or `effort ` or contain `not set`, `unset` or `not configured` (in any case); or, for a judged stage, at least 3 false alarms that outnumber its bugs |
+| `watch` | a judged stage with fewer than `--min-runs` runs with findings |
+| `keep` | a judged stage with bugs in at least 50% of its runs, or at most 30 minutes per bug |
+| `scale` | a judged stage with bugs in at least 10% of its runs; `review` with any share |
+| `cut` | the judged stages left over |
+| `read` | a document stage with findings: document points are not bugs, so someone reads them |
+
+With no ship runs in the rolling window there are no signals.
+
+Errors, all `error: ...` with exit 2 and no report written: a file that cannot be read or is not valid
+`sdd-bench/prs@1` (the texts of `report`); `two files for the repository <owner/name>`;
+`--clone <owner/name>: no file is for this repository`; `--clone <owner/name>: given twice`;
+`--clone <owner/name>: <path>: not a git work tree`; `--window <n> must not be above --rolling <m>`; a missing or
+`escapes.py` (as for `report`); a failing `escapes.py` or `git` in one clone,
+as `--clone <owner/name>: <reason>`, where the reason is the text `report` prints; an invalid `SDD_BENCH_NOW`; and an output that cannot be
+written. A `--clone` value without `=` is a usage error.
+
+Exit codes: 0 when the report is written, also when there is nothing to measure. 2 otherwise.
+
+#### The sdd-bench/gates@1 JSON
+
+`--json` writes one object with `schema: "sdd-bench/gates@1"` and these keys:
+
+- `now`, `window_days`, `rolling_days`, `min_runs`, `fix_window`.
+- `window` and `rolling`, each with:
+  - `repos`: `repo`, `merged_prs`, `ship_runs`, `ledger`, `cost`, `findings`, `unreadable`.
+  - `totals`: `ship_runs`, `cost_records`, `stops_recorded`, `median_active_minutes`, `median_stops`,
+    `median_waited_minutes`.
+  - `stages`: `stage` and three objects, each `null` when it does not apply:
+    `ledger` (`listed`, `ran`, `skipped`, `failed`, and `rows`, every skip and failure as `repo`, `pr`,
+    `status`, `reason`), `cost` (`runs`, `median_minutes`, `median_fix_rounds`) and `findings`
+    (`runs`, `passes`, `runs_with_bug`, `bugs`, `fixed`, `open`, `test_gaps`, `doc_points`,
+    `false_alarms`, `minutes`, `minutes_per_bug`; all but `runs` are `null` when `runs` is 0).
+- `signals`: `stage`, `signal`, `why` (the text of the table) and `numbers`, the stage's rolling
+  numbers: `listed`, `failed`, `skipped`, `counted_skips` for a ledger stage, and `runs`,
+  `runs_with_bug`, `bugs`, `false_alarms`, `doc_points`, `minutes`, `minutes_per_bug` for a judged or
+  document stage.
+- `later_fixes`: `repo`, `pr`, `sha`, `subject`.
+- `harness_versions`: `version` (`null` when not recorded) and `runs`, the cost records of the rolling
+  window.
+- `notes`: a list of strings.
+
+### sdd-bench retro skills
+
+```
+sdd-bench retro skills --logs <folder>... --skills <folder> [--since <days>] [--json <path>]
+```
+
+| Option | Does |
+|---|---|
+| `--logs` | folders of Claude Code session logs (required). Every `*.jsonl` file under them is read |
+| `--skills` | the folder that holds the skills, each as `<name>/SKILL.md` (required) |
+| `--since` | the window in whole days. Default 28 |
+| `--json` | also write `sdd-bench/skills@1`. Parent folders are created |
+
+It prints a table of every skill in the folder with its uses and sessions in the window, zero
+included, then `Read <n> log files.` A use is a `Skill` tool call or a typed slash command. A typed
+command counts when the log holds it in the `<command-name>` form, which is how Claude Code stores it;
+plain text that starts with a slash does not count. A logged name matches a skill after
+a leading `/` and everything up to a `:` are dropped, or after a further `sdd-` or `render-` is
+dropped; any other name is ignored. A line that is not valid, or has no timestamp, is skipped. Only
+skill names and counts are printed or written, never other session text.
+
+The JSON has `schema`, `since`, `now`, `log_files` (the number of log files read) and `skills`, a list
+of `name`, `uses` and `sessions`.
+
+Errors: `error: --logs <folder>: not a folder`, `error: --skills <folder>: not a folder`,
+`error: --skills <folder>: no <name>/SKILL.md folders`,
+`error: no session logs (*.jsonl) under <folders>` when no log file can be read under the `--logs`
+folders (nothing is written, since zeros would read as unused skills), an invalid `SDD_BENCH_NOW`, or
+an output that cannot be written. Exit codes: 0 when the counts are printed, 2 otherwise.
+
 ### The sdd-bench/prs@1 file
 
 `sdd-bench/prs@1` is one JSON object. `collect` writes it, and another code host can write the same
@@ -384,10 +521,20 @@ for example the follow-up counts without `--clone`.
 
 "Now" is the current UTC time. Set `SDD_BENCH_NOW` to an ISO 8601 date-time with seconds and an offset,
 such as `2026-12-19T12:00:00Z`, to use that time instead. `collect` uses it for the start of the
-window and for `collected_at`. `report` uses it to work out the days it passes to `escapes.py`. A value
-that is not such a date-time is refused in both commands, before any other work: it prints
+window and for `collected_at`. `report` uses it to work out the days it passes to `escapes.py`, and
+`gates` and `skills` use it for their windows. A value that is not such a date-time is refused by all
+four commands, before any file is read or request made: it prints
 `error: SDD_BENCH_NOW: must be an ISO 8601 date-time with seconds and an offset: <value>` and exits 2.
 Set it in tests to make the output the same every run.
+
+## The harness-review skill
+
+`/bench:harness-review [--config <path>] [--report-only]` runs `retro collect`, `gates` and `skills` over the
+repositories named in `harness-review/config.json`, sorts the later fixes, and writes a report with
+ranked actions into a results folder, for example every two weeks. Each action has its evidence, the
+harness file, the risk and how to undo it. The next review shows whether an approved action helped.
+It never changes the harness: an approved action becomes a change description for `/sdd:ship`.
+The settings file and the steps are in [the skill](skills/harness-review/SKILL.md).
 
 ## Org dataset: mine and curate
 

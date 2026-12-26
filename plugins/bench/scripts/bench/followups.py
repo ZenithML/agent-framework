@@ -86,8 +86,8 @@ def escape_days(oldest_merged_at, now):
     return -(-delta // dt.timedelta(days=1)) + 1
 
 
-def followup_fixes(clone, script, days, fix_window, numbers):
-    """Count, per pull request in `numbers`, the escapes whose origins it is (once per escape)."""
+def escapes(clone, script, days, fix_window):
+    """The "escapes" list of escapes.py --json, run in `clone`."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "escapes.md"
         argv = [sys.executable, str(script), "--json", "--since", str(days),
@@ -104,17 +104,27 @@ def followup_fixes(clone, script, days, fix_window, numbers):
     if not isinstance(report, dict) or not isinstance(report.get("escapes"), list):
         raise RetroError("escapes.py failed (exit 0): output is not its JSON report")
 
+    return report["escapes"]
+
+
+def origin_numbers(escape, numbers):
+    """The distinct pull requests in `numbers` among the origins of one escape, in their order."""
+    origins = escape.get("origins") if isinstance(escape, dict) else None
+    if not isinstance(origins, list):
+        return []
+    distinct = []
+    for origin in origins:
+        pr = origin.get("pr") if isinstance(origin, dict) else None
+        if _is_pr_number(pr) and pr in numbers and pr not in distinct:
+            distinct.append(pr)
+    return distinct
+
+
+def followup_fixes(clone, script, days, fix_window, numbers):
+    """Count, per pull request in `numbers`, the escapes whose origins it is (once per escape)."""
     counts = {}
-    for escape in report["escapes"]:
-        origins = escape.get("origins") if isinstance(escape, dict) else None
-        if not isinstance(origins, list):
-            continue
-        distinct = []
-        for origin in origins:
-            pr = origin.get("pr") if isinstance(origin, dict) else None
-            if _is_pr_number(pr) and pr in numbers and pr not in distinct:
-                distinct.append(pr)
-        for pr in distinct:
+    for escape in escapes(clone, script, days, fix_window):
+        for pr in origin_numbers(escape, numbers):
             counts[pr] = counts.get(pr, 0) + 1
     return counts
 

@@ -182,6 +182,20 @@ budget. The script decides; the cycle numbers written in the stages below are th
 When `spec-critic` or `design-critic` has no round left and the critic still says REVISE, apply that feedback
 without another review, list its points at the Spec gate and in the PR's Review notes, and go on.
 
+**Findings.** After each pass of the critic (`spec`, `plan`, `critique`), the tester (`qa`), the qa-engineer
+(`explore`) or the diff review (`review`), run `effort.py found` once that pass's fixes are committed, or at once
+when it found nothing or nothing gets fixed. Pass the counts, or `--none` when the pass found nothing. Make one
+call per pass, never one per finding, and never leave it out because the pass was clean. Name the stage with
+`--stage` when it is not the open one. The critic's check of qa-engineer fixes is not a pass of its own.
+
+| Count | What it is |
+|---|---|
+| `--fixed N --fix <sha>` | bugs the pass found and fixed; one `--fix` per commit that fixed them |
+| `--open N` | bugs the pass found and left unfixed |
+| `--test-gaps N` | a missing test |
+| `--doc-points N` | an objection to the spec or the design |
+| `--false-alarms N` | a finding that turned out to be wrong |
+
 **Time.** Run `effort.py pause` before waiting for the user (the Spec gate, an escalation, any question) and
 `effort.py resume` when they answer. Exit 3 from `stage` or `spend` means the time limit is reached:
 

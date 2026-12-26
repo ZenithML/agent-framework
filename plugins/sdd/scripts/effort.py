@@ -8,11 +8,16 @@ Usage:
                   [--change | --new]   change the level and keep what was used | drop an open run
   effort.py stage NAME            close the open stage and open NAME
   effort.py spend LOOP [--key K]  ask for one more fix round of LOOP (K: the task number)
-  effort.py pause | resume        stop the clock while the run waits for the user
+  effort.py pause | resume        stop the clock while the run waits for the user (each pause is a stop)
+  effort.py found [--stage S] [--fixed N --fix SHA ...] [--open N] [--test-gaps N] [--doc-points N]
+                  [--false-alarms N] | --none
+                                  record one review pass: what it found, fixes by their commits
   effort.py extend --minutes N    raise the time limit after the user agreed
   effort.py tokens N [--stage S]  add tokens the host reported to a stage
   effort.py finish                close the run
   effort.py show | render         print the settings | the Cost section of the PR description
+
+  found: S is spec, plan, critique, qa, explore or review (default: the open stage). --fix needs --fixed.
 
   --effort and --profile are the user's flags. --pick is the session's own choice; it stays
   within pipeline.profile in the config, and a flag or pipeline.effort wins over it.
@@ -52,6 +57,9 @@ LOOP_STAGE = {"spec-critic": "spec", "design-critic": "plan", "design-gate": "pl
 PER_TASK = ("test-gate", "boundary-gate", "readonly-gate", "mutation-gate", "red-test", "code-critic", "qa")
 STAGES = ("readiness", "spec", "plan", "implement", "critique", "qa", "explore", "proof", "review",
           "refresh", "publish")
+FOUND_STAGES = ("spec", "plan", "critique", "qa", "explore", "review")
+FOUND_COUNTS = (("fixed", "fixed", "fixed"), ("open", "open", "open"), ("test_gaps", "test gap", "test gaps"),
+                ("doc_points", "doc point", "doc points"), ("false_alarms", "false alarm", "false alarms"))
 STATE = ".review/effort.json"
 DEFAULT_CONFIG = ".claude/sdd/config.json"
 
@@ -131,6 +139,18 @@ def is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def found_ok(found):
+    return isinstance(found, dict) and all(
+        k in FOUND_STAGES and isinstance(v, dict) and is_count(v.get("passes"))
+        and all(is_count(v.get(name)) for name, _, _ in FOUND_COUNTS)
+        and isinstance(v.get("fixes"), list) and all(isinstance(x, str) for x in v["fixes"])
+        for k, v in found.items())
+
+
 def well_formed(s):
     return (isinstance(s, dict) and s.get("version") == 1
             and s.get("effort") in tuple(LEVELS) and s.get("profile") in tuple(FITS)
@@ -144,7 +164,9 @@ def well_formed(s):
             and isinstance(s.get("stages"), dict)
             and all(k in STAGES and isinstance(v, dict) and is_number(v.get("seconds"))
                     and (v.get("tokens") is None or is_number(v["tokens"]))
-                    for k, v in s["stages"].items()))
+                    for k, v in s["stages"].items())
+            and ("stops" not in s or is_count(s["stops"]))
+            and ("found" not in s or found_ok(s["found"])))
 
 
 def load(path):
@@ -156,6 +178,8 @@ def load(path):
         raise UsageError(f"not valid JSON: {path}")
     if not well_formed(state):
         raise UsageError(f"not a version 1 effort state: {path}")
+    state.setdefault("stops", 0)  # states written before 0.31.0 have neither key
+    state.setdefault("found", {})
     return state
 
 
@@ -216,6 +240,36 @@ def settings(state):
             "rounds": CAPS[state["effort"]]}
 
 
+def harness_version(scripts=Path(__file__).resolve().parent):
+    """The harness version beside the scripts folder: a flat install's sdd/.harness-version, else the
+    plugin's .claude-plugin/plugin.json, else None."""
+    stamp = scripts.parent / "sdd" / ".harness-version"
+    try:
+        if stamp.is_file() and stamp.read_text(encoding="utf-8").strip():
+            return stamp.read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    try:
+        version = json.loads((scripts.parent / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+        return version if isinstance(version, str) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def commit_sha(ref):
+    """The full sha of a commit in the repository, or None."""
+    if ref.startswith("-"):
+        return None
+    try:
+        r = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], capture_output=True,
+                           encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip() or None
+
+
 # ---- commands ---------------------------------------------------------------
 
 def cmd_start(args):
@@ -235,9 +289,9 @@ def cmd_start(args):
     state = {"version": 1, "effort": effort, "profile": profile, "source": source, "reason": reason,
              "minutes": LEVELS[effort]["minutes"], "active": 0.0, "waited": 0.0, "ticked_at": current,
              "paused": False, "finished": False, "stage": None, "stages": {}, "rounds": {},
-             "branch": branch()}
-    if old:  # a new level gives a new limit, never the used time or rounds back
-        state.update({k: old[k] for k in ("active", "waited", "stage", "stages", "rounds")})
+             "branch": branch(), "stops": 0, "found": {}}
+    if old:  # a new level gives a new limit, never the used time, rounds, stops or findings back
+        state.update({k: old[k] for k in ("active", "waited", "stage", "stages", "rounds", "stops", "found")})
     save(path, state)
     because = f": {reason}" if reason else ""
     print(f"[Ship] Effort: {effort}, profile {profile} ({source}){because}")
@@ -281,6 +335,8 @@ def cmd_spend(args):
 def cmd_pause(args):
     path = Path(args.state)
     state = open_run(path)
+    if args.cmd == "pause" and not state["paused"]:
+        state["stops"] += 1
     state["paused"] = args.cmd == "pause"
     save(path, state)
     print(f"{args.cmd}d: {time_line(state)}")
@@ -310,6 +366,40 @@ def cmd_tokens(args):
     return 0
 
 
+def cmd_found(args):
+    path = Path(args.state)
+    state = open_run(path)
+    name = args.stage or state["stage"]
+    if name not in FOUND_STAGES:
+        raise UsageError("no review stage is open: pass --stage " + "|".join(FOUND_STAGES))
+    counts = {"fixed": args.fixed or 0, "open": args.open or 0, "test_gaps": args.test_gaps or 0,
+              "doc_points": args.doc_points or 0, "false_alarms": args.false_alarms or 0}
+    if args.none and any(counts.values()):
+        raise UsageError("--none is a pass that found nothing: drop the counts")
+    if not args.none and not any(counts.values()):
+        raise UsageError("no count above 0: pass the counts, or --none when the pass found nothing")
+    if args.fix and not counts["fixed"]:
+        raise UsageError("--fix names the commit of a fixed bug: pass --fixed 1 or more with it")
+    if counts["fixed"] and not args.fix:
+        raise UsageError("--fixed needs --fix <commit> for each fix")
+    shas = []
+    for ref in args.fix:
+        sha = commit_sha(ref)
+        if sha is None:
+            raise UsageError(f"not a commit in this repository: {ref}")
+        shas.append(sha)
+    entry = state["found"].setdefault(name, {"passes": 0, **{k: 0 for k, _, _ in FOUND_COUNTS}, "fixes": []})
+    entry["passes"] += 1
+    for key, value in counts.items():
+        entry[key] += value
+    for sha in shas:
+        if sha not in entry["fixes"]:
+            entry["fixes"].append(sha)
+    save(path, state)
+    print(f"{name}: {found_text(entry)}")
+    return 0
+
+
 def cmd_finish(args):
     path = Path(args.state)
     state = open_run(path)
@@ -324,27 +414,42 @@ def cmd_show(args):
     return 0
 
 
+def found_text(entry):
+    parts = [f"{entry[k]} {one if entry[k] == 1 else many}" for k, one, many in FOUND_COUNTS if entry[k]]
+    return f"{', '.join(parts) or 'nothing'} ({entry['passes']} pass{'' if entry['passes'] == 1 else 'es'})"
+
+
 def render_text(state):
     rounds = {}
     for key, count in state["rounds"].items():
         stage = LOOP_STAGE.get(key.split(":", 1)[0])
         rounds[stage] = rounds.get(stage, 0) + count
-    names = [s for s in STAGES if s in state["stages"] or s in rounds]
+    names = [s for s in STAGES if s in state["stages"] or s in rounds or s in state["found"]]
     waited = round(state["waited"] / 60)
     lines = ["### Cost", "",
              f"Effort `{state['effort']}`, profile `{state['profile']}`: {time_line(state)}"
              + (f", plus {waited} waiting for the user." if waited else "."), "",
-             "| Stage | Minutes | Fix rounds | Tokens |", "|---|---|---|---|"]
+             "| Stage | Minutes | Fix rounds | Tokens | Found |", "|---|---|---|---|---|"]
     rows = []
     for name in names:
         row = state["stages"].get(name, {"seconds": 0.0, "tokens": None})
         minutes, tokens = round(row["seconds"] / 60, 1), row["tokens"]
-        rows.append({"s": name, "m": minutes, "r": rounds.get(name, 0), "k": tokens})
+        entry = state["found"].get(name)
+        if entry:
+            found = {"p": entry["passes"], "x": entry["fixed"], "o": entry["open"], "g": entry["test_gaps"],
+                     "d": entry["doc_points"], "a": entry["false_alarms"],
+                     "c": [sha[:7] for sha in entry["fixes"]]}
+            shown = found_text(entry)
+        else:
+            found = None
+            shown = "not recorded" if name in FOUND_STAGES else "-"
+        rows.append({"s": name, "m": minutes, "r": rounds.get(name, 0), "k": tokens, "f": found})
         lines.append(f"| {name} | {minutes} | {rounds.get(name, 0)} "
-                     f"| {'not reported' if tokens is None else format(tokens, ',')} |")
+                     f"| {'not reported' if tokens is None else format(tokens, ',')} | {shown} |")
     payload = {"v": 1, "effort": state["effort"], "profile": state["profile"],
                "limit": state["minutes"], "active": round(state["active"] / 60, 1),
-               "waited": round(state["waited"] / 60, 1), "stages": rows}
+               "waited": round(state["waited"] / 60, 1), "stops": state["stops"],
+               "harness": harness_version(), "stages": rows}
     encoded = base64.b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
     return "\n".join([*lines, f"<!-- sdd-cost:v1:{encoded} -->"]) + "\n"
 
@@ -368,6 +473,13 @@ def positive(text):
     return value
 
 
+def count(text):
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return value
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="effort.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--state", default=STATE, help=f"state file (default: {STATE})")
@@ -385,6 +497,16 @@ def build_parser():
     p = sub.add_parser("stage", help="open a stage")
     p.add_argument("name", choices=STAGES)
     p.set_defaults(func=cmd_stage)
+    p = sub.add_parser("found", help="record one review pass: what it found")
+    p.add_argument("--stage", choices=FOUND_STAGES)
+    p.add_argument("--fixed", type=count)
+    p.add_argument("--fix", action="append", default=[], metavar="SHA", help="a commit that fixed bugs")
+    p.add_argument("--open", type=count)
+    p.add_argument("--test-gaps", type=count)
+    p.add_argument("--doc-points", type=count)
+    p.add_argument("--false-alarms", type=count)
+    p.add_argument("--none", action="store_true", help="the pass found nothing")
+    p.set_defaults(func=cmd_found)
     p = sub.add_parser("spend", help="ask for one more fix round")
     p.add_argument("loop", choices=sorted(LOOP_STAGE))
     p.add_argument("--key", type=positive, help="the task number, for loops that run per task")

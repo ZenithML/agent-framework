@@ -50,9 +50,9 @@ class MarketplaceEntryTest(unittest.TestCase):
     def test_bench_is_listed_at_its_manifest_version(self):
         self.assertEqual(self.entry()["version"], bench_version())
 
-    def test_bench_is_at_0_3_0_in_manifest_and_marketplace(self):
-        self.assertEqual(bench_version(), "0.3.0")
-        self.assertEqual(self.entry()["version"], "0.3.0")
+    def test_bench_is_at_0_4_0_in_manifest_and_marketplace(self):
+        self.assertEqual(bench_version(), "0.4.0")
+        self.assertEqual(self.entry()["version"], "0.4.0")
 
     def test_marketplace_description_mentions_the_retro_report(self):
         self.assertIn("retro report", flat(self.entry()["description"]))

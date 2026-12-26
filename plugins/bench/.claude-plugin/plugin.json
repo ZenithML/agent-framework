@@ -1,7 +1,7 @@
 {
   "name": "bench",
-  "description": "Benchmark pipeline for coding agents: a sdd-bench/task@1 task format, adapters that convert public and organization datasets (SWE-bench, FeatBench, JSONL), a validate step that checks each task's hidden tests fail before and pass after its reference patch, a retro report over merged pull requests, and mining of merged pull requests into candidate tasks with a review sheet and curate.",
-  "version": "0.3.0",
+  "description": "Benchmark pipeline for coding agents: a sdd-bench/task@1 task format, adapters that convert public and organization datasets (SWE-bench, FeatBench, JSONL), a validate step that checks each task's hidden tests fail before and pass after its reference patch, a retro report over merged pull requests, and mining of merged pull requests into candidate tasks with a review sheet and curate. Also measures what each ship gate cost and found, and a harness-review skill turns that into proposed actions.",
+  "version": "0.4.0",
   "author": {
     "name": "zenithml"
   },
