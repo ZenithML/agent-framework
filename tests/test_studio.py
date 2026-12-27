@@ -84,7 +84,7 @@ class NoOldNameTests(unittest.TestCase):
 
     def test_studio_skills_are_invoked_under_studio(self):
         names = sorted(p.parent.name for p in (STUDIO / "skills").glob("*/SKILL.md"))
-        self.assertEqual(names, ["dcg", "frames", "studio-init", "tune", "trap"])
+        self.assertEqual(names, ["dcg", "frames", "studio-init", "trap", "tune"])
         init = (STUDIO / "skills/studio-init/SKILL.md").read_text(encoding="utf-8")
         self.assertRegex(init, r"(?m)^name: studio-init$")
         self.assertIn("/studio:frames", (STUDIO / "skills/frames/SKILL.md").read_text(encoding="utf-8"))
