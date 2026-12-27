@@ -31,10 +31,12 @@ Blender, leave them empty):
 
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
+VIEWS="${CLAUDE_PLUGIN_ROOT}/skills/model/scripts/render_views.py"
 mkdir -p art/build
 BGS="$(python3 "$S" upstream blender-game-skills)" && BS="$(python3 "$S" upstream blender-skills)" &&
 cat > art/build/env.sh <<EOF
 S="$S"
+VIEWS="$VIEWS"
 I3D="$BGS/blender-image-to-3d"
 BS="$BS"
 RUN="$BS"/blender-core/scripts/run_in_blender.py
@@ -43,7 +45,7 @@ export BLENDER_EXE="/path/doctor/printed"
 EOF
 ```
 
-`$I3D` is the spine skill and `$BS` the folder of `blender-skills`. The paths belong to this
+`$VIEWS` renders a GLB for a look. `$I3D` is the spine skill and `$BS` the folder of `blender-skills`. The paths belong to this
 machine: write the file again on another one.
 
 **Without Blender 5.2 or newer:** do not build a character or creature; tell the user to install
@@ -277,10 +279,11 @@ python3 "$RUN" --blend art/AR_Dungeon/kit.blend --tool kit_check --require-pass 
 A prop or weapon made in one script, saved as `art/build/<Name>.py`:
 
 ```python
+import os
 import sys
 import bpy
 
-out = sys.argv[sys.argv.index("--") + 1]
+out, blend = sys.argv[sys.argv.index("--") + 1:]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
 steel = bpy.data.materials.new("steel")
@@ -308,16 +311,22 @@ bpy.ops.object.join()
 bpy.context.object.name = "WP_Sword_LOD0"
 bpy.context.scene.cursor.location = (0, 0, 0.1)  # the grip is the origin
 bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+low = bpy.data.collections.new("LOW")  # step 5 exports what is in LOW
+bpy.context.scene.collection.children.link(low)
+low.objects.link(bpy.context.object)
+for path in (out, blend):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=out, export_format="GLB")
+bpy.ops.wm.save_as_mainfile(filepath=blend)
 ```
 
 ```bash
 . art/build/env.sh
-python3 "$S" blend art/build/WP_Sword.py -- "$PWD/assets/WP_Sword.glb"
+python3 "$S" blend art/build/WP_Sword.py -- "$PWD/assets/WP_Sword.glb" "$PWD/art/WP_Sword/WP_Sword.blend"
+python3 "$S" blend "$VIEWS" -- assets/WP_Sword.glb art/WP_Sword/review
 ```
 
-The command says what ran the script. Renders need Blender; without it, look at the GLB in the
-game's own screen.
+The command says what ran the script. Read the three PNGs in `art/WP_Sword/review/`.
 
 ## Step 5: Export, VR version, look, check
 
@@ -405,6 +414,21 @@ cp art/CH_Knight/exports-vr/CH_Knight_VR.glb assets/CH_Knight_VR.glb
 ```
 
 More than 3 materials: atlas them first.
+
+**Without Blender**, a `bpy` prop or weapon from step 4 goes through the same steps with `blend`.
+If it passes `--profile vr`, copy it; else make the VR version from its `.blend` (here at 0.6):
+
+```bash
+. art/build/env.sh
+python3 "$S" blend art/build/vr_version.py -- "$PWD/art/WP_Sword/WP_Sword.blend" "$PWD/art/WP_Sword/WP_Sword_vr.blend" 0.6
+python3 "$S" blend "$I3D"/scripts/export_delivery.py -- --blend art/WP_Sword/WP_Sword_vr.blend \
+  --out art/WP_Sword/exports-vr --name WP_Sword_VR --format GLB
+cp art/WP_Sword/exports-vr/WP_Sword_VR.glb assets/WP_Sword_VR.glb
+python3 "$S" blend "$VIEWS" -- assets/WP_Sword_VR.glb art/WP_Sword/review-vr
+```
+
+Its look step is `render_views.py`, as in the last line: front, side and three-quarter. Check both
+files as below with `--kind prop`.
 
 **Look.** Render the exported result from front, side and three-quarter and read the images:
 

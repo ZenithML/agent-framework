@@ -101,7 +101,8 @@ Sources `art/`, delivered files `<assets/>`, source records `<assets/>ASSETS.md`
   version (`PC + VR`) unless the user says it is not in VR.
 - **status** moves `planned` -> `concept` (reference image agreed) -> `built` (file exists) ->
   `checked` (checks pass, you looked at renders) -> `approved` (the user said yes). Change it in
-  the same turn as the work. Never write `approved` yourself.
+  the same turn as the work. Never write `approved` yourself. A row that a missing tool blocks
+  gets `blocked` with the reason in the row, for example `blocked: needs Blender 5.2`.
 
 Order the rows: hero first (it fixes scale, skeleton and style), then one of each other kind,
 then the rest. Show the user both files and wait for a yes or changes.
@@ -110,10 +111,11 @@ then the rest. Show the user both files and wait for a yes or changes.
 
 For each kind, in the order above, take the first row and follow its skill to the end:
 concept, build, checks, renders, `ASSETS.md` row, status `checked`. A concept image comes from
-`/studio:art`. Then **stop**: show the renders or images and the check output, and ask the user
+`/studio:art`. When a missing tool blocks a row (without Blender, the hero character), mark it
+`blocked` and go on with the next kind; take scale and style from the bible. Then **stop**: show the renders or images and the check output, and ask the user
 to look. Do not start a second asset of any kind before that.
 
-After the yes, set those rows to `approved` and write what was learned into the bible (measured
+After the yes, set the rows you made to `approved` and write what was learned into the bible (measured
 scale, texel density, the rig, the export command). After changes, redo only what they name.
 
 ## Step 5: The rest
@@ -136,4 +138,5 @@ Exit 1 names what is over: reduce copies, share materials, or lower the largest 
 - After step 3, for the user's yes.
 - After one finished asset of each kind (step 4).
 - A check still fails after two fixes: show the output and the choices.
-- A tool is missing or the image quota is used up: say what is blocked, continue other rows.
+- A tool is missing or the image quota is used up: mark those rows `blocked` with the reason,
+  say what is blocked, and go on with the next kinds and rows.
