@@ -3,6 +3,8 @@
 **Status:** Approved
 **Last Updated:** 2026-12-03
 
+> **Removed in 0.35.0:** the mutation gate, `gate-tests.py listed`, the second-opinion review and the `strict` profile. See [fewer-checks](../fewer-checks/requirements.md).
+
 ## Decision
 
 Add five standard-library scripts under `plugins/sdd/scripts/` and wire them into the ship

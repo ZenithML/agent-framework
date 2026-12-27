@@ -36,23 +36,29 @@ class ShipOrchestrationTests(unittest.TestCase):
         schema = json.loads(read("config/config.schema.json"))
         self.assertNotIn("orchestrator", schema["properties"]["pipeline"]["properties"])
 
-    def test_config_offers_profiles_defaulting_to_standard(self):
-        schema = json.loads(read("config/config.schema.json"))
-        profile = schema["properties"]["pipeline"]["properties"]["profile"]
-        self.assertEqual(profile["type"], "string")
-        self.assertEqual(profile["enum"], ["fast", "standard", "strict"])
-        self.assertEqual(profile["default"], "standard")
+    def test_the_config_offers_the_effort_and_no_profile(self):
+        pipeline = json.loads(read("config/config.schema.json"))["properties"]["pipeline"]["properties"]
+        self.assertNotIn("profile", pipeline)
+        self.assertEqual(pipeline["effort"]["enum"], ["auto", "light", "standard", "thorough"])
+
+    def test_the_removed_checks_are_named_nowhere_in_the_plugin(self):
+        gone = re.compile(r"second.?opinion.(review|command|runs)|secondOpinion|review-second|gate-boundaries|kill-mutant|Prosecutor|MUTATE_CMD|"
+                          r"commands\.mutate|suiteList|suiteExclude|tests-listed|--mutate|\|strict\b|`strict`|"
+                          r"pipeline\.mutate|mutation (gate|score|test)|boundary gate|`boundaries`|`listed`", re.I)
+        for path in sorted(PLUGIN.rglob("*")):
+            if path.suffix in (".md", ".py", ".json", ".sh") and "evaluations" not in path.parts:
+                with self.subTest(path=str(path.relative_to(PLUGIN))):
+                    self.assertIsNone(gone.search(path.read_text(encoding="utf-8")))
 
     def test_ship_skill_resolves_profile_and_runs_inline(self):
         ship = read("skills/ship/SKILL.md")
-        self.assertIn("[--profile fast|standard|strict]", ship)
-        self.assertIn("pipeline.profile", ship)
+        self.assertIn("[--profile fast|standard]", ship)
         self.assertIn("standards/ship-runbook.md", ship)
         self.assertIn("in full", ship)
         self.assertIn("writes no product code", ship)
         self.assertIn("scripts/gate-design.py", ship)
         self.assertIn("scripts/gate-review.py", ship)
-        for profile in ["`fast`", "`standard`", "`strict`"]:
+        for profile in ["`fast`", "`standard`"]:
             self.assertIn(profile, ship)
 
     def test_the_runbook_checks_the_level_again_and_says_what_a_raise_needs(self):
@@ -60,7 +66,7 @@ class ShipOrchestrationTests(unittest.TestCase):
         for text in ("--paths <file>", "effort.py fit` after the last implement task",
                      "again at the start of every Ledger refresh", "effort.py fit --raise", "effort.py fit --keep",
                      "record `readiness` again", "A missing design is never a reason to skip one of them",
-                     "new audit pass and `--second-opinion`"):
+                     "new audit pass"):
             self.assertIn(text, book)
 
     def test_planning_and_publishing_are_done_by_the_session(self):
@@ -97,19 +103,14 @@ class ShipOrchestrationTests(unittest.TestCase):
         rows = {}
         for line in table.splitlines():
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if line.startswith("|") and len(cells) == 4 and cells[0] not in ("Stage", "---"):
+            if line.startswith("|") and len(cells) == 3 and cells[0] not in ("Stage", "---"):
                 rows[cells[0]] = cells[1:]
         self.assertEqual(rows["1 Spec + critic"][0], "-")
         self.assertEqual(rows["Design Gate"][0], "-")
-        self.assertIn("full Failure Modes", rows["2 Plan + critic"][2])
-        self.assertIn("Prosecutor", rows["3 Implement"][2])
-        self.assertNotIn("Prosecutor", rows["3 Implement"][1])
-        self.assertEqual(rows["Mutation Gate"][0], "-")
-        self.assertTrue(rows["Mutation Gate"][2].startswith("yes"))
+        self.assertEqual(rows["3 Implement"][1], "one `full` executor per task")
         self.assertTrue(rows["4b Explore"][1].startswith("yes"))
-        self.assertTrue(rows["4b Explore"][2].startswith("yes"))
         for stage in ("4c Review", "5 Publish + CI"):
-            self.assertEqual([c.split(",")[0] for c in rows[stage]], ["yes"] * 3)
+            self.assertEqual([c.split(",")[0] for c in rows[stage]], ["yes"] * 2)
 
     def test_runbook_wires_the_gate_scripts(self):
         runbook = read("standards/ship-runbook.md")

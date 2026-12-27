@@ -3,6 +3,8 @@
 **Status:** Approved
 **Last Updated:** 2026-12-26
 
+> **Removed in 0.35.0:** the `strict` profile and the settings for mutation, import rules, the second reviewer and the test list. See [fewer-checks](../fewer-checks/requirements.md).
+
 ## Problem Statement
 
 The config has 43 settings. All are optional on paper, but a repository without a config file stops at the

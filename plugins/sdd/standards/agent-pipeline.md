@@ -105,7 +105,7 @@ installed by this harness. The Claude enforcement claims below apply to Claude C
 - **Critics are embedded in planning.** The planning stage (the planner agent, or the inline `/sdd:ship` session) has requirements and design reviewed by the critic before moving on.
 - **Test-driven development (TDD) is embedded** in the implement stage — red → green → refactor in one agent invocation.
 - **Code critique runs after every implement task**, before QA. The orchestrator manages this loop.
-- **One runbook, one orchestrator.** [ship-runbook.md](ship-runbook.md) is the procedure. The session that ran `/sdd:ship` follows it and writes the spec, plan and PR itself, while the critic, executor, tester and qa-engineer stay separate agents. How much runs is set by the risk profile (`fast`, `standard`, `strict`), and two harness-agnostic scripts, `scripts/gate-design.py` and `scripts/gate-review.py`, check the design and review artifacts mechanically.
+- **One runbook, one orchestrator.** [ship-runbook.md](ship-runbook.md) is the procedure. The session that ran `/sdd:ship` follows it and writes the spec, plan and PR itself, while the critic, executor, tester and qa-engineer stay separate agents. How much runs is set by the effort level (`light`, `standard`, `thorough`), and two harness-agnostic scripts, `scripts/gate-design.py` and `scripts/gate-review.py`, check the design and review artifacts mechanically.
 - **Context isolation** between stages: no stage receives another stage's internals.
 
 ---
@@ -122,11 +122,8 @@ Stage 1 — Spec        planner (--spec-only)        → requirements.md  [criti
 Stage 2 — Plan        planner (--design-and-tasks) → design.md + tasks.md  [critic embedded]
     │  (per task in tasks.md)
     ▼
-Stage 3 — Implement   executor: Prosecutor → Defender → tests + implementation, commit
-    │                      (tests READ-ONLY to the Defender; TEST_DISPUTE to contest one)
-    ▼
-Mutation Gate         <MUTATE_CMD> on the diff     → surviving mutants killed by new tests  [opt-in: --mutate]
-    │
+Stage 3 — Implement   executor: failing tests, commit → code, commit
+    │                      (tests READ-ONLY once committed; TEST_DISPUTE to contest one)
     ▼
 Code Critique         critic (code)                → PASS / REVISE (routes back to executor)
     │
@@ -155,16 +152,8 @@ moves to accommodate the code it is grading has stopped being a test.
 ### Stage 3: Implement
 The executor is the only agent that writes code. Full TDD per task: red (failing tests from design.md Test Scenarios) → tests commit → green (minimum code) → refactor → code commit. On a design gap it reports `DESIGN_GAP` and the orchestrator routes back to the planner.
 
-#### Adversarial dual-agent TDD
-A single agent that writes both tests and code tends to write tests its own code already passes. Under `strict`, Stage 3 therefore splits the executor into two invocations with opposed goals:
-
-- **Prosecutor** (`mode: test-author`) writes failing tests from the design's Test Scenarios and Failure Modes Matrix and touches no product code.
-- **Defender** (`mode: implement`) receives those tests as READ-ONLY and writes the minimum code to pass them. If a test contradicts the design it returns `TEST_DISPUTE` (test, design clause, reason) rather than editing it; the Prosecutor fixes or defends the test, and an unresolved dispute becomes a `DESIGN_GAP`.
-
-Under `standard` one executor does both, in two commits. In both profiles `gate-tests.py readonly` compares every later commit with the tests commit and fails when a committed test lost or changed a line, was deleted, renamed or skipped; tests that are only added pass. An old test that the tests commit itself changed is reported to the critic. The gate cannot tell whether the first version of a test was any good: that stays with the critic, and with the mutation gate when it is on.
-
-#### Mutation Testing Gate
-Opt-in via `pipeline.mutate` or `--mutate`, and requires `commands.mutate` (`<MUTATE_CMD>`). Once unit tests pass, mutation testing runs on the files in `git diff <base>..HEAD` only. Each surviving mutant is fed to the executor (`mode: kill-mutant`) to write a failing test that kills it, for at most 2 cycles, before Code Critique starts. Provably equivalent mutants are recorded and excluded.
+#### Read-only tests
+One executor writes the tests and then the code, in two commits. `gate-tests.py readonly` compares every later commit with the tests commit and fails when a committed test lost or changed a line, was deleted, renamed or skipped; tests that are only added pass. If a test contradicts the design, the executor returns `TEST_DISPUTE` (test, design clause, reason) rather than editing it. A separate executor (`mode: test-author`) fixes or defends the test, and an unresolved dispute becomes a `DESIGN_GAP`. An old test that the tests commit itself changed is reported to the critic. The gate cannot tell whether the first version of a test was any good: that stays with the critic.
 
 ### Code Critique
 After each task, or once over the whole change at `standard` effort with 3 tasks or fewer, the critic checks design adherence (no unspecced keys/modules/components), test quality (behaviour-focused, covers design scenarios), mutant inversion (an existing test fails if a changed branch is inverted or a return nullified), and code quality. On REVISE the orchestrator routes back to the executor (max 2 cycles).
@@ -205,10 +194,10 @@ independent verdict, because the explorer reads and edits the code.
 | `/sdd:prepare-docs <domain>` | Stage 5 (sub-step) — doc checkpoint commit |
 | `/sdd:audit [domain]` | On-demand — doc conformance check |
 | `/sdd:bug-hunt <area \| --all> [--report-only] [--autonomous]` | Outside the pipeline — static audit (critic, `bugs`) + runtime pass (qa-engineer, report-only), prioritised report, gate, fixes, one PR |
-| `/sdd:productionize <area \| --all> [--report-only] [--autonomous] [--profile standard\|strict]` | Wraps a `/sdd:ship` run — baseline evidence, readiness rubric (critic + facts), gate, labelled characterize/tidy/change tasks, evidence gate, one PR |
+| `/sdd:productionize <area \| --all> [--report-only] [--autonomous] [--effort standard\|thorough]` | Wraps a `/sdd:ship` run — baseline evidence, readiness rubric (critic + facts), gate, labelled characterize/tidy/change tasks, evidence gate, one PR |
 | `/sdd:migrate <from> <to> [--area <path>] [--report-only] [--autonomous]` | Outside the pipeline — inventory, pattern, baseline, gate, pilot, revertable waves (executor `tidy`, critic), contract, evidence, one PR |
 | `/sdd:qa-explore <feature-or-flow> [--report-only]` | Stage 4b on its own, or ad hoc — exploratory QA that fixes confirmed bugs with a regression test each |
-| `/sdd:codify "<correction>" \| --recall [--since N] [--report-only] [--autonomous]` | Outside the pipeline — state the rule, walk the layers (structure, lint, boundary, test, prose), plant-and-remove proof, baseline, Human gate, then `/sdd:ship` |
+| `/sdd:codify "<correction>" \| --recall [--since N] [--report-only] [--autonomous]` | Outside the pipeline — state the rule, walk the layers (structure, lint, test, prose), plant-and-remove proof, baseline, Human gate, then `/sdd:ship` |
 | `/sdd:verify-kit [--refresh]` | Outside the pipeline — writes the feature map and the verify command, checks both, Human gate |
 
 ---

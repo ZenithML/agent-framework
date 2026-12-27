@@ -2,7 +2,7 @@
 
 You do not need anything on this page to use the harness: [Configuration](configuration.md) says what works without
 a config and the two settings worth knowing. This page is for special cases, such as an unusual toolchain, a
-repository that always needs the strictest checks, or a host that runs the harness for you.
+repository that always needs the most careful run, or a host that runs the harness for you.
 
 ## What `sdd-init` sets up
 
@@ -91,23 +91,27 @@ plan and PR, and spawns the critic, executor, tester and qa-engineer as separate
 scoped inputs. To run several missions at once, start one session or thread per mission in your
 host (for example agent-anywhere); the pipeline does not orchestrate across missions.
 
-The profile says which risk controls run. It follows from the effort, so set it only when the whole
-repository needs `strict` (or `fast`). `standard` is the default, and writing it down changes nothing:
-
-| Profile | Runs | Use for |
-|---|---|---|
-| `fast` | existing tests, `/sdd:review-diff` (proof of bug on high findings), CI | small bugfixes, UI tweaks, docs |
-| `standard` (default) | spec and design with critic, tests, exploratory QA, `/sdd:review-diff` | ordinary features and fixes |
-| `strict` | full Failure Modes & Degradation Matrix, critic, Prosecutor/Defender tests, mutation gate, exploratory QA, `/sdd:review-diff` | payments, auth, data loss, concurrency |
+The profile is the list of stages that run. It follows from the [effort](configuration.md#effort-in-sddship):
+`light` runs `fast` (existing tests, `/sdd:review-diff`, CI), the others run `standard` (spec and design
+with critic, tests, critique, QA, exploratory QA, `/sdd:review-diff`). `/sdd:ship --profile fast|standard`
+names one for one run. To fix the level for a whole repository, set the effort:
 
 ```json
-"pipeline": { "profile": "strict" }
+"pipeline": { "effort": "thorough" }
 ```
 
-`/sdd:ship --profile fast|standard|strict` overrides the setting for one run. Two mechanical
-gate scripts back the profiles and run in any harness: `plugins/sdd/scripts/gate-design.py`
-(design.md matrix and BDD mapping) and `plugins/sdd/scripts/gate-review.py` (`.review/findings.json`
-rules); see the ship runbook.
+Two mechanical gate scripts back the profiles and run in any harness:
+`plugins/sdd/scripts/gate-design.py` (design.md matrix and BDD mapping) and
+`plugins/sdd/scripts/gate-review.py` (`.review/findings.json` rules); see the ship runbook.
+
+#### Settings from before 0.35.0
+
+These settings are no longer read. Leaving them in the config changes nothing, and you can delete them:
+`commands.mutate`, `pipeline.mutate`, `boundaries`, `review.secondOpinion` (`command`, `name`, `timeout`),
+`test.suiteList`, `test.suiteExclude` and `pipeline.profile`. When `pipeline.profile` was `strict` or
+`fast` and `pipeline.effort` is not set, a run prints one note: set `pipeline.effort` to `thorough` or
+`light` instead. `--profile strict` and `--mutate` are gone too. A pull request that an older version
+opened with `strict` still passes `ledger.py check`; it is checked as `standard`.
 
 ### Test credentials for exploratory QA
 
@@ -131,7 +135,7 @@ neither its config nor its specs. It sets two environment variables for the sess
 
 | Variable | Effect |
 |---|---|
-| `SDD_CONFIG` | Path of the config file, used in place of `.claude/sdd/config.json`. Give an absolute path; a relative one resolves like the default does in each script. `--config` still wins. Name the file `*.json`: the hook and the QA agents load it as JSON by that extension. `gate-boundaries.py` keeps `boundaries-baseline.json` beside it |
+| `SDD_CONFIG` | Path of the config file, used in place of `.claude/sdd/config.json`. Give an absolute path; a relative one resolves like the default does in each script. `--config` still wins. Name the file `*.json`: the hook and the QA agents load it as JSON by that extension. |
 | `SDD_SPECS_DIR` | Folder that holds one directory per domain, in place of `<docs.root>/specs` |
 
 Unset or empty, nothing changes. When `SDD_SPECS_DIR` is outside the repository, the pipeline does
@@ -183,32 +187,7 @@ reason in Testing.
 ## Verification integrity
 
 The pipeline records what ran on which commit in `.review/ledger.json`, and CI can check that
-record. Three optional keys shape the test gates and the second reviewer; all three are in
-[`config.schema.json`](../plugins/sdd/config/config.schema.json).
-
-```json
-"test": {
-  "suiteList": "tests/suites.txt",
-  "suiteExclude": ["e2e/**", "**/*.integration.test.ts"]
-},
-"review": {
-  "secondOpinion": { "command": "your-reviewer --json", "name": "second-opinion", "timeout": 600 }
-}
-```
-
-- `test.suiteList` is a repo-relative path to the file that lists the suites your test command
-  runs. The file is a JSON array of paths, or one path per line; blank lines and lines starting
-  with `#` are ignored. `gate-tests.py listed` fails for each tracked test file that is neither in
-  the list nor matched by `test.suiteExclude`, so a test file no command runs cannot pass. Unset,
-  the check prints `SKIP`. Set it when `commands.testOne` is set: `gate-tests.py ran` then runs only the added
-  files, and this list is what shows that the full command runs them too.
-- `test.suiteExclude` lists globs (fnmatch, as for `test.filePattern`) for test files that the test
-  command deliberately does not run, such as end-to-end or integration suites.
-- `review.secondOpinion` runs a reviewer from another model family after `/sdd:review-diff`.
-  `command` is a shell command that reads the review prompt on stdin and prints one JSON object with
-  a `findings` list on stdout. `name` (default `second-opinion`) is written to each merged finding.
-  `timeout` (default `600`, seconds) kills the command's process group; a timed-out run is skipped
-  and its output is never merged. Unset, `scripts/second-opinion.py` reports `SKIPPED`.
+record.
 
 ### Known failures
 
@@ -281,7 +260,7 @@ The job fails with one `FAIL:` line per stage, the first reason only:
 |---|---|---|
 | `no sdd-ledger line in the PR body` | The body was not written by the pipeline, or was edited by hand | Run `ledger.py render` and paste its output unchanged |
 | `missing: no entry recorded` | A required stage was never recorded | Run that stage, or record it as `skipped` with a reason |
-| `failed` or `failed (exit N)` | The stage ran and failed, or a run was refused (for example a `strict` readiness exit 1) | Fix the failure and rerun the stage |
+| `failed` or `failed (exit N)` | The stage ran and failed | Fix the failure and rerun the stage |
 | `ran with no exit code` | A `ran` entry has no exit code | Record the stage again with `--exit` |
 | `skipped without a reason` | A `skipped` entry has no reason | Record the stage again with `--reason` |
 | `recorded on a dirty tree` | The stage was recorded with uncommitted changes, so it is not tied to a commit | Commit, then record the stage again |
@@ -293,9 +272,9 @@ The job fails with one `FAIL:` line per stage, the first reason only:
 | `unknown status` | A hand-edited entry has a status other than `ran`, `skipped` or `failed` | Record the stage again |
 
 Required stages come from the profile. `fast` needs `test` and `review`; `standard` adds `design`,
-`tests-ran`, `tests-readonly`, `critique`, `qa`, `explore` and `proof`; `strict` adds `mutation`.
+`tests-ran`, `tests-readonly`, `critique`, `qa`, `explore` and `proof`.
 The profile is the stronger of the latest `readiness` entry's profile and `--profile`, so a run
-declared `strict` is never checked as `fast`. A ledger with no `readiness` entry and no `--profile`
+declared `standard` is never checked as `fast`. A ledger with no `readiness` entry and no `--profile`
 fails on `readiness` itself, so leaving the profile out cannot pass.
 
 Per-task stages (`tests-ran`, `critique`, `qa`, `explore`) ran on each task's commit, before later

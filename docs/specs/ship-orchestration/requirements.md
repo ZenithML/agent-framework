@@ -3,6 +3,8 @@
 **Status:** Approved
 **Last Updated:** 2026-11-15
 
+> **Removed in 0.35.0:** the `strict` profile and the mutation gate. See [fewer-checks](../fewer-checks/requirements.md).
+
 > **Superseded in part (0.19.0):** the `architect` mode, `--architect`, `--foreground`, `--resume`,
 > `pipeline.orchestrator` and the worktree setup were removed. Running several missions at once is
 > now the host's job (agent-anywhere starts one thread per feature); `/sdd:ship` only runs inline.

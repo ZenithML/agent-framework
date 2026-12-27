@@ -22,7 +22,7 @@ in each thing a run produces.
 - [What the harness is made of](#what-the-harness-is-made-of)
 - [One `/sdd:ship` run, step by step](#one-sddship-run-step-by-step)
 - [Retry budgets and escalation](#retry-budgets-and-escalation)
-- [Profiles: scaling the pipeline to the risk](#profiles-scaling-the-pipeline-to-the-risk)
+- [Effort: scaling the pipeline to the risk](#effort-scaling-the-pipeline-to-the-risk)
 - [Who sees what: context isolation and tool contracts](#who-sees-what-context-isolation-and-tool-contracts)
 - [What a run leaves in your repository](#what-a-run-leaves-in-your-repository)
 - [Where the orchestrator lives](#where-the-orchestrator-lives)
@@ -77,18 +77,17 @@ independence or a clean context. It never writes product code or tests.
 
 | Stage | Who | Produces |
 |---|---|---|
-| 0 Readiness | `gate-readiness.py` | Which gates run, skip or warn for this profile; `strict` stops on an inert required gate |
+| 0 Readiness | `gate-readiness.py` | Which gates run, skip or warn |
 | 1 Spec | Orchestrator, following `planner.md`; critic loop | `requirements.md` with Given/When/Then acceptance criteria |
 | 2 Plan | Orchestrator, following `planner.md`; critic loop | `design.md` (architecture, decisions, failure modes, test and QA scenarios), `tasks.md`, optional issues |
 | Design gate | `gate-design.py` | Exit 0, or one `FAIL:` line per problem |
 | 3 Implement | `executor`, one per task | One commit per task, tests first |
-| Test gates | `gate-tests.py ran`, `listed`, `known` | After each task that adds tests: the test count rose, every suite is listed, any red test is a named known failure |
-| Mutation gate | `commands.mutate` on the diff | Surviving mutants killed by new tests (`strict` or `--mutate`) |
-| Read-only tests | `gate-tests.py readonly` | After each code commit (`standard`, `strict`): committed tests are not weakened, deleted or skipped |
+| Test gates | `gate-tests.py ran`, `known` | After each task that adds tests: the test count rose, any red test is a named known failure |
+| Read-only tests | `gate-tests.py readonly` | After each code commit (`standard`, `thorough`): committed tests are not weakened, deleted or skipped |
 | Code critique | `critic` | PASS or REVISE per task |
 | 4 QA | `tester` | PASS or FAIL per task, from the outside |
 | 4b Explore | `qa-engineer`, once | Fixes for confirmed bugs, a friction report for the PR |
-| 4c Review | `/sdd:review-diff` + `gate-review.py`; `strict` adds `second-opinion.py` | `.review/findings.json`; at most two passes |
+| 4c Review | `/sdd:review-diff` + `gate-review.py` | `.review/findings.json`; at most two passes |
 | 5 Publish | Orchestrator, following `publisher.md` | Docs sealed, PR opened with its Verification section, CI watched |
 
 Each stage writes its result to `.review/ledger.json` with the commit it ran on (`ledger.py
@@ -97,47 +96,38 @@ the pull request's head commit with `ledger.py check`. CI fails when a required 
 failed or stale. The CI step and the keys these scripts read are in
 [Advanced configuration](advanced-configuration.md#verification-integrity).
 
-### Test-first, and in `strict` adversarially so
+### Test-first
 
-Under `standard` one executor commits the failing tests, then the code, and a gate fails the run when
-the code commit weakens a committed test. Under `strict` the
-tests and the code come from two executor invocations with opposite goals, so the code cannot be
-shaped around tests it wrote for itself:
-
-![Strict TDD: the Prosecutor writes failing tests from design.md, the Defender writes the code with tests read-only, and a mutation gate adds tests until no mutant survives before code critique](assets/how-it-works/04-strict-tdd.excalidraw.svg)
+One executor commits the failing tests, then the code, and a gate fails the run when the code commit
+weakens a committed test. The critic and the tester never see the executor's reasoning, so the code is
+judged by someone who did not write it.
 
 ---
 
 ## Retry budgets and escalation
 
 Every loop has a budget, and the run has a time limit; both scale with the effort level. When one runs out, the run stops and tells you which budget, gate or
-design gap needs a decision. It never skips a gate, edits a gate script, or relaxes the profile
+design gap needs a decision. It never skips a gate, edits a gate script, or lowers the level
 to get past one.
 
 ![Retry budgets for every loop at thorough effort: critic revisions, design gate, red tests and gates, code critique, QA, missing proof, diff review passes and CI fixes; a used-up budget or time limit stops and asks you](assets/how-it-works/05-retry-budgets.excalidraw.svg)
 
-The authoritative version, including the `fast` shortcuts, is the
+The authoritative version, including the `light` shortcuts, is the
 [state machine in the runbook](../plugins/sdd/standards/ship-runbook.md#state-machine).
 
 ---
 
-## Profiles: scaling the pipeline to the risk
+## Effort: scaling the pipeline to the risk
 
 `--effort light|standard|thorough` is the one dial: a small fix, an ordinary feature or a risky change. With no
 flag the session picks a level and says why. A file in `review.sensitivePaths` raises it to `thorough`, and a
 `light` run that grows past 200 changed lines asks whether to go on at `standard`.
 [Effort in `/sdd:ship`](configuration.md#effort-in-sddship) has the table.
 
-![Effort levels: light implies the fast profile with a 60 minute limit and no critique, QA or exploration; standard has a 180 minute limit, critique and QA once for three tasks or fewer, and exploration only when a UI or command changed; thorough has 360 minutes, critique and QA per task, exploration and a second-opinion review](assets/how-it-works/14-effort.excalidraw.svg)
+![Effort levels: light has a 60 minute limit and no critique, QA or exploration; standard has a 180 minute limit, critique and QA once for three tasks or fewer, and exploration only when a UI or command changed; thorough has 360 minutes, critique and QA per task, and exploration](assets/how-it-works/14-effort.excalidraw.svg)
 
-The profile, which risk controls run, follows from the effort. `--profile` (or `pipeline.profile` in
-`config.json`) names one directly:
-`fast` for small bugfixes, UI tweaks and docs; `standard` (the default) for ordinary features and
-fixes; `strict` for payments, auth, data loss and concurrency.
-
-![Three profiles: fast runs readiness, one executor, the existing tests, diff review and publish; standard adds spec and plan, the design gate, per-task tests, critique and QA, exploratory QA and the proof gate; strict adds full failure modes, Prosecutor and Defender, the mutation gate and a second-opinion review](assets/how-it-works/06-profiles.excalidraw.svg)
-
-Flags beat the profile for one run: `--explore` / `--no-explore` and `--mutate`. If a `fast`
+Inside the runbook a level maps to a profile, the list of stages that run: `light` runs `fast`, the
+others run `standard`. `--explore` and `--no-explore` beat the level for one run. If a `light`
 change turns out to need a design decision, the run pauses and asks whether to go on at
 `standard`. The per-stage table is in the
 [runbook](../plugins/sdd/standards/ship-runbook.md#profiles).

@@ -28,7 +28,7 @@ One setting moves a run between a small fix, an ordinary feature and a risky cha
 |---|---|---|---|
 | `light` | small fixes, UI tweaks, docs | the `fast` profile: change, tests, diff review, CI | 60 minutes |
 | `standard` | ordinary features | short spec and design with one critic round, one critique and QA pass for up to 3 tasks, exploratory QA when a UI or a command changed | 180 minutes |
-| `thorough` | several domains, hard to undo, sensitive files | longer docs, critique and QA per task, exploratory QA, a second reviewer | 360 minutes |
+| `thorough` | several domains, hard to undo, sensitive files | longer docs, critique and QA per task, exploratory QA | 360 minutes |
 
 You do not have to choose. The session picks a level for each change and says why in one line. Add
 `--effort light|standard|thorough` to choose for one run, or name another level at any time.

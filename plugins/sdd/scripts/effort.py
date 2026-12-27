@@ -23,7 +23,7 @@ Usage:
   found: S is spec, plan, critique, qa, explore or review (default: the open stage). --fix needs --fixed.
 
   --effort and --profile are the user's flags. --pick is the session's own choice: a flag or
-  pipeline.effort wins over it, and pipeline.profile fast or strict fixes it. A sensitive
+  pipeline.effort wins over it. A sensitive
   file (review.sensitivePaths, else the built-in list of detect.py) raises every level that no flag
   set to thorough. A light run is for up to
   pipeline.lightMaxLines changed lines (default 200, added plus removed).
@@ -43,26 +43,22 @@ import time
 from pathlib import Path
 
 LEVELS = {
-    "light": {"minutes": 60, "critique_scope": "off", "explore": "off", "second_opinion": False,
-              "doc_lines": None, "session_reasoning": "medium"},
+    "light": {"minutes": 60, "critique_scope": "off", "explore": "off", "doc_lines": None, "session_reasoning": "medium"},
     "standard": {"minutes": 180, "critique_scope": "whole change up to 3 tasks, else per task",
-                 "explore": "when a UI or a command a person runs changed", "second_opinion": False,
-                 "doc_lines": 120, "session_reasoning": "high"},
+                 "explore": "when a UI or a command a person runs changed", "doc_lines": 120, "session_reasoning": "high"},
     "thorough": {"minutes": 360, "critique_scope": "per task", "explore": "on",
-                 "second_opinion": True, "doc_lines": None, "session_reasoning": "high"},
+                 "doc_lines": None, "session_reasoning": "high"},
 }
-FITS = {"fast": ("light",), "standard": ("standard", "thorough"),
-        "strict": ("thorough", "standard")}  # the first one is the profile's default
-SAME = {"design-gate": 2, "test-gate": 2, "boundary-gate": 2, "readonly-gate": 1, "mutation-gate": 2,
+FITS = {"fast": ("light",), "standard": ("standard", "thorough")}  # the first one is the profile's default
+SAME = {"design-gate": 2, "test-gate": 2, "readonly-gate": 1,
         "red-test": 2, "code-critic": 2, "review": 1, "pre-pr": 3, "ci": 3}
 CAPS = {"light": {**SAME, "spec-critic": 0, "design-critic": 0, "qa": 0},
         "standard": {**SAME, "spec-critic": 1, "design-critic": 1, "qa": 2},
         "thorough": {**SAME, "spec-critic": 2, "design-critic": 2, "qa": 3}}
 LOOP_STAGE = {"spec-critic": "spec", "design-critic": "plan", "design-gate": "plan",
-              "test-gate": "implement", "boundary-gate": "implement", "readonly-gate": "implement",
-              "mutation-gate": "implement", "red-test": "implement", "code-critic": "critique",
+              "test-gate": "implement", "readonly-gate": "implement", "red-test": "implement", "code-critic": "critique",
               "qa": "qa", "review": "review", "pre-pr": "publish", "ci": "publish"}
-PER_TASK = ("test-gate", "boundary-gate", "readonly-gate", "mutation-gate", "red-test", "code-critic", "qa")
+PER_TASK = ("test-gate", "readonly-gate", "red-test", "code-critic", "qa")
 STAGES = ("readiness", "spec", "plan", "implement", "critique", "qa", "explore", "proof", "review",
           "refresh", "publish")
 FOUND_STAGES = ("spec", "plan", "critique", "qa", "explore", "review")
@@ -120,14 +116,14 @@ def section(config, name):
 
 
 def pipeline_choice(config):
-    """(pipeline.effort or None for auto, pipeline.profile or None) from the config."""
+    """(pipeline.effort or None for auto, a warning about a setting that is no longer read or None)."""
     pipeline = section(config, "pipeline")
-    effort, profile = pipeline.get("effort", "auto"), pipeline.get("profile")
+    effort, old = pipeline.get("effort", "auto"), pipeline.get("profile")
     if effort != "auto" and effort not in tuple(LEVELS):
         raise UsageError(f"pipeline.effort must be auto, light, standard or thorough, not {effort!r}")
-    if profile is not None and profile not in tuple(FITS):
-        raise UsageError(f"pipeline.profile must be fast, standard or strict, not {profile!r}")
-    return (None if effort == "auto" else effort), profile
+    level = {"fast": "light", "strict": "thorough"}.get(old) if isinstance(old, str) else None
+    warning = f"pipeline.profile is no longer read; set pipeline.effort to {level} to keep {old}" if level and effort == "auto" else None
+    return (None if effort == "auto" else effort), warning
 
 
 def light_limit(config):
@@ -137,39 +133,19 @@ def light_limit(config):
     return limit
 
 
-def resolve(effort, profile, pick, cfg_effort, cfg_profile):
-    """(effort, profile, source, note). Flags win over the config, the config over the pick."""
+def resolve(effort, profile, pick, cfg_effort):
+    """(effort, profile, source). Flags win over the config, the config over the pick."""
     if profile:
         if effort and effort not in FITS[profile]:
             raise UsageError(f"--effort {effort} does not fit --profile {profile}")
-        if effort:
-            return effort, profile, "flag", None
-        level = cfg_effort if cfg_effort in FITS[profile] else FITS[profile][0]
-        return level, profile, "flag", None
-    chosen, source = (effort, "flag") if effort else (cfg_effort, "config")
-    if chosen:
-        if chosen == "light" and cfg_profile == "strict":
-            raise UsageError("effort light does not fit profile strict; "
-                             "pass --profile fast to lower the risk profile for this run")
-        if chosen == "light":
-            return chosen, "fast", source, None
-        return chosen, "strict" if cfg_profile == "strict" else "standard", source, None
-    if not pick:
-        profile = cfg_profile or "standard"
-        return FITS[profile][0], profile, "config" if cfg_profile else "default", None
-    if cfg_profile not in ("fast", "strict"):  # standard is the default, so writing it down fixes nothing
-        return pick, "fast" if pick == "light" else "standard", "picked", None
-    level = FITS[cfg_profile][0]
-    note = None if level == pick else f"changed from {pick} by pipeline.profile {cfg_profile}"
-    return level, cfg_profile, "picked", note
+        return effort or (cfg_effort if cfg_effort in FITS[profile] else FITS[profile][0]), profile, "flag"
+    level, source = next((choice for choice in ((effort, "flag"), (cfg_effort, "config"), (pick, "picked"))
+                          if choice[0]), ("standard", "default"))
+    return level, "fast" if level == "light" else "standard", source
 
 
 def rank(level):
     return tuple(LEVELS).index(level)
-
-
-def raised_profile(profile):
-    return "standard" if profile == "fast" else profile
 
 
 # ---- risk and size ----------------------------------------------------------
@@ -242,6 +218,8 @@ def load(path):
         state = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise UsageError(f"not valid JSON: {path}")
+    if isinstance(state, dict) and state.get("profile") == "strict":
+        state["profile"] = "standard"  # a run from before 0.35.0
     if not well_formed(state):
         raise UsageError(f"not a version 1 effort state: {path}")
     state.setdefault("stops", 0)  # states written before 0.31.0 have neither key
@@ -298,11 +276,9 @@ def time_line(state):
 
 def settings(state):
     level = LEVELS[state["effort"]]
-    strict = state["profile"] == "strict"
     return {"branch": state["branch"], "effort": state["effort"], "profile": state["profile"], "source": state["source"],
             "reason": state["reason"], "minutes": state["minutes"],
-            "critique_scope": "per task" if strict else level["critique_scope"],
-            "explore": level["explore"], "second_opinion": level["second_opinion"] or strict,
+            "critique_scope": level["critique_scope"], "explore": level["explore"],
             "doc_lines": level["doc_lines"], "session_reasoning": level["session_reasoning"],
             "rounds": CAPS[state["effort"]]}
 
@@ -350,10 +326,10 @@ def cmd_start(args):
             raise UsageError(f"a run is already open on branch {found['branch']}: carry on with it, "
                              "or pass --new to drop it")
     config, warnings = read_config(args.config), []
-    cfg_effort, cfg_profile = pipeline_choice(config)
-    if old and old["profile"] == "strict":  # only --profile takes strict away from an open run
-        cfg_profile = "strict"
-    effort, profile, source, note = resolve(args.effort, args.profile, args.pick, cfg_effort, cfg_profile)
+    cfg_effort, warning = pipeline_choice(config)
+    warnings += [warning] if warning else []
+    effort, profile, source = resolve(args.effort, args.profile, args.pick, cfg_effort)
+    note = None
     if args.paths:
         light_limit(config)
         hits = detect.sensitive(expected_paths(args.paths, detect.repo_root() or os.getcwd()), config)
@@ -361,8 +337,8 @@ def cmd_start(args):
             if source == "flag":
                 warnings.append(f"{sensitive_reason(hits[:1])}, and the level stays {effort} because a flag set it")
             else:
-                note = "; ".join(filter(None, (note, f"raised from {effort}: {sensitive_reason(hits[:1])}")))
-                effort, profile = "thorough", raised_profile(profile)
+                note = f"raised from {effort}: {sensitive_reason(hits[:1])}"
+                effort, profile = "thorough", "standard"
     if old and rank(effort) < rank(old["effort"]):
         if source == "flag":
             warnings.append(f"lowered from {old['effort']} to {effort} by a flag")
@@ -420,7 +396,7 @@ def cmd_fit(args):
         print(f"KEPT {state['effort']}: {why}")
         return 0
     if args.up:
-        state.update(effort=level, profile=raised_profile(state["profile"]), source="raised", reason=why,
+        state.update(effort=level, profile="standard", source="raised", reason=why,
                      minutes=max(state["minutes"], LEVELS[level]["minutes"]))
         save(path, state)
         announce(state)

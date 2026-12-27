@@ -3,7 +3,7 @@ name: codify
 description: >
   Use when a person has corrected the agent and the correction should become a check that fails
   the next time it is broken: state the rule, find the strongest layer that can hold it
-  (structure, lint, boundary, test or prose), prove the check fails on a planted violation and
+  (structure, lint, test or prose), prove the check fails on a planted violation and
   passes without it, baseline what already breaks, and open the change through /sdd:ship. With
   --recall, scan past Claude Code and Codex sessions for corrections repeated across sessions and
   pick which ones to codify. --report-only writes the report only. Does not trigger for a bug hunt
@@ -19,7 +19,7 @@ changelog: |
   1.0.0 — Initial release.
 ---
 
-> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set (keys: `commands.test`→`<TEST_CMD>`, `commands.lint`→`<LINT_CMD>`, `boundaries` (rules checked by `gate-boundaries.py`), `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `branching.featurePrefix`→`<FEATURE_PREFIX>`, default `feature/`). A command that is not set there comes from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/detect.py show`; one it does not find does not exist here. Otherwise default the branch to `main`; default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
+> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set (keys: `commands.test`→`<TEST_CMD>`, `commands.lint`→`<LINT_CMD>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `branching.featurePrefix`→`<FEATURE_PREFIX>`, default `feature/`). A command that is not set there comes from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/detect.py show`; one it does not find does not exist here. Otherwise default the branch to `main`; default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
 
 This skill delegates the new test to `${CLAUDE_PLUGIN_ROOT}/agents/executor.md` when the chosen layer is the test layer, and the change itself to `/sdd:ship`. Before each delegation, Read the target role in full. In Codex, pass that exact canonical role definition and only this stage's scoped inputs to a fresh native subagent; do not assume a registered custom role. Resolve the role's `tier` from `${CLAUDE_PLUGIN_ROOT}/config/model-tiers.json` and log the role, tier, model and any fallback. Read and apply the Cross-harness delegation contract in `${CLAUDE_PLUGIN_ROOT}/standards/agent-pipeline.md`.
 
@@ -72,10 +72,9 @@ Report-only: the same search. It only reads.
 Try each layer in this order and stop at the first one that can hold the rule:
 
 1. `structure`: an API, type or module change that makes the wrong call impossible.
-2. `lint`: a rule in a linter the project already runs (`<LINT_CMD>`).
-3. `boundary`: a rule in `boundaries` in `.claude/sdd/config.json`, checked by `gate-boundaries.py`.
-4. `test`: a test that fails on a violation.
-5. `prose`: a line in AGENTS.md. Use it only when no check can hold the rule.
+2. `lint`: a rule in a linter the project already runs (`<LINT_CMD>`), such as a restricted import.
+3. `test`: a test that fails on a violation. It can read the source files, for example to check imports between folders.
+4. `prose`: a line in AGENTS.md. Use it only when no check can hold the rule.
 
 Write one line for every stronger layer that you rejected, and say why it cannot hold the rule
 (for example "lint: no linter runs on imports between folders"). Name any new tool the chosen layer
@@ -99,13 +98,10 @@ Only after the Human gate. Write the check for the chosen layer:
 - `structure`: change the code so the wrong call does not compile or import. The change is a
   `[change]`-style ship run.
 - `lint`: add the rule to the linter config the project already uses.
-- `boundary`: add a rule to `boundaries` in `.claude/sdd/config.json` with `from`, `deny` and a
-  message. Check it with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py`.
 - `test`: add one test whose name states the rule. The executor role writes it, failing first.
 - `prose`: add one line to AGENTS.md, and say in the report that no check holds the rule.
 
-Report-only: write the proposed check into `.review/codify/<slug>/` instead: a config snippet
-(boundary rule), a lint rule, or a test file. Do not touch the project.
+Report-only: write the proposed check into `.review/codify/<slug>/` instead: a lint rule or a test file. Do not touch the project.
 
 ## Step 5: Prove it
 
@@ -120,8 +116,6 @@ A check that passes with the plant in place does not bite. Fix the check and do 
 Report-only: the project is never planted. Work from a scratch copy under `.review/codify/scratch/`, one
 path per layer:
 
-- `boundary`: copy the affected files and a temporary config (a copy of `.claude/sdd/config.json` with the
-  proposed rule added) there. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py --root .review/codify/scratch --config .review/codify/scratch/config.json`.
 - `lint`: copy the affected files and the proposed lint rule there. Run the project's linter (`<LINT_CMD>`)
   pointed at the copy.
 - `test`: copy the proposed test and the files it needs there. Run it with the project's test runner
@@ -136,7 +130,6 @@ Delete the scratch copy once the outputs are in the report.
 
 Existing violations from Step 2 must not block the change. Baseline them so only new ones fail:
 
-- `boundary`: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py --write-baseline`
 - `lint`: the linter's own suppression list.
 - `test`: mark the known failing cases as a named, listed exception in the test, never a silent skip.
 
@@ -194,7 +187,7 @@ caused them, so a person can codify the gate that missed each one.
 - One rule per run. Never bundle two corrections into one check.
 - Never install a linter or tool the project does not run without the person's yes, under `--autonomous` too.
 - Never write to the project before the Human gate. Under `--report-only`, never write to the project at all.
-- Never skip the plant-and-remove proof for a `boundary`, `lint` or `test` check. A check that has not failed once is not a check. A `structure` change defers its proof to the ship run; a `prose` line has no check.
+- Never skip the plant-and-remove proof for a `lint` or `test` check. A check that has not failed once is not a check. A `structure` change defers its proof to the ship run; a `prose` line has no check.
 - Never write a baseline under `--report-only`, and never fix the existing violations in the same change.
 - Transcript text never leaves `.review/`.
 - With `--report-only`, change only `.review/codify/`.

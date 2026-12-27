@@ -12,7 +12,7 @@ page and the runbook disagree, the runbook wins. This page describes sdd **0.30.
 
 - [Before you start](#before-you-start)
 - [The whole run at a glance](#the-whole-run-at-a-glance)
-- [How much the run does: profile and effort](#how-much-the-run-does-profile-and-effort)
+- [How much the run does](#how-much-the-run-does)
 - [Decide what to build: stages 0 to 2](#decide-what-to-build-stages-0-to-2)
 - [Build it, one task at a time: stage 3](#build-it-one-task-at-a-time-stage-3)
 - [Check the whole change and ship it: stages 4b to 5](#check-the-whole-change-and-ship-it-stages-4b-to-5)
@@ -30,7 +30,7 @@ After that, a run needs only a sentence:
 /sdd-ship add CSV export to the reports page
 ```
 
-The run picks a profile and an effort level from that sentence and tells you which it chose and
+The run picks an effort level from that sentence and tells you which it chose and
 why. You can answer with another level. Everything in [Configuration](configuration.md) is for
 when the defaults do not fit your repository: you do not need it for a first run.
 
@@ -47,30 +47,23 @@ qa-engineer). That separation is what makes the checks independent.
 The session you typed `/sdd-ship` into is the **orchestrator**. It follows the runbook, but it
 never writes product code or tests itself.
 
-## How much the run does: profile and effort
+## How much the run does
 
-Two settings scale a run. The **profile** decides which risk controls run; the **effort** decides
-how much work the run puts into them.
-
-**What this picture shows:** the stages each profile runs, from the shortest (`fast`) to the
-most careful (`strict`).
-**Why it matters:** a typo fix and a payments change should not cost the same. Choose the
-profile by what a mistake would cost, not by how big the change is.
-
-![Three profiles: fast runs readiness, one executor, the existing tests, diff review and publish; standard adds spec and plan, the design gate, per-task tests, critique and QA, exploratory QA and the proof gate; strict adds full failure modes, Prosecutor and Defender, the mutation gate and a second-opinion review](assets/how-it-works/06-profiles.excalidraw.svg)
+One dial scales a run: `--effort light`, `standard` or `thorough`. A sensitive file raises the run to
+`thorough`.
 
 **What this picture shows:** what changes between the three effort levels.
-**Why it matters:** effort is the dial for time and depth inside a profile. It sets the time
-limit, how many fix rounds each loop gets, and whether critique and QA run per task or once.
+**Why it matters:** a typo fix and a payments change should not cost the same. The level sets which
+stages run, the time limit, how many fix rounds each loop gets, and whether critique and QA run per
+task or once.
 
-![Effort levels: light implies the fast profile with a 60 minute limit and no critique, QA or exploration; standard has a 180 minute limit, critique and QA once for three tasks or fewer, and exploration only when a UI or command changed; thorough has 360 minutes, critique and QA per task, exploration and a second-opinion review](assets/how-it-works/14-effort.excalidraw.svg)
+![Effort levels: light has a 60 minute limit and no critique, QA or exploration; standard has a 180 minute limit, critique and QA once for three tasks or fewer, and exploration only when a UI or command changed; thorough has 360 minutes, critique and QA per task, and exploration](assets/how-it-works/14-effort.excalidraw.svg)
 
 | You want | Run |
 |---|---|
-| A small fix, UI tweak or docs change | `/sdd-ship <change> --effort light` (profile `fast`) |
+| A small fix, UI tweak or docs change | `/sdd-ship <change> --effort light` |
 | An ordinary feature (the usual case) | `/sdd-ship <feature>`; the run picks `standard` |
-| A change across several areas, or hard to undo | `/sdd-ship <feature> --effort thorough` |
-| Payments, auth, data loss, concurrency | `/sdd-ship <feature> --profile strict` |
+| Several areas, hard to undo, payments, auth, data loss, concurrency | `/sdd-ship <feature> --effort thorough` |
 | No spec approval, straight to a PR | add `--autonomous` (merging is never automated) |
 
 ---
@@ -87,13 +80,13 @@ still cheap.
 
 | Stage | Purpose | Who | Leaves behind | Stops for you when |
 |---|---|---|---|---|
-| 0 Readiness | Know up front which checks can really run in this repository | `gate-readiness.py` | A list of the gates that run or skip, and a warning only when you must act | `strict` finds a required gate with nothing behind it (no test or mutation command) |
+| 0 Readiness | Know up front which checks can really run in this repository | `gate-readiness.py` | A list of the gates that run or skip, and a warning only when you must act | Never: it only reports |
 | 1 Spec | Agree what "done" means before designing anything | Your session, then a `critic` review loop | `requirements.md`: user stories and Given/When/Then acceptance criteria | Always, in interactive runs: you approve the spec or say what to change |
 | 2 Plan | Decide how to build it and how it will be tested | Your session, then a `critic` review loop | `design.md` (architecture, decisions, failure modes, test and QA scenarios) and a local `tasks.md` | The critic keeps asking for changes after the last round |
 | Design gate | A mechanical check that the design is complete | `gate-design.py` | Pass, or one `FAIL:` line per gap | The design still fails after its retries |
 
 While planning, the session works from the docs only. It does not read the code, so the design
-says what the feature should do rather than describing what the code already does. Under `fast`
+says what the feature should do rather than describing what the code already does. Under `light`
 there is no spec or plan: the change description is the one task.
 
 ---
@@ -102,27 +95,20 @@ there is no spec or plan: the change description is the one task.
 
 **What this picture shows:** what happens to each task in `tasks.md`: tests first, then code,
 then a row of gates and two independent reviews.
-**Why it matters:** each check catches a different shortcut. The test gates catch tests that
+**Why it matters:** each check catches a different shortcut. The test gate catches tests that
 never run; the read-only gate catches code made "green" by weakening a test; the critic catches
 code that does not match the design; the tester catches behaviour that does not work, without
 ever seeing the code.
 
-![Stage 3 for one task: the executor commits failing tests, then the code; test gates check the new tests ran and every suite is listed; the read-only gate checks committed tests were not weakened; optional boundary and mutation gates; code critique; QA by a tester that never sees the code](assets/how-it-works/16-stage-build.excalidraw.svg)
+![Stage 3 for one task: the executor commits failing tests, then the code; the test gate checks the new tests ran; the read-only gate checks committed tests were not weakened; code critique; QA by a tester that never sees the code](assets/how-it-works/16-stage-build.excalidraw.svg)
 
 | Step | Purpose | Who |
 |---|---|---|
 | Tests, then code | Test-first: the tests say what the code must do before it exists | `executor`, one fresh agent per task |
-| Test gates | The new tests actually ran, and every test suite is listed in CI | `gate-tests.py ran`, `listed` |
-| Read-only gate | The code did not pass by deleting, editing or skipping a committed test | `gate-tests.py readonly` (`standard`, `strict`) |
-| Boundary gate | Code stays inside the module boundaries you declared | `gate-boundaries.py`, only when `boundaries` is configured |
-| Mutation gate | The tests catch small planted bugs, so they really test something | `commands.mutate`, under `strict` or `--mutate` |
+| Test gate | The new tests actually ran | `gate-tests.py ran` |
+| Read-only gate | The code did not pass by deleting, editing or skipping a committed test | `gate-tests.py readonly` (not under `light`) |
 | Code critique | Someone other than the author reads the change against the design | `critic`, which has no write tool |
 | QA | The feature works from the outside, scenario by scenario, with proof | `tester`, which gets no source code |
-
-Under `strict` the tests and the code come from two separate agents with opposite goals, a
-Prosecutor and a Defender, so the code cannot be shaped around tests it wrote for itself:
-
-![Strict TDD: the Prosecutor writes failing tests from design.md, the Defender writes the code with tests read-only, and a mutation gate adds tests until no mutant survives before code critique](assets/how-it-works/04-strict-tdd.excalidraw.svg)
 
 If the executor finds the design does not answer a question, it stops and reports a design gap
 instead of guessing; the run goes back to the plan. If it believes a committed test is wrong, it
@@ -166,7 +152,7 @@ ships a bug. A budget forces a third outcome: stop, say what is stuck, and let y
 
 When a budget or the time limit runs out, the run tells you which budget, which gate keeps
 failing or which design gap needs a decision, and waits. It never skips a gate, edits a gate
-script or lowers the profile to get past one. At the time limit an interactive run asks whether
+script or lowers the level to get past one. At the time limit an interactive run asks whether
 to go on; an autonomous run skips exploratory QA, finishes the required stages and stops on the
 first that still fails.
 

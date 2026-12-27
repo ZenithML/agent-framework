@@ -32,7 +32,7 @@ tester, qa-engineer) and the per-task executor are always separate agents.
 For every invocation, use the target role's declared tier and provider default:
 
 - `workhorse`: planner, critic, archivist, publisher — planning, review and publication;
-  qa-engineer — exploratory QA; in this pipeline only Stage 4b dispatches it, when explore is on (the `standard` and `strict` default; `--no-explore` opts out).
+  qa-engineer — exploratory QA; in this pipeline only Stage 4b dispatches it, when explore is on (the `standard` default; `--no-explore` opts out).
 - `fast`: executor, tester — implementation and observable behaviour checks.
 
 Read `${CLAUDE_PLUGIN_ROOT}/config/model-tiers.json`. Resolve the target role's optional
@@ -58,26 +58,22 @@ Reason: Supported target-role default
 ## Pipeline
 
 ```
-Stage 0: Readiness → gate-readiness.py           → exit 1 (strict refusal) stops the run
+Stage 0: Readiness → gate-readiness.py           → which gates run
          ↓
 Stage 1: Spec    → planner (--spec-only)*        → requirements.md [critic embedded]
 Stage 2: Plan    → planner (--design-and-tasks)* → design.md + tasks.md [critic embedded]
          ↓
          Design Gate → scripts/gate-design.py    → matrix + BDD mapping checked mechanically
-Stage 3: Implement → executor (per task)         → strict: Prosecutor (failing tests) then Defender (code)
+Stage 3: Implement → executor (per task)         → failing tests committed first, then code
          ↓
-         Test Gates → gate-tests.py ran, listed; gate-tests.py readonly after each code commit
-         ↓
-         Boundary Gate → gate-boundaries.py (when `boundaries` is set) → exit 1 back to executor
-         ↓
-         Mutation Gate → <MUTATE_CMD> (strict, or --mutate) → surviving mutants fed back to executor
+         Test Gates → gate-tests.py ran; gate-tests.py readonly after each code commit
          ↓
          Code Critique → critic (code context)   → PASS / REVISE
          ↓
 Stage 4: QA      → tester (per task)             → PASS / FAIL
-Stage 4b: Explore → qa-engineer (once; standard and strict, fast only with --explore) → fixes + friction report
+Stage 4b: Explore → qa-engineer (once; standard, fast only with --explore) → fixes + friction report
          ↓
-         Proof Gate → proof.py check (standard, strict: with --design; fast: only after 4b, without --design) → missing proof back to tester, once
+         Proof Gate → proof.py check (standard: with --design; fast: only after 4b, without --design) → missing proof back to tester, once
 Stage 4c: Review → /sdd:review-diff + scripts/gate-review.py → proof-of-bug findings, two passes at most
          ↓
          Ledger Refresh → re-run at the final HEAD; ledger.py check
@@ -96,41 +92,38 @@ always a separate agent, except Stage 4c, which runs the read-only `/sdd:review-
 scales the pipeline to the risk of the change. A stage marked `-` is skipped and logged as
 `[Orchestrator] <stage>: skipped (profile <name>)`.
 
-| Stage | `fast` | `standard` | `strict` |
-|---|---|---|---|
-| 0 Readiness | yes | yes | yes, refuses an inert test or mutation gate |
-| 1 Spec + critic | - | yes | yes |
-| 2 Plan + critic | - | yes | yes, with the full Failure Modes & Degradation Matrix |
-| Design Gate | - | `--profile standard` | `--profile strict` |
-| 3 Implement | one `full` executor on the change description | one `full` executor per task | Prosecutor then Defender per task |
-| Test gates (`ran`, `listed`) | after the executor | after each executor task | after each executor task |
-| Readonly gate | - | after each code commit of a task | after each Defender and kill-mutant commit |
-| Boundary Gate | when `boundaries` is set, after `<TEST_CMD>` | when `boundaries` is set, after each task's tests | when `boundaries` is set, after each task's tests |
-| Mutation Gate | - | only with `--mutate` | yes, when `commands.mutate` is set |
-| Code Critique | - | yes, scope set by the effort | per task |
-| 4 QA (tester) | - | yes, scope set by the effort | per task |
-| 4b Explore | only with `--explore` | yes, unless the effort skips it | yes, unless the effort skips it |
-| Proof Gate | only with `--explore`, no `--design` | yes | yes |
-| 4c Review | yes | yes | yes |
-| 5 Publish + CI | yes | yes | yes |
-| Ledger refresh and check | yes | yes | yes |
+| Stage | `fast` | `standard` |
+|---|---|---|
+| 0 Readiness | yes | yes |
+| 1 Spec + critic | - | yes |
+| 2 Plan + critic | - | yes |
+| Design Gate | - | `--profile standard` |
+| 3 Implement | one `full` executor on the change description | one `full` executor per task |
+| Test gate (`ran`) | after the executor | after each executor task |
+| Readonly gate | - | after each code commit of a task |
+| Code Critique | - | yes, scope set by the effort |
+| 4 QA (tester) | - | yes, scope set by the effort |
+| 4b Explore | only with `--explore` | yes, unless the effort skips it |
+| Proof Gate | only with `--explore`, no `--design` | yes |
+| 4c Review | yes | yes |
+| 5 Publish + CI | yes | yes |
+| Ledger refresh and check | yes | yes |
 
 `fast` is existing tests plus review-diff plus CI. It writes no domain docs: there is no
 requirements, design or tasks file, the executor gets the change description as its one task and
 adds a regression test with a fix, and the orchestrator runs `<TEST_CMD>` after it (red goes back to
-the executor, max 2 cycles). When `boundaries` is set, the boundary gate (`gate-boundaries.py`) runs after the orchestrator's `<TEST_CMD>` too. Use it only for small bugfixes, UI tweaks and docs. If the work needs a
-design decision, pause and ask the user whether to go on at `standard` (`effort.py start --change --pick standard --reason "needs a design"`; when `pipeline.profile` is `fast`, `--effort standard`).
+the executor, max 2 cycles). Use it only for small bugfixes, UI tweaks and docs. If the work needs a
+design decision, pause and ask the user whether to go on at `standard` (`effort.py start --change --pick standard --reason "needs a design"`).
 
-Explicit flags win over the profile: `--explore` / `--no-explore` for Stage 4b and `--mutate` for
-the Mutation Gate. `pipeline.explore` and `pipeline.mutate` in config set a repo default that the
-profile and the effort do not override.
+Explicit flags win over the profile: `--explore` / `--no-explore` for Stage 4b. `pipeline.explore` in config
+sets a repo default that the profile and the effort do not override.
 
 ---
 
 ## Effort
 
 Effort is the one dial a user needs: small fix, ordinary feature or risky change. It sets how much the run
-does, and the profile (which risk controls it has) follows from it, except that `strict` is asked for by name. `effort.py` holds the
+does, and the profile (which stages it has) follows from it. `effort.py` holds the
 levels, counts fix rounds and time, and records what each stage cost. All commands are
 `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py <command>`, from the repo root.
 
@@ -140,10 +133,7 @@ levels, counts fix rounds and time, and records what each stage cost. All comman
 | Active minutes | 60 | 180 | 360 |
 | Code Critique and Stage 4 QA | - | once over the whole change when tasks.md has 3 tasks or fewer, else per task | per task |
 | Stage 4b Explore | - | only when the change affects a UI or a command a person runs | on |
-| Second opinion in Stage 4c | - | - | on |
 | Length to aim for, requirements.md and design.md | - | 120 lines each | no limit |
-
-Under `strict` critique and QA are always per task and the second opinion is on, at either effort.
 
 **Start.** The first command of every run:
 
@@ -190,7 +180,7 @@ stay on. `--effort` is for a level the user named.
    description, a list of what a user should now see (write it from the description, not from the code) and
    the diff since the merge base; the Proof Gate runs without `--design`, and the readonly gate takes the merge
    base as `START`. A missing design is never a reason to skip one of them.
-4. After a raise to `thorough`, Stage 4c starts again with a new audit pass and `--second-opinion`.
+4. After a raise to `thorough`, Stage 4c starts again with a new audit pass.
 
 **Stages.** Run `effort.py stage <name>` when a stage starts; it closes the one before. Names: `readiness`,
 `spec`, `plan`, `implement`, `critique`, `qa`, `explore`, `proof`, `review`, `refresh`, `publish`. When the
@@ -204,7 +194,7 @@ budget. The script decides; the cycle numbers written in the stages below are th
 |---|---|
 | `spec-critic`, `design-critic` | revising requirements.md or design.md after a critic REVISE |
 | `design-gate` | revising design.md after `gate-design.py` fails |
-| `test-gate`, `boundary-gate`, `readonly-gate`, `mutation-gate` (per task) | sending that gate's failure to the executor |
+| `test-gate`, `readonly-gate` (per task) | sending that gate's failure to the executor |
 | `red-test` (per task) | sending a red `<TEST_CMD>` to the executor |
 | `code-critic` (per task) | sending a code critic REVISE to the executor |
 | `qa` (per task) | sending a tester FAIL to the executor |
@@ -258,9 +248,7 @@ It prints one line per gate (RUN, SKIP or WARN). Record the result with the scri
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py record --stage readiness --status ran --exit <code> --profile <profile>
 ```
 
-Exit 0 goes on. On exit 1, strict refuses a required gate that is inert (`test` or `mutation`): stop
-and tell the user which key to set (the `FAIL:` line names it). Record it as ran with exit 1 first, so
-the ledger cannot pass. Do not start Stage 1. Exit 2 is a setup problem (unreadable config, unknown
+Exit 0 goes on. Exit 2 is a setup problem (unreadable config, unknown
 profile): stop and escalate, and record `--status failed --exit 2 --reason "<message>"`. The output
 is for this session: a WARN is something to tell the user now, a SKIP needs nothing. It does not go into the PR.
 
@@ -307,9 +295,7 @@ Skipped under `fast`.
 
 Follow `${CLAUDE_PLUGIN_ROOT}/agents/planner.md` Phase 2 (`--design-and-tasks`, `--issues`) yourself.
 requirements.md is read, design.md is written and passes the critic review loop, then tasks.md is
-written and issues are created. Under `strict`, design.md's Failure Modes & Degradation Matrix
-must be complete: every row has a failure condition, expected behaviour and a test scenario, and
-the matrix covers Transport/Network, Concurrency/State and Boundary & Payloads. While planning
+written and issues are created. While planning
 (Stages 1 and 2), do not open implementation or test files: plan from the docs, as planner.md
 Phase 1 says. If code is already in this conversation, do not base the spec or design on it.
 
@@ -337,8 +323,8 @@ Skipped under `fast`. Once design.md has passed the critic, run the mechanical c
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-design.py docs/specs/<domain>/design.md --profile <profile>
 ```
 
-It validates the Failure Modes & Degradation Matrix (all columns filled, no template
-placeholders; under `strict`, the three required categories) and that every row's Test Scenario
+It validates the Failure Modes & Degradation Matrix when design.md has one (all columns filled, no
+template placeholders; whether one is missing is for the critic) and that every row's Test Scenario
 maps to a scenario in the design's Test Scenarios, and that at least one BDD scenario exists.
 Exit 0 passes; exit 1 prints one `FAIL:` line per problem. On a failure, revise design.md yourself
 by following planner.md Phase 2, re-run the critic loop and the gate (max 2 cycles); if it still
@@ -354,9 +340,6 @@ escalate.
 
 Under `standard`, and under `fast` with the change description as the one task, spawn one
 `executor` in `mode: full` per task (red, tests commit, green, refactor, code commit), with the inputs below.
-Under `strict`, Stage 3 is adversarial: tests and implementation are written in two separate
-executor invocations so the code cannot be shaped around its own tests, and a mutation gate then
-checks the tests actually bite.
 
 Every invocation receives **only**:
 - Domain name + task ID (under `fast`: the change description)
@@ -366,7 +349,7 @@ Every invocation receives **only**:
 
 Do NOT pass: other tasks' diffs, tester history, your internal state.
 
-**Test gates (after each executor task).** Run the `ran` check on every task. For one that adds no test files,
+**Test gate (after each executor task).** Run the `ran` check on every task. For one that adds no test files,
 `gate-tests.py ran --added` prints `OK: no test files added`. When `commands.testOne` is set, run only the
 added files, after the executor commits:
 ```
@@ -387,24 +370,19 @@ like a red test (max 2 cycles). If it is still exit 1 after two cycles, escalate
 `--status failed --exit 1 --reason "<FAIL line>"`. Exit 2 is a setup problem: escalate (see Exit 2 in
 the Ledger section).
 
-Then, when `test.suiteList` is set, run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py listed` and
-record it with `ledger.py record --stage tests-listed --status ran --exit <code>`; exit 1 goes back to
-the executor too. When it is not set, record nothing.
-
-**Readonly gate (`standard` and `strict`).** It stops the code from being made green by weakening a
-committed test. Before each task record `START=$(git rev-parse HEAD)`. The task's **tests commit** is the
-Prosecutor's commit under `strict`. Under `standard` one executor writes the tests and the code, so take it
-from git, not from the handoff: the first commit of `git log --reverse --name-only <START>..HEAD`, when it
+**Readonly gate (`standard`).** It stops the code from being made green by weakening a
+committed test. Before each task record `START=$(git rev-parse HEAD)`. One
+executor writes the tests and the code, so take the task's **tests commit** from git, not from the handoff: the first commit of `git log --reverse --name-only <START>..HEAD`, when it
 changes tests and test support files only and is not the only commit. When there is no such commit (a task
 without tests, or tests and code in one commit), use `START` itself: the tests that existed before the task
 are still protected. Run the gate from the repo root after each executor commit that follows the tests commit
-(code, Defender, kill-mutant and fix-cycle commits):
+(code and fix-cycle commits):
 ```
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py readonly --tests-commit <tests commit of this task> --all-tests
 ```
 The gate fails when a test file that existed at the tests commit was deleted or renamed, or had a line
 removed or changed, and on a skip marker in an added line. A modification that only adds lines passes, so a
-kill-mutant test or a regression test appended later passes. Changes that came in with a merge of the main
+regression test appended later passes. Changes that came in with a merge of the main
 branch are left out; an edit made in the merge commit itself is not. Record it as
 `ledger.py record --stage tests-readonly --status ran --exit 0` on exit 0. Exit 1 lists what changed: send
 the `FAIL:` lines back to the executor once, to restore the tests and fix the code, then escalate, recording
@@ -412,22 +390,15 @@ the `FAIL:` lines back to the executor once, to restore the tests and fix the co
 failed: stop and escalate, recording `--status failed --exit 2 --reason "<message>"`.
 
 A committed test may still be wrong. The executor then returns `TEST_DISPUTE` (see below), or the critic asks
-for a test change in a REVISE. Under both profiles a separate `executor` in `mode: test-author` makes that
+for a test change in a REVISE. A separate `executor` in `mode: test-author` makes that
 change in a tests-only commit, and that commit is added with one more `--tests-commit`: from there on the
 gate checks the files it touched against it. Never add a commit the implementing executor made to get past
 the gate. `NOTE:` lines name old tests that a tests commit itself changed or skipped. They do not fail the
 gate; pass them to the Code Critique, which decides whether design.md calls for the change. Ignore a `NOTE:`
 on `START`: that commit is not part of the task.
 
-**Boundary gate (when `boundaries` is set).** After each task's tests pass, run
-`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py` from the repo root. Exit 0 passes. Exit 1
-is handled like a red test: an exit 1 goes back to the executor, max 2 cycles, then escalate. The
-`FAIL:` lines are the feedback. Exit 2 means the `boundaries` config or the baseline is malformed:
-escalate. When `boundaries` is not set, skip this step.
-
 Under `fast`, after the executor commits, run `<TEST_CMD>` yourself. If it is red, send the output
-back to the executor (max 2 cycles), then escalate. Then run the boundary gate above when
-`boundaries` is set, then `effort.py fit` (see **Fit** in [Effort](#effort)). Go on to Stage 4b with
+back to the executor (max 2 cycles), then escalate. Then run `effort.py fit` (see **Fit** in [Effort](#effort)). Go on to Stage 4b with
 `--explore`, else to Stage 4c.
 
 **Known failures.** A red `<TEST_CMD>` (in Stage 3, Stage 4c, the Ledger refresh or `create-pr`) lets the
@@ -452,20 +423,10 @@ unless it is known or fails the same way on the base commit; name those in the r
 only when CI's full suite is green: red CI is a CI_FAIL (Stage 5). Where CI does not run the whole suite this
 rule does not apply.
 
-### 3a. Prosecutor — author the failing tests (`strict`)
+### Executor handoff
 
-Spawn `executor` in `mode: test-author`. It writes failing tests from the design's Test
-Scenarios and Failure Modes Matrix, confirms they fail for the right reason (missing
-implementation, not broken syntax), and commits tests only. It writes nothing under
-`<SOURCE_DIR>` except test files. Its goal is to break any implementation that does not honour
-the design.
-
-### 3b. Defender — implement against read-only tests (`strict`)
-
-Spawn a fresh `executor` in `mode: implement` with the committed test files marked
-**READ-ONLY**. It implements the minimum code to pass them, refactors, commits. It must not edit,
-delete, skip or weaken any assertion in those files. If it believes a test contradicts the
-design, it returns a `TEST_DISPUTE` handoff instead of changing the test.
+The executor may not weaken an assertion to get to green. If it believes a test contradicts the design, it
+returns a `TEST_DISPUTE` handoff instead of changing the test.
 
 ```json
 // Handoff expected:
@@ -484,26 +445,10 @@ design, it returns a `TEST_DISPUTE` handoff instead of changing the test.
 
 **If DESIGN_GAP:** Route back to the spec or plan stage (`--spec-only` or `--design-and-tasks`; revise it yourself by following planner.md, then re-run the Design Gate) for targeted revision, then resume executor. Under `fast` there is no design: stop and ask the user whether to go on at `standard`.
 
-**If TEST_DISPUTE:** Re-run the Prosecutor (under `standard`, spawn a fresh `executor` in `mode: test-author`)
-with the dispute (test, quoted design clause, reason). The Prosecutor either fixes the test or defends it by citing the design clause. If the
+**If TEST_DISPUTE:** Spawn a fresh `executor` in `mode: test-author`
+with the dispute (test, quoted design clause, reason). It either fixes the test or defends it by citing the design clause. If the
 disagreement survives one round, treat it as a `DESIGN_GAP` and route to the planner. Max 1
 dispute round per task; the executor that writes the code never resolves a dispute by editing tests.
-
-### 3c. Mutation Testing Gate (`strict`, or `--mutate`)
-
-Runs after the unit tests pass, when `commands.mutate` (`<MUTATE_CMD>`) is configured and the
-profile is `strict`, `pipeline.mutate` is true or `--mutate` was passed. If `<MUTATE_CMD>` is unset, skip the gate
-and record the warning in the run notes.
-
-1. Compute the changed source files: `git diff --name-only <base>..HEAD -- <SOURCE_DIR>`,
-   excluding test files.
-2. Run `<MUTATE_CMD>` scoped to them (substitute `{changed_files}`), so only the diff is mutated.
-3. For each surviving mutant, pass the executor (`mode: kill-mutant`) the file, line, and mutation
-   description. It writes a failing test that kills the mutant (red), then confirms the mutant is
-   caught, with the production code unchanged unless the mutant exposed a real defect. Commit.
-4. Re-run the mutation command. Max 2 cycles. A mutant that is provably equivalent (no
-   observable behaviour change) is recorded as such, with its reason, and not counted.
-5. If mutants still survive after 2 cycles, escalate to the human; do not proceed to Critique.
 
 ---
 
@@ -511,7 +456,7 @@ and record the warning in the run notes.
 
 Skipped under `fast`.
 
-Under `standard` effort with 3 tasks or fewer (never under `strict`), run this once, after the last task,
+Under `standard` effort with 3 tasks or fewer, run this once, after the last task,
 and pass the changed files of the whole change and the readonly `NOTE:` lines of every task. Otherwise run it after each task.
 
 Spawn `critic` agent with:
@@ -536,7 +481,7 @@ Spawn `critic` agent with:
 }
 ```
 
-**If REVISE:** Pass feedback to executor for fixes (max 2 cycles). Do not proceed to QA until critic passes. The critic runs after the Mutation Gate, so it reviews tests that have already survived mutation.
+**If REVISE:** Pass feedback to executor for fixes (max 2 cycles). Do not proceed to QA until critic passes.
 
 ---
 
@@ -628,7 +573,7 @@ needs a product decision stays in the report.
 
 ### Proof Gate
 
-Runs after Stage 4b and before Stage 4c under `standard` and `strict`, also when Stage 4b was
+Runs after Stage 4b and before Stage 4c under `standard`, also when Stage 4b was
 skipped or blocked. Under `fast` it runs only when Stage 4b ran (`--explore`), without `--design`:
 a fast change has no design, so only bug pairs and the manifest are checked. Under `fast` without
 `--explore` it is skipped: log `[Orchestrator] Proof Gate: skipped (profile fast)`.
@@ -678,10 +623,7 @@ most two passes, and `${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py` enforces the
 **Before starting:** the working tree must be clean (commit or discard what earlier stages left),
 because review-diff reads the committed change.
 
-1. **Pass 1.** Run `/sdd:review-diff` (read-only; it writes `.review/findings.json`). Under `strict`, run
-   `/sdd:review-diff --second-opinion` instead (at `thorough` effort too): the skill then runs a second reviewer after its own pass and
-   records `review-second` (`ledger.py record --stage review-second`) as ran or skipped with the printed
-   reason, or as failed on exit 2. The second opinion runs on the audit pass only, never on pass 2. Then:
+1. **Pass 1.** Run `/sdd:review-diff` (read-only; it writes `.review/findings.json`). Then:
    ```
    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py .review/findings.json
    ```
@@ -696,7 +638,7 @@ because review-diff reads the committed change.
    `high` finding, spawn `executor` (`mode: full`) with the finding's file, line, failure scenario
    and reproduction only: it turns the reproduction into a failing test, commits the test, fixes the code, and
    commits. Run the readonly gate on the fix, as for a task in Stage 3. Do not pass the review transcript or other findings.
-4. **Pass 2.** Run `/sdd:review-diff --verify` (no `--second-opinion`: the second opinion runs on the audit pass only), then:
+4. **Pass 2.** Run `/sdd:review-diff --verify`, then:
    ```
    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py .review/findings.json --previous .review/pass1.json --final
    ```
@@ -720,19 +662,18 @@ other stage is recorded again at HEAD:
 1. `readiness`: run `gate-readiness.py --profile <profile>` and record it.
 2. `lint`: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py lint`, which finds the linter and records the
    result itself. Exit 1 is a failing check: back to the executor.
-   `design`, `boundaries`, `mutation` and `proof`: where the stage ran earlier in this run, run its
-   command again at HEAD (`gate-design.py`, `gate-boundaries.py`, `<MUTATE_CMD>` on the changed files,
-   `proof.py check`) and record the result. Where a skip was recorded, record it again with
+   `design` and `proof`: where the stage ran earlier in this run, run its
+   command again at HEAD (`gate-design.py`, `proof.py check`) and record the result. Where a skip was recorded, record it again with
    the same reason.
-3. `tests-listed` and `tests-readonly` (standard, strict): run `gate-tests.py listed`, and run
+3. `tests-readonly` (standard): run
    `gate-tests.py readonly --tests-commit C1 --tests-commit C2 ... --all-tests` with the first task's `START`
    and every tests commit of the run (each task's, each accepted dispute's, and the `test:` commits of Stage 4b
-   and Stage 4c that were not reverted), then record them. Appended regression tests pass this check. Where skipped, record the skip again.
+   and Stage 4c that were not reverted), then record it. Appended regression tests pass this check. Where skipped, record the skip again.
 4. `test`: run `<TEST_CMD>` at HEAD and record it, with the known-failures rule when it is red, or by the
    CI decides rule in Stage 3.
 5. `review`: if a code commit came after the last `review` record, the review is stale. Run the verification
-   pass on the new commits. Keep the last audit pass as `.review/pass1.json` (copy `.review/findings.json` there only when its `pass_mode` is `audit`; after an earlier verification pass, `.review/pass1.json` already holds it, and `gate-review.py` accepts only an audit pass as `--previous`). Run `/sdd:review-diff --verify`
-   (no `--second-opinion`), then `gate-review.py .review/findings.json --previous .review/pass1.json --final`,
+   pass on the new commits. Keep the last audit pass as `.review/pass1.json` (copy `.review/findings.json` there only when its `pass_mode` is `audit`; after an earlier verification pass, `.review/pass1.json` already holds it, and `gate-review.py` accepts only an audit pass as `--previous`). Run `/sdd:review-diff --verify`,
+   then `gate-review.py .review/findings.json --previous .review/pass1.json --final`,
    and record `review` at the new HEAD with that gate's exit code. A failed gate is recorded failed, and the run
    escalates. If no code commit came after the last `review` record, the record stands.
 6. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py check --profile <profile>` from the repo root.
@@ -779,8 +720,7 @@ executor itself.
 
 Each gate and stage writes one entry to `.review/ledger.json` with `ledger.py record`: ran (with its exit
 code) or skipped (with a reason). An optional check that is off, because its setting is missing or the profile
-or effort does not run it, gets no entry: `lint`, `boundaries`, `tests-listed`, `mutation` (except under
-`strict`) and `review-second`. A stage the profile requires is
+or effort does not run it, gets no entry, such as `lint`. A stage the profile requires is
 always recorded. Record a result after the
 commit it attests, never on a dirty tree. The step that runs a gate records it:
 
@@ -788,16 +728,13 @@ commit it attests, never on a dirty tree. The step that runs a gate records it:
 |---|---|
 | Stage 0 Readiness | `ledger.py record --stage readiness` |
 | Design Gate, after its commit | `ledger.py record --stage design` |
-| Test gates, after each executor task | `ledger.py record --stage tests-ran` and `ledger.py record --stage tests-listed` |
-| Boundary Gate | `ledger.py record --stage boundaries` |
-| Readonly gate (standard, strict) | `ledger.py record --stage tests-readonly` |
-| Mutation Gate | `ledger.py record --stage mutation` |
+| Test gate, after each executor task | `ledger.py record --stage tests-ran` |
+| Readonly gate (standard) | `ledger.py record --stage tests-readonly` |
 | Code Critique, per task or once for the whole change | `ledger.py record --stage critique` |
 | Stage 4 QA, per task or once for the whole change | `ledger.py record --stage qa` |
 | Stage 4b Explore | `ledger.py record --stage explore` |
 | Proof Gate | `ledger.py record --stage proof` |
 | Stage 4c review, after each `gate-review.py` run | `ledger.py record --stage review` |
-| Stage 4c second opinion | `ledger.py record --stage review-second` |
 | Known-failures check | `ledger.py record --stage known-failures` |
 | `<TEST_CMD>` runs | `ledger.py record --stage test` |
 | Ledger refresh | the stages it lists, again at the final HEAD |
@@ -822,7 +759,6 @@ With one critique and QA pass over the whole change, IMPLEMENTATION runs for eve
 
 ```
 READINESS        → exit 0 → SPEC (fast: IMPLEMENTATION)
-READINESS        → exit 1 → ESCALATION (strict refusal; no Stage 1)
 READINESS        → exit 2 → ESCALATION (setup problem)
 
 SPEC             → SUCCESS (interactive) → SPEC GATE → PLANNING
@@ -835,33 +771,25 @@ DESIGN_GATE      → exit 0           → IMPLEMENTATION(task 0)
                  → exit 1 (cycle<2) → PLANNING (revise design.md)
                  → exit 1 (cycle=2) → ESCALATION
 
-IMPLEMENTATION   → COMPLETE         → BOUNDARY_GATE(task N) (test gates run first: TEST_GATES)
+IMPLEMENTATION   → COMPLETE         → TEST_GATE(task N)
                  → DESIGN_GAP       → SPEC or PLANNING (targeted revision)
 
-TEST_GATES       → exit 0 (or not set) → READONLY(task N) (standard, strict) | BOUNDARY_GATE(task N) (fast)
-TEST_GATES       → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
-TEST_GATES       → exit 1 (cycle == 2) → ESCALATION
-TEST_GATES       → exit 2 → ESCALATION (setup problem)
+TEST_GATE        → exit 0 → READONLY(task N) (standard) | EXPLORING (fast, --explore) | REVIEWING (fast)
+TEST_GATE        → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
+TEST_GATE        → exit 1 (cycle == 2) → ESCALATION
+TEST_GATE        → exit 2 → ESCALATION (setup problem)
 
-READONLY (standard, strict) → exit 0 → BOUNDARY_GATE(task N)
-READONLY (standard, strict) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
-READONLY (standard, strict) → exit 1 (cycle == 2) → ESCALATION
-READONLY (standard, strict) → exit 2 → ESCALATION (setup problem)
-
-BOUNDARY_GATE (standard, strict) → not set or exit 0 → CODE_CRITIQUE(task N)
-                 → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
-                 → exit 1 (cycle == 2) → ESCALATION
-                 → exit 2 → ESCALATION
-BOUNDARY_GATE (fast) → not set or exit 0 → EXPLORING (--explore) | REVIEWING
-                 (fast) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
-                 (fast) → exit 1 (cycle == 2) or exit 2 → ESCALATION
+READONLY (standard) → exit 0 → CODE_CRITIQUE(task N)
+READONLY (standard) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)
+READONLY (standard) → exit 1 (cycle == 2) → ESCALATION
+READONLY (standard) → exit 2 → ESCALATION (setup problem)
 
 CODE_CRITIQUE    → PASS             → QA(task N)
                  → REVISE (cycle<2) → IMPLEMENTATION(task N, retry)
                  → REVISE (cycle=2) → ESCALATION
 
 QA               → PASS + more tasks → IMPLEMENTATION(task N+1)
-                 → PASS + done       → EXPLORING (explore on) | PROOF_GATE (explore off, standard or strict) | REVIEWING (fast without explore)
+                 → PASS + done       → EXPLORING (explore on) | PROOF_GATE (explore off, standard) | REVIEWING (fast without explore)
                  → FAIL (cycle < 3)  → IMPLEMENTATION(task N, retry)
                  → FAIL (cycle == 3) → ESCALATION
 
@@ -932,7 +860,7 @@ edits the harness itself.
 | planner (spec) | feature description, mode, existing docs, this conversation | code, test files |
 | planner (plan) | requirements.md, mode, existing docs, this conversation | code, test files |
 | executor | design.md (Architecture + Test Scenarios), tasks.md, one task ID | other tasks' diffs, tester history |
-| executor (gate retry) | the failing gate's `FAIL:` lines, one task ID | Prosecutor reasoning, other tasks' diffs, gate output beyond the `FAIL:` lines |
+| executor (gate retry) | the failing gate's `FAIL:` lines, one task ID | other tasks' diffs, gate output beyond the `FAIL:` lines |
 | critic (code) | changed source files, design.md (Architecture + Test Scenarios), the readonly gate's `NOTE:` lines | other tasks' diffs, tester feedback |
 | tester | design.md (QA Scenarios), requirements.md, target scenario, `verify.cli` command when set | code, diffs, executor reasoning, feature map |
 | qa-engineer (Stage 4b) | feature description, domain, design.md (QA Scenarios, as context), dev URL, credential variable names, `verify.cli` and feature map path when set | diffs, executor reasoning, tester or critic history |

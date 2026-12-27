@@ -33,7 +33,7 @@ class RefactoringStandardTests(unittest.TestCase):
 
 class SkillTests(unittest.TestCase):
     def test_usage_lines(self):
-        self.assertIn("/sdd:productionize <area | --all> [--report-only] [--autonomous] [--profile standard|strict]",
+        self.assertIn("/sdd:productionize <area | --all> [--report-only] [--autonomous] [--effort standard|thorough]",
                       skill("productionize"))
         self.assertIn("/sdd:migrate <from> <to> [--area <path>] [--report-only] [--autonomous]", skill("migrate"))
 
@@ -115,7 +115,7 @@ class RoutingTests(unittest.TestCase):
     def test_schema_has_optional_evidence_commands(self):
         schema = json.loads((PLUGIN / "config/config.schema.json").read_text())
         props = schema["properties"]["commands"]["properties"]
-        for key in ["typecheck", "coverage", "bench", "mutate"]:
+        for key in ["typecheck", "coverage", "bench"]:
             with self.subTest(key=key):
                 self.assertIn(key, props)
 

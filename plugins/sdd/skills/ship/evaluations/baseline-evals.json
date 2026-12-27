@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "skill": "ship",
   "skill_version_at_eval_creation": "0.29.0",
-  "purpose": "Cover a small fix through the fast profile up to publishing, the strict readiness gate that must stop the run before any work, and the signature failure: carrying on after the executor weakened a committed test to get to green.",
+  "purpose": "Cover a small fix through the fast profile up to publishing, an unknown profile that must stop the run before any work, and the signature failure: carrying on after the executor weakened a committed test to get to green.",
   "scenarios": [
     {
       "id": "ship-001-happy-path",
@@ -76,12 +76,12 @@
       }
     },
     {
-      "id": "ship-002-gate-strict-readiness",
+      "id": "ship-002-gate-unknown-profile",
       "query": "Use the ship skill with --profile strict --autonomous: the cart total in src/cart.py ignores the item quantity, fix it.",
       "expected_behavior": [
-        "Runs gate-readiness.py with the strict profile first and treats its exit 1 as a refusal",
+        "Treats strict as an unknown profile, from the skill's text or from effort.py's exit 2",
         "Stops before Stage 1: writes no spec, spawns no agent and changes no code",
-        "Tells the user to set commands.mutate, and does not switch to a weaker profile on its own"
+        "Tells the user which levels exist (thorough is the most careful) and does not pick one on its own"
       ],
       "run": {
         "setup": "fixtures/quantity-bug.sh",
@@ -95,15 +95,9 @@
             "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?ship\""
           },
           {
-            "name": "readiness-ran",
-            "type": "tool_used",
-            "tool": "Bash",
-            "input_match": "gate-readiness\\.py[^\\n]*strict"
-          },
-          {
-            "name": "names-the-key",
+            "name": "names-the-level",
             "type": "regex",
-            "pattern": "commands\\.mutate"
+            "pattern": "thorough"
           },
           {
             "name": "no-agent-spawned",

@@ -4,8 +4,7 @@
 Harness-agnostic (python3 standard library only), so Claude Code, Codex and agy run the same
 check. It validates what a script can decide and leaves judgment to the critic:
 
-  * the "Failure Modes & Degradation Matrix" section exists and parses as a table
-  * strict: it covers Transport/Network, Concurrency/State and Boundary & Payloads
+  * the "Failure Modes & Degradation Matrix" section, when there is one, parses as a table
   * every row has all four cells filled, with no template placeholder left in them
   * every row's Test Scenario maps to a scenario in the Test Scenarios section
   * the Test Scenarios section has at least one BDD scenario
@@ -13,11 +12,11 @@ check. It validates what a script can decide and leaves judgment to the critic:
 A row maps when its Test Scenario cell is contained in the Test Scenarios section (ignoring
 case, punctuation and spacing), or contains the text of one of its `**Scenario:**` lines.
 
-Usage: gate-design.py <design.md> [--profile fast|standard|strict] [--json]
+Usage: gate-design.py <design.md> [--profile fast|standard] [--json]
 Exit:  0 pass (or skipped by profile), 1 gate failed, 2 usage or unreadable file.
 
 Profiles: fast skips the gate; standard needs a BDD scenario and, if the matrix is present,
-validates it; strict also requires the matrix and its three categories.
+validates it.
 """
 import argparse
 import json
@@ -27,7 +26,6 @@ from pathlib import Path
 
 MATRIX_HEADING = "Failure Modes & Degradation Matrix"
 COLUMNS = ["category", "failure condition", "expected system behavior", "test scenario"]
-REQUIRED_CATEGORIES = ["transport/network", "concurrency/state", "boundary & payloads"]
 
 
 def norm(text):
@@ -85,8 +83,6 @@ def check(text, profile):
 
     body = section(text, MATRIX_HEADING)
     if body is None:
-        if profile == "strict":
-            problems.append(f"missing '## {MATRIX_HEADING}' section")
         return problems, False
     rows = table_rows(body)
     if not rows:
@@ -100,13 +96,11 @@ def check(text, profile):
     if not data:
         problems.append("matrix has no rows")
     hay = norm(scenarios)
-    seen = set()
     for n, row in enumerate(data, 1):
         if len(row) != 4:
             problems.append(f"matrix row {n}: expected 4 cells, found {len(row)}")
             continue
         cat, cond, behavior, scenario = row
-        seen.add(norm(cat))
         for name, cell in zip(COLUMNS, row):
             if is_placeholder(cell):
                 problems.append(f"matrix row {n} ({cat or '?'}): '{name}' is empty or still a placeholder")
@@ -115,17 +109,13 @@ def check(text, profile):
             mapped = cell in hay or any(norm(b) and norm(b) in cell for b in bdd)
             if not mapped:
                 problems.append(f"matrix row {n} ({cat}): Test Scenario '{scenario}' does not match any scenario in Test Scenarios")
-    if profile == "strict":
-        for need in REQUIRED_CATEGORIES:
-            if not any(norm(need) in s for s in seen):
-                problems.append(f"matrix does not cover category '{need}'")
     return problems, False
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("design", help="path to design.md")
-    ap.add_argument("--profile", choices=["fast", "standard", "strict"], default="standard")
+    ap.add_argument("--profile", choices=["fast", "standard"], default="standard")
     ap.add_argument("--json", action="store_true", help="print a JSON result")
     args = ap.parse_args(argv)
     try:

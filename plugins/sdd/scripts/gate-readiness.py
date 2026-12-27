@@ -9,16 +9,14 @@ order and prints one line per gate:
   WARN <gate>: <reason> (set <key>)
 
 A command that is not set is looked up by detect.py, so a repository needs no config. A WARN means that a
-person must act: the gate was asked for and cannot run, and the key turns it on. A SKIP needs nothing. Under the strict
-profile a WARN on `test` or `mutation` is a refusal: the script adds
-`FAIL: strict requires <gate>: set <key>` after the gate lines and exits 1.
+person must act: the gate was asked for and cannot run, and the key turns it on. A SKIP needs nothing.
 
-Profile: --profile, else pipeline.profile, else standard. Explore is on when
-pipeline.explore is a boolean, else for standard and strict; off for fast.
+Profile: --profile, else standard. Explore is on when
+pipeline.explore is a boolean, else for standard; off for fast.
 
-Usage: gate-readiness.py [--profile fast|standard|strict] [--config PATH] [--md]
+Usage: gate-readiness.py [--profile fast|standard] [--config PATH] [--md]
        (default config: $SDD_CONFIG, else .claude/sdd/config.json; --md prints a Markdown table)
-Exit:  0 no refusal, 1 strict refusal, 2 unreadable or invalid config, unknown profile.
+Exit:  0 printed, 2 unreadable or invalid config, unknown profile.
 """
 import argparse
 import importlib.util
@@ -27,9 +25,8 @@ import os
 import sys
 from pathlib import Path
 
-PROFILES = ("fast", "standard", "strict")
+PROFILES = ("fast", "standard")
 DEFAULT_CONFIG = ".claude/sdd/config.json"
-STRICT_REQUIRED = ("test", "mutation")
 
 
 class UsageError(Exception):
@@ -86,12 +83,10 @@ def is_set(value):
     return isinstance(value, list) and bool(value)
 
 
-def resolve_profile(flag, config):
-    profile = flag if flag is not None else get(config, "pipeline.profile")
-    if profile is None:
-        return "standard"
+def resolve_profile(flag):
+    profile = "standard" if flag is None else flag
     if profile not in PROFILES:
-        raise UsageError(f"unknown profile {profile!r}; use fast, standard or strict")
+        raise UsageError(f"unknown profile {profile!r}; use fast or standard")
     return profile
 
 
@@ -114,30 +109,19 @@ def gate_row(gate, ok, reason, key):
 
 def evaluate(config, profile):
     """The VI-1.2 table, one row per gate in the fixed order."""
-    def has(dotted):
-        return is_set(get(config, dotted))
-
     def command(name):
         value = get(config, f"commands.{name}")
         return is_set(value) if value is not None else found_command(name)
 
-    strict = profile == "strict"
     fast = profile == "fast"
     flag = get(config, "pipeline.explore")
     explore = flag if isinstance(flag, bool) else not fast
-    asked_mutate = strict or get(config, "pipeline.mutate") is True
 
     rows = [
         gate_row("test", command("test"), "no test command found", "commands.test"),
         run_row("lint") if command("lint") else skip_row("lint", "no linter in this repository"),
         skip_row("design", "profile fast") if fast else run_row("design"),
-        run_row("boundaries") if has("boundaries") else skip_row("boundaries", "no import rules, optional"),
     ]
-    if not asked_mutate:
-        rows.append(skip_row("mutation", f"profile {profile} and pipeline.mutate not set"))
-    else:
-        rows.append(gate_row("mutation", has("commands.mutate"),
-                             "asked for but no mutate command", "commands.mutate"))
     if fast:
         rows.append(skip_row("qa", "profile fast"))
     else:
@@ -151,20 +135,8 @@ def evaluate(config, profile):
     else:
         rows.append(run_row("proof"))
     rows.append(run_row("review"))
-    if not strict:
-        rows.append(skip_row("review-second", f"profile {profile}"))
-    else:
-        rows.append(run_row("review-second") if has("review.secondOpinion.command")
-                    else skip_row("review-second", "no second reviewer, optional"))
     rows.append(run_row("risk"))
     return rows
-
-
-def refusals(rows, profile):
-    if profile != "strict":
-        return []
-    return [f"FAIL: strict requires {gate}: set {key}"
-            for gate, status, _, key in rows if gate in STRICT_REQUIRED and status == "WARN"]
 
 
 def plain_lines(rows):
@@ -194,23 +166,20 @@ def markdown_lines(rows):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Report which ship gates run, skip or warn.")
-    ap.add_argument("--profile", help="fast, standard or strict (default: pipeline.profile, else standard)")
+    ap.add_argument("--profile", help="fast or standard (default: standard)")
     ap.add_argument("--config", help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     ap.add_argument("--md", action="store_true", help="print a Markdown table")
     args = ap.parse_args(argv)
     try:
         config = load_config(args.config or os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG, named=bool(args.config))
-        profile = resolve_profile(args.profile, config)
+        profile = resolve_profile(args.profile)
     except UsageError as e:
         print(f"gate-readiness: {e}", file=sys.stderr)
         return 2
     rows = evaluate(config, profile)
-    failures = refusals(rows, profile)
     lines = markdown_lines(rows) if args.md else plain_lines(rows)
-    if failures and args.md:
-        lines.append("")
-    print("\n".join(lines + failures))
-    return 1 if failures else 0
+    print("\n".join(lines))
+    return 0
 
 
 if __name__ == "__main__":

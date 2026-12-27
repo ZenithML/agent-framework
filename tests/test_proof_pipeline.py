@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/sdd"
 SCRIPTS = PLUGIN / "scripts"
-PROOF_SCRIPTS = ["proof.py", "gate-boundaries.py", "recall.py", "feature-map.py"]
+PROOF_SCRIPTS = ["proof.py", "recall.py", "feature-map.py"]
 
 
 def flat(text):
@@ -100,13 +100,6 @@ class ProofPipelineRunbookTests(unittest.TestCase):
     def setUp(self):
         self.runbook = (PLUGIN / "standards/ship-runbook.md").read_text()
 
-    def test_stage_3_runs_boundary_gate_when_configured(self):
-        stage3 = flat(self.runbook.split("## Stage 3: Implement", 1)[1].split("## Code Critique", 1)[0])
-        self.assertIn("gate-boundaries.py", stage3)
-        self.assertIn("`boundaries`", stage3)
-        self.assertIn("like a red test", stage3)
-        self.assertIn("an exit 1 goes back to the executor, max 2 cycles, then escalate.", stage3)
-
     def test_stage_4b_skip_and_blocked_paths_go_to_proof_gate(self):
         stage4b = flat(self.runbook.split("## Stage 4b: Explore (optional)", 1)[1].split("### Proof Gate", 1)[0])
         self.assertIn("log `[Orchestrator] Explore: off` and go to the Proof Gate.", stage4b)
@@ -165,20 +158,12 @@ class ProofPipelineRunbookTests(unittest.TestCase):
 
     def test_pipeline_diagram_matches_profiles_for_explore_and_proof_gate(self):
         diagram = self.runbook.split("## Pipeline", 1)[1].split("## Profiles", 1)[0]
-        self.assertIn("Stage 4b: Explore → qa-engineer (once; standard and strict, fast only with --explore)", diagram)
-        self.assertIn("Proof Gate → proof.py check (standard, strict: with --design; fast: only after 4b, without --design)", diagram)
+        self.assertIn("Stage 4b: Explore → qa-engineer (once; standard, fast only with --explore)", diagram)
+        self.assertIn("Proof Gate → proof.py check (standard: with --design; fast: only after 4b, without --design)", diagram)
 
     def test_profiles_table_proof_gate_under_fast_needs_explore_and_no_design(self):
         profiles = self.runbook.split("## Profiles", 1)[1].split("`fast` is existing tests", 1)[0]
-        self.assertIn("| Proof Gate | only with `--explore`, no `--design` | yes | yes |", profiles)
-
-    def test_boundary_gate_row_follows_implement_and_runs_under_fast(self):
-        profiles = self.runbook.split("## Profiles", 1)[1].split("`fast` is existing tests", 1)[0]
-        self.assertIn("| Boundary Gate | when `boundaries` is set, after `<TEST_CMD>` |", profiles)
-        self.assertLess(profiles.index("| 3 Implement |"), profiles.index("| Boundary Gate |"))
-        self.assertLess(profiles.index("| Boundary Gate |"), profiles.index("| Mutation Gate |"))
-        fast_para = self.runbook.split("`fast` is existing tests", 1)[1].split("Explicit flags", 1)[0]
-        self.assertIn("gate-boundaries.py", fast_para)
+        self.assertIn("| Proof Gate | only with `--explore`, no `--design` | yes |", profiles)
 
     def test_state_machine_routes_proof_gate(self):
         machine = self.runbook.split("## State Machine", 1)[1].split("## Context Engineering Rules", 1)[0]
@@ -192,21 +177,12 @@ class ProofPipelineRunbookTests(unittest.TestCase):
         self.assertIn("→ PROOF_GATE (report attached)", exploring)
         self.assertIn("REVIEWING (fast without explore)", machine)
 
-    def test_state_machine_routes_boundary_gate(self):
-        machine = self.runbook.split("## State Machine", 1)[1].split("## Context Engineering Rules", 1)[0]
-        self.assertIn("IMPLEMENTATION   → COMPLETE         → BOUNDARY_GATE(task N)", machine)
-        block = machine.split("\nBOUNDARY_GATE ", 1)[1].split("\n\n", 1)[0]
-        self.assertIn("not set", block)
-        self.assertIn("exit 0", block)
-        self.assertIn("exit 1 (cycle < 2)", block)
-        self.assertIn("IMPLEMENTATION(task N, retry)", block)
-        self.assertIn("exit 1 (cycle == 2)", block)
-        self.assertIn("exit 2", block)
-        self.assertIn("ESCALATION", block)
-        self.assertIn("BOUNDARY_GATE (standard, strict) → not set or exit 0 → CODE_CRITIQUE(task N)", machine)
-        self.assertIn("BOUNDARY_GATE (fast) → not set or exit 0 → EXPLORING (--explore) | REVIEWING", machine)
-        self.assertIn("(fast) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)", block)
-        self.assertIn("(fast) → exit 1 (cycle == 2) or exit 2 → ESCALATION", block)
+    def test_state_machine_routes_test_gate_and_readonly_gate(self):
+        machine = flat(self.runbook.split("## State Machine", 1)[1].split("## Context Engineering Rules", 1)[0])
+        self.assertIn("IMPLEMENTATION → COMPLETE → TEST_GATE(task N)", machine)
+        self.assertIn("TEST_GATE → exit 0 → READONLY(task N) (standard) | EXPLORING (fast, --explore) | REVIEWING (fast)",
+                      machine)
+        self.assertIn("READONLY (standard) → exit 0 → CODE_CRITIQUE(task N)", machine)
 
     def test_stage_4_tester_receives_verify_cli_only(self):
         stage4 = self.runbook.split("## Stage 4: QA", 1)[1].split("## Stage 4b", 1)[0]
@@ -230,20 +206,6 @@ class ProofPipelineRunbookTests(unittest.TestCase):
 class ProofPipelineSchemaTests(unittest.TestCase):
     def setUp(self):
         self.schema = json.loads((PLUGIN / "config/config.schema.json").read_text())
-
-    def test_boundaries_is_an_optional_array_of_rules(self):
-        boundaries = self.schema["properties"]["boundaries"]
-        self.assertEqual(boundaries["type"], "array")
-        rule = boundaries["items"]
-        self.assertEqual(rule["type"], "object")
-        self.assertEqual(sorted(rule["required"]), sorted(["name", "from", "deny", "message"]))
-        self.assertIs(rule["additionalProperties"], False)
-        for key in ["from", "deny"]:
-            self.assertEqual(rule["properties"][key]["type"], "array")
-            self.assertEqual(rule["properties"][key]["items"]["type"], "string")
-        self.assertEqual(rule["properties"]["message"]["type"], "string")
-        self.assertEqual(rule["properties"]["name"]["type"], "string")
-        self.assertNotIn("boundaries", self.schema.get("required", []))
 
     def test_verify_has_cli_and_feature_map(self):
         verify = self.schema["properties"]["verify"]

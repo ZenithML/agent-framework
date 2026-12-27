@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Eval fixture: a small project whose cart total ignores the quantity; no remote, no mutation command.
+# Eval fixture: a small project whose cart total ignores the quantity; no remote.
 # Runs in an empty workspace; see scripts/behaviour_evals_run.py in the agent-framework repository.
 set -euo pipefail
 

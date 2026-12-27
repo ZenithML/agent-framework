@@ -70,8 +70,7 @@ Look at:
 - **Decisions.** Each choice with its reason and the options it rejected. Do you agree with the
   trade-off?
 - **Failure Modes & Degradation Matrix.** What happens when a dependency is down, a request is
-  slow, two writes collide or a payload is too large. Every row should name a test. Under
-  `strict` the matrix must cover transport, concurrency and boundaries.
+  slow, two writes collide or a payload is too large. Every row should name a test.
 - **QA Scenarios.** These are what the tester runs from the outside, and what the proof gate
   needs evidence for. Are they the things a real user would try?
 
@@ -134,7 +133,7 @@ Severities:
 
 A high finding must come with a reproduction, so the review cannot block the run on speculation.
 Read the medium findings in Review notes and decide whether each one belongs in this PR or a
-follow-up. Under `strict` or `thorough`, a second reviewer adds its own pass.
+follow-up.
 
 ---
 
@@ -176,7 +175,6 @@ close. The run says which, and waits.
 | A design gap | The executor found a question the design does not answer | Answer it; the run revises the plan and goes on |
 | QA keeps failing | The behaviour or the scenario is wrong | Say which: fix the code, or record a decision to change the scenario |
 | Missing proof | A scenario has no evidence after one retry | Check whether the scenario can be run at all; fix the scenario or the dev setup |
-| `strict` refuses to start | A required gate has nothing behind it | Set the command it names (for example a mutation command), or run `standard` |
 | Time limit reached | The run used its effort's minutes | Extend it, or stop and keep the branch as it is |
 
 Never answer by asking the run to skip the gate: it will not, and a gate that keeps failing is

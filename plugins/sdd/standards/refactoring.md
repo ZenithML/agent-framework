@@ -18,7 +18,7 @@ A refactor is only as good as the evidence that it kept what mattered. "Cleaner"
    report, an API response), use a **golden master**: record the output for a fixed set of
    inputs to a file and compare against it, with time, random values and ids scrubbed at the
    seam. A characterization test that never failed proves nothing: show each one bites, by a
-   deliberate temporary break of the code it covers or by `<MUTATE_CMD>` on that code.
+   deliberate temporary break of the code it covers.
 2. **Measure before you touch.** Take a baseline snapshot with
    `${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label baseline` on the code as it is.
    The baseline must be green: a red suite is fixed or explicitly reported first, never
@@ -32,7 +32,7 @@ A refactor is only as good as the evidence that it kept what mattered. "Cleaner"
    new, move callers, then remove the old), never in one step. Rollout risk goes behind a flag.
 5. **Tests are not proof of equivalence.** A passing suite only covers what it asserts, and
    studies of LLM refactorings find suites overstate equivalence. Stack oracles in proportion to
-   risk: characterization and golden-master tests, types and build, the mutation score of the
+   risk: characterization and golden-master tests, types and build, breaks planted in the
    area, a **differential run** (old and new on the same recorded or generated inputs, outputs
    compared), and a structural audit (for example, zero remaining uses of the old API).
 6. **Mechanical before generative.** A repeatable transform is a codemod (an AST rewrite or an
@@ -52,7 +52,7 @@ mode and what the critic checks.
 |---|---|---|---|---|
 | `[characterize]` | Pin current behaviour | `characterize` | `test:` | Tests pass on unchanged code, assert outputs (not internals), and each bites |
 | `[tidy]` | Change structure only | `tidy` | `refactor:` | [Behaviour-preservation criteria](#behaviour-preservation-criteria) |
-| `[change]` | Change behaviour on purpose | `full` (or the `strict` Prosecutor/Defender pair) | `feat:` / `fix:` | The usual `code` criteria, plus the gap or rubric item it closes |
+| `[change]` | Change behaviour on purpose | `full` | `feat:` / `fix:` | The usual `code` criteria, plus the gap or rubric item it closes |
 
 `[characterize]` tasks come first, then `[tidy]` tasks that make the change easy, then
 `[change]` tasks that make the easy change.
@@ -88,7 +88,6 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py compare .review/evidence/<slug
 | typecheck, lint, build, test pass or fail | `commands.typecheck`, `.lint`, `.build`, `.test` | A check that passed must still pass; a red check is never waved through |
 | Passing and failing test counts | test runner summary (Jest, Vitest, pytest, unittest, node, go) | No more failures; no fewer passing tests unless `--allow-fewer-tests`, with the reason in the PR |
 | Line coverage % | `commands.coverage`: istanbul or coverage.py report, Cobertura XML, or runner output | Drop no more than 0.5 points |
-| Mutation score % | `commands.mutate` on `--paths`: Stryker report, PIT, cargo-mutants, or runner output | Drop no more than 1 point |
 | Benchmark median | `commands.bench`, run 5 times | No more than 10% slower |
 | Any number | a `METRIC name=value` line from any command (p95 latency, bundle size, old-API usages) | Gated with `--lower-is-better` or `--higher-is-better`; otherwise shown |
 | Lines of code and files | `--paths` | Shown |
@@ -98,7 +97,7 @@ was not collected is not evidence. Snapshots and the comparison live under `.rev
 never committed; the Markdown table goes into the PR body under `## Evidence`.
 
 Optional config keys these skills read: `commands.typecheck`, `commands.coverage` and
-`commands.bench`, alongside the existing `commands.mutate`. A skill never adds a tool to the
+`commands.bench`. A skill never adds a tool to the
 project to fill a missing key. It records the gap in the report instead, and the user decides.
 
 ## Production-readiness rubric
@@ -146,7 +145,6 @@ plan can propose one; adding one to a project is the user's decision.
 | Need | JavaScript / TypeScript | Python | JVM | Other |
 |---|---|---|---|---|
 | Coverage | Vitest or Jest `--coverage` (v8 or istanbul) | coverage.py, pytest-cov | JaCoCo | `go test -cover`, cargo-llvm-cov |
-| Mutation | StrykerJS | mutmut, cosmic-ray | PIT | cargo-mutants, Stryker.NET |
 | Golden master / snapshots | Vitest or Jest snapshots | syrupy, ApprovalTests | ApprovalTests | ApprovalTests ports |
 | Codemods | jscodeshift, ts-morph, ast-grep, official upgrade codemods | LibCST, Bowler, `ruff --fix`, pyupgrade | OpenRewrite | ast-grep, Comby, `go fix`, Coccinelle |
 | Dependency rules | dependency-cruiser, eslint-plugin-boundaries | import-linter, deptry | ArchUnit | `go vet`, cargo-deny |

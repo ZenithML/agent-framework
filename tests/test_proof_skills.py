@@ -76,7 +76,7 @@ class CodifySkillTests(unittest.TestCase):
 
     def test_layers_are_walked_strongest_first(self):
         text = skill("codify")
-        order = [text.index(f"`{layer}`") for layer in ["structure", "lint", "boundary", "test", "prose"]]
+        order = [text.index(f"`{layer}`") for layer in ["structure", "lint", "test", "prose"]]
         self.assertEqual(order, sorted(order))
         self.assertIn("one line", text)
         self.assertIn("rejected", text)
@@ -100,13 +100,12 @@ class CodifySkillTests(unittest.TestCase):
         self.assertIn(".review/codify/<slug>/", section("codify", 4))
         five = section("codify", 5)
         self.assertIn(".review/codify/scratch/", five)
-        self.assertIn("--root .review/codify/scratch", five)
         self.assertIn("the project is never planted", five)
         self.assertIn("write no baseline", section("codify", 6).lower())
 
     def test_report_only_covers_every_layer(self):
         five = section("codify", 5)
-        for needle in ["`boundary`:", "`lint`:", "`test`:", "`structure`:", "`prose`:",
+        for needle in ["`lint`:", "`test`:", "`structure`:", "`prose`:",
                        "copy the proposed test and the files it needs", "`<TEST_CMD>` with the scratch path",
                        "proof deferred: structure change", "no executable check exists",
                        "which is why prose is the last resort", "the project is never planted"]:
@@ -139,13 +138,10 @@ class CodifySkillTests(unittest.TestCase):
         self.assertIn("Never install a linter or tool the project does not run without the person's yes",
                       skill("codify"))
 
-    def test_boundary_rules_and_baseline(self):
+    def test_existing_violations_are_baselined(self):
         text = skill("codify")
-        for needle in ["`boundaries` in `.claude/sdd/config.json`",
-                       "${CLAUDE_PLUGIN_ROOT}/scripts/gate-boundaries.py",
-                       "--write-baseline", "follow-up cleanup"]:
-            with self.subTest(needle=needle):
-                self.assertIn(needle, text)
+        self.assertIn("the linter's own suppression list", text)
+        self.assertIn("follow-up cleanup", text)
 
     def test_report_and_ship_profiles(self):
         text = skill("codify")
@@ -302,11 +298,10 @@ class RoutingTests(unittest.TestCase):
     def test_plugins_doc_names_the_scripts(self):
         text = (ROOT / "docs/plugins.md").read_text()
         self.assertIn("proof.py", text)
-        self.assertIn("gate-boundaries.py", text)
 
     def test_ci_runs_the_proof_tests(self):
         text = (ROOT / ".github/workflows/validate.yml").read_text()
-        for name in ["test_proof.py", "test_boundaries.py", "test_recall.py", "test_feature_map.py",
+        for name in ["test_proof.py", "test_recall.py", "test_feature_map.py",
                      "test_proof_pipeline.py", "test_proof_skills.py"]:
             with self.subTest(test=name):
                 self.assertIn(f"python3 -m unittest discover -s tests -p {name}", text)
