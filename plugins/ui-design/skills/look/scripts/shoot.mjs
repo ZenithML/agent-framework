@@ -255,10 +255,11 @@ async function picture(browser, page, viewport, scheme, options, path, sheets) {
     target: page.target, url: page.url, status: null, width: viewport.width, scheme,
     file: null, error: null, consoleErrors: [], overflow: 0, cut: false,
   };
-  // A fresh context per picture: no sign-in and no stored settings.
-  const context = await browser.newContext({ viewport, colorScheme: scheme, reducedMotion: 'reduce' });
+  let context;
   const ask = (call) => within(call, options.timeout);
   try {
+    // A fresh context per picture: no sign-in and no stored settings.
+    context = await browser.newContext({ viewport, colorScheme: scheme, reducedMotion: 'reduce' });
     const tab = await context.newPage();
     tab.on('console', (message) => {
       if (message.type() === 'error') result.consoleErrors.push(message.text());
@@ -284,7 +285,7 @@ async function picture(browser, page, viewport, scheme, options, path, sheets) {
   } catch (error) {
     result.error = error.message.split('\n')[0];
   } finally {
-    await ask(context.close()).catch(() => {});
+    if (context) await ask(context.close()).catch(() => {});
   }
   return result;
 }
