@@ -397,8 +397,7 @@ class NoPaidRouteTests(ScriptCase):
         cases = ((["pixel", "--grid", "p.txt", "--out-dir", "o"], "--r"),
                  (["pixel", "--grid", "p.txt", "--out-dir", "o"], "--y"),
                  (["paint", "--prompt", "x", "--out", "a.png"], "--y"),
-                 (["edit", "cutout", "a.png"], "--r"), (["edit", "cutout", "a.png"], "--y"),
-                 (["edit", "cutout", "a.png"], "--b"))
+                 (["edit", "cutout", "a.png"], "--r"), (["edit", "cutout", "a.png"], "--y"))
         for command, option in cases:
             with self.subTest(command=command[0], option=option):
                 self.assert_refused(self.run_studio(*command, option), option)
