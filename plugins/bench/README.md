@@ -455,7 +455,7 @@ included, then `Read <n> log files.` A use is a `Skill` tool call or a typed sla
 command counts when the log holds it in the `<command-name>` form, which is how Claude Code stores it;
 plain text that starts with a slash does not count. A logged name matches a skill after
 a leading `/` and everything up to a `:` are dropped, or after a further `sdd-`, `game-art-` or
-`render-` is dropped; any other name is ignored. A line that is not valid, or has no timestamp, is skipped. Only
+`render-` is dropped; the former `render-init` counts for `game-art-init`; any other name is ignored. A line that is not valid, or has no timestamp, is skipped. Only
 skill names and counts are printed or written, never other session text.
 
 The JSON has `schema`, `since`, `now`, `log_files` (the number of log files read) and `skills`, a list

@@ -9,6 +9,8 @@ from bench import clock
 SKILLS_SCHEMA = "sdd-bench/skills@1"
 COMMAND_RE = re.compile(r"<command-name>([^<>\s]+)</command-name>")
 FLAT_PREFIXES = ("sdd-", "game-art-", "render-")
+# Skills renamed without a prefix change: the logged name of the former skill counts for the new one.
+RENAMED = {"render-init": "game-art-init"}
 _FRACTION = re.compile(r"(?<=:\d\d)\.\d+")
 
 
@@ -20,6 +22,9 @@ def skill_names(folder):
 def match(logged, names):
     """The skill a logged name means, or None."""
     name = logged.removeprefix("/").rpartition(":")[2]
+    if name in names:
+        return name
+    name = RENAMED.get(name, name)
     if name in names:
         return name
     for prefix in FLAT_PREFIXES:
