@@ -1020,7 +1020,7 @@ class SkillTests(unittest.TestCase):
 
     def test_the_director_skill_covers_its_steps(self):
         text = skill_text("director")
-        self.assert_says(text, "ART_DIRECTION.md", "docs/art/assets.md", "one finished asset of each kind",
+        self.assert_says(text, "ART.md", "docs/art/assets.md", "one finished asset of each kind",
                          "stop", "`planned`", "`concept`", "`built`", "`checked`", "`approved`", "VR version",
                          "/game-art:model-3d", "/game-art:draw-2d", "/game-art:dcg", "art director", "final approval", "scale", "camera", "budget", "skeleton",
                          "naming", "palette", "defaults", "doctor")
@@ -1190,13 +1190,13 @@ UNWANTED = "bib" + "le"
 
 
 def art_direction_skeleton():
-    """The markdown block the director skill gives for ART_DIRECTION.md."""
-    after = skill_text("director").split("`ART_DIRECTION.md`:")[1]
+    """The markdown block the director skill gives for ART.md."""
+    after = skill_text("director").split("`ART.md`:")[1]
     return re.search(r"(?ms)^```markdown\n(.*?)^```", after).group(1)
 
 
 class ArtDirectionTests(unittest.TestCase):
-    """ART_DIRECTION.md holds the world, DESIGN.md holds the screens; one home per fact."""
+    """ART.md holds the world, DESIGN.md holds the screens; one home per fact."""
 
     def section(self, title):
         return " ".join(art_direction_skeleton().split(f"\n## {title}\n")[1].split("\n## ")[0].split())
@@ -1228,14 +1228,14 @@ class ArtDirectionTests(unittest.TestCase):
         for phrase in ("drawn flat on the screen", "in the world and lit", "one home per fact"):
             with self.subTest(phrase):
                 self.assertEqual(plain.lower().count(phrase), 1)
-        for phrase in ("DESIGN.md", "ART_DIRECTION.md", "https://github.com/google-labs-code/design.md", "alpha",
+        for phrase in ("DESIGN.md", "ART.md", "https://github.com/google-labs-code/design.md", "alpha",
                        "exact in UI", "base colour", "running game"):
             with self.subTest(phrase):
                 self.assertIn(phrase, plain)
 
     def test_draw_2d_reads_design_md_for_ui_and_icons_else_the_art_direction(self):
         step = " ".join(section_of("draw-2d", "## Step 1", "## Step 2").split())
-        self.assertRegex(step, r"UI and icons[^.]*`DESIGN\.md`[^.]*when it exists[^.]*otherwise[^.]*ART_DIRECTION\.md")
+        self.assertRegex(step, r"UI and icons[^.]*`DESIGN\.md`[^.]*when it exists[^.]*otherwise[^.]*ART\.md")
 
     def test_the_director_knows_design_md_but_does_not_require_or_create_it(self):
         steps = " ".join(section_of("director", "## Step 1", "## Step 3").split())
