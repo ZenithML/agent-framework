@@ -1354,15 +1354,36 @@ class StopTests(ScriptCase):
             time.sleep(0.05)
         self.fail("the fake tool never started")
 
-    def stop(self, number, **env):
+    def launch(self, ignore=(), **env):
+        """Start studio on the fake tool; `ignore` lists the signals it starts with ignored, as nohup does."""
+        def ignore_signals():
+            for number in ignore:
+                signal.signal(number, signal.SIG_IGN)
         process = subprocess.Popen([sys.executable, str(SCRIPT), "pixel", "--grid", "p.txt", "--out-dir", "o"],
                                    env=dict(self.env, FAKE_MARK=str(self.mark), **env), cwd=str(self.tmp),
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   text=True)
+                                   text=True, preexec_fn=ignore_signals)
         tool, child = self.tool_pids()
+        return process, tool, child
+
+    def stop(self, number, **env):
+        process, tool, child = self.launch(**env)
         process.send_signal(number)
         _, err = process.communicate(timeout=60)
         return process.returncode, tool, child, err
+
+    def assert_stays_ignored(self, number):
+        """A signal studio was started with ignored does not stop the tool; SIGTERM still does."""
+        process, tool, child = self.launch(ignore=(number,))
+        try:
+            process.send_signal(number)
+            time.sleep(1)
+            self.assertIsNone(process.poll(), f"studio stopped on signal {number}, which it started with ignored")
+            self.assertTrue(alive(tool), "the tool stopped on a signal studio should ignore")
+        finally:
+            process.send_signal(signal.SIGTERM)
+            process.communicate(timeout=60)
+        self.assert_gone(tool, child)
 
     def assert_gone(self, *pids):
         for pid in pids:
@@ -1388,6 +1409,48 @@ class StopTests(ScriptCase):
         code, tool, child, err = self.stop(signal.SIGTERM, FAKE_IGNORE_TERM="1")
         self.assertEqual(code, 143, err)
         self.assert_gone(tool, child)
+
+    def test_sighup_stops_the_tool_and_its_children_and_exits_129(self):
+        # The children have a session of their own, so a closed terminal reaches only studio: it must stop them.
+        code, tool, child, err = self.stop(signal.SIGHUP)
+        self.assertEqual(code, 129, err)
+        self.assertNotIn("Traceback", err)
+        self.assert_gone(tool, child)
+
+    def test_sighup_left_ignored_at_start_does_not_stop_the_tool(self):
+        self.assert_stays_ignored(signal.SIGHUP)
+
+    def test_ctrl_c_left_ignored_at_start_does_not_stop_the_tool(self):
+        self.assert_stays_ignored(signal.SIGINT)
+
+
+class GroupSignalTests(unittest.TestCase):
+    """On macOS killpg answers EPERM for a group that holds only zombies: that group is gone, not an error."""
+
+    def setUp(self):
+        self.studio = load_studio()
+
+    def test_group_alive_treats_permission_denied_as_gone(self):
+        denied = PermissionError(1, "Operation not permitted")
+        with mock.patch.object(self.studio.os, "killpg", side_effect=denied):
+            self.assertFalse(self.studio.group_alive(4242))
+
+    def test_send_to_group_ignores_permission_denied(self):
+        denied = PermissionError(1, "Operation not permitted")
+        with mock.patch.object(self.studio.os, "killpg", side_effect=denied) as killpg:
+            self.studio.send_to_group(4242, signal.SIGTERM)
+        killpg.assert_called_once_with(4242, signal.SIGTERM)
+
+    def test_probe_treats_permission_denied_on_timeout_as_no_answer(self):
+        real_killpg = os.killpg
+
+        def denied(group, number):
+            real_killpg(group, number)  # really kill the probe, so that no process is left behind
+            raise PermissionError(1, "Operation not permitted")
+
+        with mock.patch.object(self.studio.os, "killpg", side_effect=denied):
+            answer = self.studio.probe([sys.executable, "-c", "import time; time.sleep(60)"], 0.5)
+        self.assertIsNone(answer)
 
 
 class WithoutBlenderTests(unittest.TestCase):
