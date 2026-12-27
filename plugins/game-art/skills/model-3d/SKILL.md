@@ -11,7 +11,7 @@ evidence. Open one pinned `blender-skills` skill where it adds a tool. Rules and
 
 ## Step 1: Inputs
 
-1. Read `ART_DIRECTION.md` (scale, camera, budgets, skeleton, naming) and the asset's row in
+1. Read `ART.md` (scale, camera, budgets, skeleton, naming) and the asset's row in
    `docs/art/assets.md`. Without that file, ask for platform (PC, VR), real size and budget.
 2. Have a concept image in `art/<Name>/ref/`. If there is none, make one with `/game-art:draw-2d`
    (front and side view, plain background) and get the user's yes. Status `concept`. Without `agy`

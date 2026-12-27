@@ -1,11 +1,11 @@
 # Game art — Standard
 
 The rules behind `/game-art:director`, `/game-art:model-3d` and `/game-art:draw-2d`. A game's own art direction
-(`ART_DIRECTION.md`, at the repository root) holds its choices and wins where it is stricter.
+(`ART.md`, at the repository root) holds its choices and wins where it is stricter.
 
 ## Where a fact lives
 
-Drawn flat on the screen -> `DESIGN.md`; in the world and lit -> `ART_DIRECTION.md`; one home per fact.
+Drawn flat on the screen -> `DESIGN.md`; in the world and lit -> `ART.md`; one home per fact.
 
 - `DESIGN.md`, optional, at the repository root, defines screens: UI colours, type, spacing,
   components, icons, contrast. It is Google's open format, YAML design tokens (colors, typography,

@@ -15,7 +15,7 @@ Run every command from the project root.
 
 ## Step 1: Look before asking
 
-If `ART_DIRECTION.md` and `docs/art/assets.md` exist, read them and go to step 4. Do not
+If `ART.md` and `docs/art/assets.md` exist, read them and go to step 4. Do not
 rewrite them. A `DESIGN.md` at the repository root, when there is one, defines the screens: read it,
 and take UI values from it. It is not required, and you do not create it unless the user asks.
 Otherwise check the machine:
@@ -41,7 +41,7 @@ rooms), and where the game loads assets from (default `assets/`).
 
 Write both files before making any asset.
 
-`ART_DIRECTION.md`:
+`ART.md`:
 
 ```markdown
 # Art direction: <game>

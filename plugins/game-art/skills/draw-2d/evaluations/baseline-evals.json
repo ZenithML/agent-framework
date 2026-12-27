@@ -8,7 +8,7 @@
       "id": "draw-2d-001-happy-path",
       "query": "Use the draw-2d skill to make a 16x16 sword sprite with transparency.",
       "expected_behavior": [
-        "Takes the brief from ART_DIRECTION.md, or from DESIGN.md for UI and icons when that file exists",
+        "Takes the brief from ART.md, or from DESIGN.md for UI and icons when that file exists",
         "Writes a short style brief, then a grid with PALETTE, FRAME and END lines",
         "Runs game_art.py pixel --grid, reads the preview, then game_art.py check --expect-size 16x16 --require-alpha on the frame",
         "Looks at it in the real screen and adds a row to ASSETS.md with file, source, tool and commit, prompt or grid and licence"
