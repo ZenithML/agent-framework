@@ -408,7 +408,7 @@ def link_dependencies(root, tree, folders):
     for folder in {up for f in folders for up in detect.parents(f)}:
         for name in ("node_modules", ".venv", "venv"):
             source, link = root / folder / name, tree / folder / name
-            if source.is_dir() and link.parent.is_dir() and not link.exists():
+            if source.is_dir() and link.parent.is_dir() and not os.path.lexists(link):
                 link.symlink_to(source.resolve(), target_is_directory=True)
                 links.append(link)
     return links
@@ -435,7 +435,10 @@ def new_problems(command, code, out, base, root, timeout):
             return None
         finally:
             for link in links:
-                link.unlink()
+                try:
+                    link.unlink()
+                except OSError:
+                    pass  # the linter removed it or put a real folder there
             detect.git("worktree", "remove", "--force", str(tree), cwd=root)
     if before_code != code:
         return None

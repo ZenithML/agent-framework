@@ -265,14 +265,50 @@ class LintTests(LintCase):
     def test_installed_packages_are_there_on_the_base_and_stay(self):
         self.write(".gitignore", ".review/\nnode_modules/\n")
         self.write("node_modules/dep.py", "print('a.txt: old problem')\nraise SystemExit(1)\n")
-        self.write("package.json", json.dumps({"scripts": {"lint": f"{sys.executable} node_modules/dep.py"}}))
+        self.write("Makefile", f"lint:\n\t@{sys.executable} node_modules/dep.py\n")
         self.write("a.txt", "1")
         self.commit()
         self.git("checkout", "-q", "-b", "feat")
         self.write("a.txt", "2")
         code, out = self.lint()
         self.assertEqual(code, 0, out)
+        self.assertIn("nothing new", out)
         self.assertTrue((self.dir / "node_modules/dep.py").exists())
+
+    def old_problem_from_a_package(self, before=""):
+        """A linter that lives in node_modules and prints a problem that main has too."""
+        self.write("node_modules/dep.py", f"{before}print('a.txt: old problem')\nraise SystemExit(1)\n")
+        self.write("Makefile", f"lint:\n\t@{sys.executable} node_modules/dep.py\n")
+
+    def test_a_linter_that_changes_the_package_link_does_not_break_the_run(self):
+        for change in ("", "    os.mkdir('node_modules')\n"):
+            with self.subTest(change=change):
+                self.setUp()
+                self.write(".gitignore", ".review/\nnode_modules\n")
+                self.old_problem_from_a_package(
+                    "import os\nif os.path.islink('node_modules'):\n    os.unlink('node_modules')\n" + change)
+                self.write("a.txt", "1")
+                self.commit()
+                self.git("checkout", "-q", "-b", "feat")
+                self.write("a.txt", "2")
+                code, out = self.lint()
+                self.assertEqual(code, 0, out)
+                self.assertIn("nothing new", out)
+
+    def test_a_dead_link_on_the_base_is_left_alone(self):
+        (self.dir / ".venv").symlink_to("/nowhere")
+        self.old_problem_from_a_package()
+        self.write("a.txt", "1")
+        self.git("add", "-f", ".venv", "Makefile", "a.txt", ".gitignore")
+        self.git("commit", "-q", "-m", "x")
+        self.git("checkout", "-q", "-b", "feat")
+        self.git("rm", "-q", ".venv")
+        self.write(".venv/x", "")
+        self.write(".gitignore", ".review/\nnode_modules\n.venv\n")
+        self.write("a.txt", "2")
+        code, out = self.lint()
+        self.assertEqual(code, 0, out)
+        self.assertIn("nothing new", out)
 
 
 class SnapshotTests(LintCase):

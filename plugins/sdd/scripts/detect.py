@@ -399,12 +399,17 @@ def count_lines(path):
     try:
         if path.is_symlink():
             return 1
-        data = path.read_bytes()
+        with path.open("rb") as f:
+            chunk = f.read(8000)
+            if b"\0" in chunk:
+                return 0
+            lines, last = 0, b"\n"
+            while chunk:
+                lines, last = lines + chunk.count(b"\n"), chunk[-1:]
+                chunk = f.read(1 << 20)
+            return lines + (last != b"\n")
     except OSError:
         return 0
-    if b"\0" in data[:8000]:
-        return 0
-    return data.count(b"\n") + (bool(data) and not data.endswith(b"\n"))
 
 
 def changed(base, root):
