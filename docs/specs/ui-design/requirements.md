@@ -1,6 +1,6 @@
 # ui-design: one DESIGN.md that every screen follows — Requirements
 
-**Status:** Review
+**Status:** Approved
 **Last Updated:** 2026-12-27
 
 ## Problem Statement
