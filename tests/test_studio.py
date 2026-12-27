@@ -398,6 +398,20 @@ class PassThroughTests(ScriptCase):
         self.assertEqual(self.run_studio("nonsense").returncode, 2)
 
 
+class ChildEnvTests(unittest.TestCase):
+    def test_provider_keys_are_cleared_whatever_the_case(self):
+        studio = load_studio()
+        cleared = ("REPLICATE_API_TOKEN", "replicate_api_token", "Replicate_Api_Token", "OPENAI_API_KEY",
+                   "openai_api_key", "HF_API_KEY_SECRET", "ANTHROPIC_AUTH_TOKEN", "anthropic_auth_token",
+                   "sprite_gen_provider", "claude_code_use_bedrock", "aws_bearer_token_bedrock", "agy_adc_auth")
+        kept = ("CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN", "UNRELATED", "PATH")
+        environ = {name: "value" for name in cleared + kept}
+        with mock.patch.dict(os.environ, environ, clear=True):
+            env = studio.child_env()
+        self.assertEqual([name for name in cleared if name in env], [])
+        self.assertEqual(sorted(name for name in kept if name in env), sorted(kept))
+
+
 class NoPaidRouteTests(ScriptCase):
     SECRETS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "HF_API_KEY_ID",
                "HF_API_KEY_SECRET", "ANTHROPIC_AUTH_TOKEN", "SPRITE_GEN_PROVIDER", "SPRITE_GEN_LOGINS",
