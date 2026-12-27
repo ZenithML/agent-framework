@@ -88,6 +88,14 @@ class SkillUseTests(SkillUseCase):
         self.assertEqual(counts["code-map"], (2, 2))
         self.assertEqual(counts["review-diff"], (2, 1))
 
+    def test_the_former_render_init_counts_for_game_art_init(self):
+        (self.skills / "game-art-init").mkdir()
+        (self.skills / "game-art-init" / "SKILL.md").write_text("x", encoding="utf-8")
+        self.log("a.jsonl", [typed("/render-init"), call("render:render-init"),
+                             call("/game-art-init"), typed("/render:render-init", session="s3")])
+        counts, _ = self.counts()
+        self.assertEqual(counts["game-art-init"], (4, 3))
+
     def test_bad_lines_and_quoted_text_are_ignored(self):
         quoted = {"type": "user", "timestamp": "2026-03-20T10:00:00Z", "sessionId": "s1",
                   "message": {"content": [{"type": "tool_result",
