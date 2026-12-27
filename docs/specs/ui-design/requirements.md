@@ -95,7 +95,7 @@ Outside a git work tree it walks the folder with the same endings and skips. Whe
 **When** the shoot command runs
 **Then** it writes one full-page PNG per page, width (1440 and 390) and colour scheme (light and dark), and `report.json`, to the
 folder given with `--out` (default: a new temporary folder, printed). The report has, per picture: console errors, HTTP status,
-sideways overflow, and, at phone width, tap targets under 24 by 24 px. It exits 1 when a page did not load or answered 400 or more, 0 otherwise.
+sideways overflow, a `cut` mark when the page is taller than 10,000 px and the picture stops there, and, at phone width, tap targets under 24 by 24 px. It exits 1 when a page did not load or answered 400 or more, 0 otherwise.
 
 **Given** an app that picks its theme by a class, attribute or stored setting
 **When** the shoot command runs with only the browser's colour scheme
