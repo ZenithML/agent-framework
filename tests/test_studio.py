@@ -750,7 +750,7 @@ class GlbTests(ScriptCase):
         for node, name in zip(doc["nodes"], ["Sword_LOD1", "Sword_LOD2", "COL_Sword_LOD0", "Guard"]):
             node["name"] = name
         doc["scenes"] = [{"nodes": [0, 1, 2, 3]}]
-        self.assertEqual(self.glb(doc)[1]["triangles"], 2 + 8)
+        self.assertEqual(self.glb(doc)[1]["triangles"], 1 + 8)
 
     def test_a_blender_copy_suffix_is_ignored_in_names(self):
         doc = model(1, 2, 4, 8, 16, 32)
