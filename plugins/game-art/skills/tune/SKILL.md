@@ -9,7 +9,7 @@ dark in chapter 3`, `/game-art:tune ink is too heavy at distance`
 A perceptual value is settled by looking, not by reasoning. This is the loop for
 doing that without burning a turn per guess.
 
-> **Configuration.** Same keys as `/game-art:frames`. The theme is the project's
+> **Configuration.** Same settings as `/game-art:frames`. The theme is the project's
 > configuration layer — conventionally `src/theme/theme.*`.
 
 ---

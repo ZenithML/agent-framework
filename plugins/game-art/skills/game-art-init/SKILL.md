@@ -77,7 +77,10 @@ exit, and put it back.
 
 - A one-command driver (`shoot` or equivalent) that runs the whole set headless
   and exits non-zero on a breach.
-- The `render.*` keys in `.claude/sdd/config.json`.
+- A `## Screenshots` section in `docs/standards/art-direction/design.md`, only for what
+  differs from the defaults: dev command, shoot command, frame list, theme file and
+  pictures folder (defaults: the `dev` and `shoot` scripts, `src/theme/frames.*`,
+  `src/theme/theme.*`, `.shots`).
 - A traps table in the project's standard, empty but present.
 - The look statement: the target, and a **reference** if one exists. "Make it
   look better" is not actionable; "like *this*" is.

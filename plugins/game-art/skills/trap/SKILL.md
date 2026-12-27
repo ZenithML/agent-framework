@@ -60,4 +60,3 @@ rows worth upstreaming into
 - **Do not delete rows** when the underlying bug is fixed. The row is the record
   that the trap exists at all; the fix is what stops it firing.
 - **A standard with no traps table is a standard nobody has debugged against.**
-  `/sdd:lint-harness` should flag it.

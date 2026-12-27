@@ -56,10 +56,6 @@
         "verify": {
           "type": "string",
           "description": "<VERIFY_CMD> \u2014 run the change end to end: an e2e suite or a smoke script. evidence.py records it as the 'verify' check and create-pr runs it before push. e.g. 'npm run e2e', 'make smoke'."
-        },
-        "shoot": {
-          "type": "string",
-          "description": "<SHOOT_CMD> \u2014 run the named observation set headless and exit non-zero on a budget breach. e.g. 'npm run shoot'. Read by the game-art plugin's skills (formerly render)."
         }
       },
       "additionalProperties": false
@@ -219,33 +215,6 @@
           "type": "string",
           "default": ".claude/verify/feature-map.md",
           "description": "Feature map read by the qa-engineer to find features to explore. Repo-relative path."
-        }
-      },
-      "additionalProperties": false
-    },
-    "render": {
-      "type": "object",
-      "description": "Perceptual-verification layout, read by the game-art plugin (formerly render). Omit entirely for projects with no visual output.",
-      "properties": {
-        "framesPath": {
-          "type": "string",
-          "default": "src/theme/frames.ts",
-          "description": "The named observation set \u2014 one entry per frame, each with a required intent."
-        },
-        "themePath": {
-          "type": "string",
-          "default": "src/theme/theme.ts",
-          "description": "The configuration layer: the only file allowed to contain colour literals."
-        },
-        "shotsDir": {
-          "type": "string",
-          "default": ".shots",
-          "description": "Where captures land. Gitignore the images; commit the index."
-        },
-        "standard": {
-          "type": "string",
-          "default": "docs/standards/art-direction/design.md",
-          "description": "The look contract and its traps table."
         }
       },
       "additionalProperties": false

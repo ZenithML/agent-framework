@@ -78,7 +78,7 @@
    `render-init` -> `game-art-init`), so the existing migration moves them. `--status` finds an install under either
    prefix and models the move: a manifest file under a former name whose new file is missing is listed under `would rename`,
    and as a conflict when it was edited; it is not listed as added, removed or kept. The markdown rewrite and the installer's messages say `game-art`. `scripts/dev.sh` takes both flags.
-5. **Docs**: README, `docs/plugins.md`, `docs/installation.md`, `docs/INDEX.md`, the `render` key descriptions in
+5. **Docs**: README, `docs/plugins.md`, `docs/installation.md`, `docs/INDEX.md`, the art settings leave
    `config.schema.json`. sdd goes to 0.36.0 because the installer and schema text ship with its release.
 
 ### Data Model
@@ -107,7 +107,7 @@ look at it in the running screen -> `ASSETS.md`
 | 3 | Painted route | several providers; Antigravity only | Antigravity only | the user's choice; one quota and one set of terms to explain |
 | 4 | Pixel art inside a session | always a nested `claude` run; the session writes the grid | the session writes the grid, nested run optional | no second sign-in, works in any agent, upstream still checks the grid |
 | 5 | Keep keys away from upstream | trust upstream's order; clear the environment | clear variables and refuse options | upstream falls back to a paid key when a login is missing |
-| 6 | `render` config key | rename; keep | keep | renaming breaks existing configs |
+| 6 | `render` and `commands.shoot` in the sdd config | rename; keep; remove | remove; the look standard's `## Screenshots` section holds what differs from the defaults | the two plugins stay separate; no known project sets them, and the sdd scripts ignore a leftover key |
 | 7 | Retry on a used-up quota | wait and retry; stop | stop and say so | the reset can be a day away and retries can use the quota |
 
 Cleared variables, matched case-insensitively: names ending in `_API_KEY`, `_API_KEY_ID`, `_API_KEY_SECRET`, `_API_TOKEN` or `_AUTH_TOKEN`, names starting with
@@ -174,7 +174,7 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 - **Scenario:** upstream skills at one commit — Given a known name When `upstream` runs twice Then it prints the same folder at the pinned commit and fetches once
 - **Scenario:** an unknown upstream name — Given a name not in the list When `upstream` runs Then it exits 2 and lists the known names
 - **Scenario:** an existing game-art file wins — Given both `render-frames` and `game-art-frames` When re-installed Then an unedited old file is removed and an edited one stays with a warning
-- **Scenario:** the config key stays — Given a config with a `render` section When checked against the schema Then it is valid
+- **Scenario:** the sdd config holds no art settings — Given the schema and the example configs When read Then none has `render` or `commands.shoot`, and no game-art file names the sdd config or skills
 - **Scenario:** an upstream fetch that fails leaves nothing — Given git fails When `upstream` runs Then it exits 1 and the folder does not exist
 - **Scenario:** two fetches agree — Given two runs at once When both end Then both print the same complete folder
 - **Scenario:** blend uses Blender first — Given Blender is or is not installed When `blend` runs Then it says which one runs the script and returns its exit code

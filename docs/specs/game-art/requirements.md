@@ -31,7 +31,6 @@ checking half. Good open-source tools for the missing parts exist and need no ex
 - Engine import (Godot, Unity, Unreal). Assets are plain GLB; engine steps can come later.
 - Bundling image-to-3D models. The standard names one that a user with a 24 GB NVIDIA GPU can run, and says which licence excludes the EU.
 - Replacing `dcg`: it stays for small three.js models and sound made without Blender.
-- Renaming the `render` key in `.claude/sdd/config.json` (a breaking schema change).
 - Moving `zenith-agent-platform` to the new name; it pins an older release and is not affected.
 
 ## User Stories & Acceptance Criteria
@@ -95,7 +94,7 @@ file is removed, and an edited one stays with a warning.
 
 **Given** a flat install under either name
 **When** the installer runs with `--status`
-**Then** it says that the game-art plugin is included and lists what a re-run would change. The `render` key in `.claude/sdd/config.json` is read as before.
+**Then** it says that the game-art plugin is included and lists what a re-run would change. The art settings (`render`, `commands.shoot`) are no longer part of `.claude/sdd/config.json`: the screenshot skills read a `## Screenshots` section in the look standard, or use their defaults.
 
 ### Story 8: credit
 **Given** the plugin's standards

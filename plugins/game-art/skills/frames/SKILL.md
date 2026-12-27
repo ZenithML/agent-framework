@@ -9,11 +9,11 @@ Re-observe the named set before and after any change to a perceptual domain, and
 **look at every result**. A green budget table means the costs held, not that
 the output is right.
 
-> **Configuration.** Resolve `<DEV_CMD>` and `<SHOOT_CMD>` from
-> `.claude/sdd/config.json` (`commands.dev`, `commands.shoot`). If absent,
-> read `package.json` scripts — conventionally `dev` and `shoot`. The project's
-> observation set lives where its `render.framesPath` config says, defaulting to
-> `src/theme/frames.*`; its look contract is `docs/standards/art-direction/design.md`.
+> **Configuration.** The project's look contract is
+> `docs/standards/art-direction/design.md`. Its `## Screenshots` section, when there
+> is one, names the `<DEV_CMD>`, the `<SHOOT_CMD>`, the frame list, the theme file and
+> `<shots-dir>`. For anything it does not name, use the defaults: the `dev` and `shoot`
+> scripts in `package.json`, `src/theme/frames.*`, `src/theme/theme.*` and `.shots`.
 
 ---
 
