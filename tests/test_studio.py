@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -1084,6 +1085,38 @@ class ShellBlockTests(unittest.TestCase):
             self.assertTrue(values[4])
 
 
+class EnvFileWithoutFetchTests(unittest.TestCase):
+    """art/build/env.sh is written even when an upstream set cannot be fetched (offline)."""
+
+    def test_the_env_file_is_written_and_empty_where_a_set_is_missing(self):
+        cases = {"both fetched": (), "game skills missing": ("blender-game-skills",),
+                 "skills missing": ("blender-skills",), "both missing": ("blender-game-skills", "blender-skills")}
+        for label, failing in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as folder:
+                fake = Path(folder) / "python3"
+                fake.write_text("#!/bin/sh\n" + "".join(f'[ "$3" = {name} ] && exit 1\n' for name in failing)
+                                + 'echo "/cache dir/$3/skills"\nexit 0\n', encoding="utf-8")
+                fake.chmod(0o755)
+                env = {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}", "CLAUDE_PLUGIN_ROOT": "/plugin"}
+                script = env_file_block() + (f"unset S I3D RUN BS VIEWS\n. {ENV_FILE}\n"
+                                             'printf "%s\\n" "S=$S" "I3D=${I3D-}" "RUN=${RUN-}" "BS=${BS-}" '
+                                             '"VIEWS=$VIEWS"\n')
+                run = subprocess.run(["bash", "-eu", "-c", script], cwd=folder, env=env, capture_output=True,
+                                     text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertTrue((Path(folder) / ENV_FILE).is_file())
+                skills = "/cache dir/blender-skills/skills"
+                game = "/cache dir/blender-game-skills/skills"
+                has_game = "blender-game-skills" not in failing
+                has_skills = "blender-skills" not in failing
+                self.assertEqual(run.stdout.splitlines()[-5:], [
+                    "S=/plugin/skills/workshop/scripts/studio.py",
+                    f"I3D={game + '/blender-image-to-3d' if has_game else ''}",
+                    f"RUN={skills + '/blender-core/scripts/run_in_blender.py' if has_skills else ''}",
+                    f"BS={skills if has_skills else ''}",
+                    "VIEWS=/plugin/skills/model/scripts/render_views.py"])
+
+
 class ModelCommandTests(unittest.TestCase):
     """The model skill's commands against what the pinned upstream scripts do."""
 
@@ -1245,6 +1278,115 @@ class RenderViewsTests(unittest.TestCase):
                     self.assertIn(name, run.stderr)
                     self.assertNotIn("Traceback", run.stderr)
                     self.assertFalse((Path(folder) / "out").exists())
+
+
+def section_of(name, start, end):
+    """The words of one part of a skill, from `start` up to `end` (whitespace collapsed)."""
+    return " ".join(skill_text(name).split(start, 1)[1].split(end, 1)[0].split())
+
+
+class NoPaintedConceptTests(unittest.TestCase):
+    """Without agy there is no painted concept: a written brief or the user's own picture stands in."""
+
+    def test_model_step_one_takes_a_brief_or_a_picture_without_agy(self):
+        step = section_of("model", "## Step 1", "## Step 2")
+        for phrase in ("art/<Name>/ref/brief.md", "silhouette", "parts", "sizes", "materials", "colours",
+                       "reference picture", "agy", "yes"):
+            self.assertIn(phrase, step)
+
+    def test_workshop_step_four_takes_the_brief_or_a_picture_without_agy(self):
+        step = section_of("workshop", "## Step 4", "## Step 5")
+        for phrase in ("art/<Name>/ref/brief.md", "silhouette", "reference picture", "agy", "yes"):
+            self.assertIn(phrase, step)
+
+    def test_the_vr_version_looks_at_hard_surface_edges_after_a_reduction(self):
+        step = section_of("model", "**VR version.**", "```python")
+        sentences = re.split(r"(?<=\.) ", step)
+        self.assertTrue(any("hard-surface" in s and "tear" in s and "by hand" in s for s in sentences), step)
+
+
+def alive(pid):
+    """True for a process that runs, or is stopped; a zombie that has exited does not count."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+# A long-running upstream tool that starts a child of its own and writes both pids to FAKE_MARK.
+LONG = """
+import os, signal, subprocess, sys, time
+if os.environ.get("FAKE_IGNORE_TERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+with open(os.environ["FAKE_MARK"], "w") as mark:
+    mark.write(f"{os.getpid()} {child.pid}\\n")
+time.sleep(600)
+"""
+
+
+class StopTests(ScriptCase):
+    """SIGTERM and Ctrl-C stop the upstream tool studio started, and the tool's children, then exit 143 or 130."""
+
+    def setUp(self):
+        super().setUp()
+        self.mark = self.tmp / "mark.txt"
+        path = self.bin / "uvx"
+        path.write_text(f"#!{sys.executable}\n{LONG}", encoding="utf-8")
+        path.chmod(0o755)
+        self.addCleanup(self.kill_leftovers)
+
+    def kill_leftovers(self):
+        if self.mark.exists():
+            for pid in self.mark.read_text(encoding="utf-8").split():
+                with contextlib.suppress(OSError):
+                    os.kill(int(pid), signal.SIGKILL)
+
+    def tool_pids(self):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if self.mark.exists() and self.mark.read_text(encoding="utf-8").endswith("\n"):
+                return [int(pid) for pid in self.mark.read_text(encoding="utf-8").split()]
+            time.sleep(0.05)
+        self.fail("the fake tool never started")
+
+    def stop(self, number, **env):
+        process = subprocess.Popen([sys.executable, str(SCRIPT), "pixel", "--grid", "p.txt", "--out-dir", "o"],
+                                   env=dict(self.env, FAKE_MARK=str(self.mark), **env), cwd=str(self.tmp),
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True)
+        tool, child = self.tool_pids()
+        process.send_signal(number)
+        _, err = process.communicate(timeout=60)
+        return process.returncode, tool, child, err
+
+    def assert_gone(self, *pids):
+        for pid in pids:
+            deadline = time.monotonic() + 5
+            while alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertFalse(alive(pid), f"process {pid} is still running")
+
+    def test_sigterm_stops_the_tool_and_its_children_and_exits_143(self):
+        code, tool, child, err = self.stop(signal.SIGTERM)
+        self.assertEqual(code, 143, err)
+        self.assertNotIn("Traceback", err)
+        self.assert_gone(tool, child)
+
+    def test_ctrl_c_stops_the_tool_and_its_children_and_exits_130(self):
+        code, tool, child, err = self.stop(signal.SIGINT)
+        self.assertEqual(code, 130, err)
+        self.assertNotIn("Traceback", err)
+        self.assert_gone(tool, child)
+
+    def test_a_tool_that_ignores_sigterm_is_killed_after_a_grace_period(self):
+        code, tool, child, err = self.stop(signal.SIGTERM, FAKE_IGNORE_TERM="1")
+        self.assertEqual(code, 143, err)
+        self.assert_gone(tool, child)
 
 
 class WithoutBlenderTests(unittest.TestCase):
