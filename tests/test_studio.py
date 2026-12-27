@@ -1213,11 +1213,11 @@ class WithoutBlenderTests(unittest.TestCase):
         self.assertIn('VIEWS="${CLAUDE_PLUGIN_ROOT}/skills/model/scripts/render_views.py"', body)
         self.assertIn('VIEWS="$VIEWS"', body)
 
-    def test_the_sample_script_saves_a_blend_file_with_a_low_collection(self):
+    def test_the_sample_script_saves_a_blend_file_for_the_vr_step(self):
         text = skill_text("model")
         step = text.split("## Step 4")[1].split("## Step 5")[0]
         self.assertIn("save_as_mainfile", step)
-        self.assertIn('collections.new("LOW")', step)
+        self.assertNotIn("LOW", step)
         self.assertIn('"$PWD/art/WP_Sword/WP_Sword.blend"', step)
         self.assertNotIn("Renders need Blender", text)
         self.assertIn('blend "$VIEWS" -- assets/WP_Sword.glb', step)
@@ -1227,8 +1227,30 @@ class WithoutBlenderTests(unittest.TestCase):
                   if "vr_version.py" in block and "art/WP_Sword/WP_Sword.blend" in block]
         self.assertEqual(len(blocks), 1)
         self.assertNotIn("BLENDER_BIN", blocks[0])
-        for phrase in ('blend "$I3D"/scripts/export_delivery.py', 'blend "$VIEWS" -- assets/WP_Sword_VR.glb'):
+        self.assertNotIn("export_delivery.py", blocks[0])
+        for phrase in ('"$PWD/assets/WP_Sword_VR.glb"', 'blend "$VIEWS" -- assets/WP_Sword_VR.glb'):
             self.assertIn(phrase, blocks[0])
+
+    def test_no_upstream_script_is_given_to_blend(self):
+        lines = [line for block in bash_blocks("model") for line in block.replace("\\\n", " ").splitlines()]
+        via_blend = [line for line in lines if re.search(r'"\$S" blend ', line)]
+        self.assertTrue(via_blend)
+        for line in via_blend:
+            with self.subTest(line):
+                for upstream in ("$I3D", "$BS", "$RUN", "$BGS", "export_delivery", "roundtrip", "init_master"):
+                    self.assertNotIn(upstream, line)
+
+    def test_the_skill_says_upstream_scripts_need_an_installed_blender(self):
+        plain = " ".join(skill_text("model").split())
+        self.assertIn("upstream scripts need an installed Blender", plain)
+
+    def test_the_bpy_exporter_writes_the_glb_with_animations_and_visible_objects(self):
+        text = skill_text("model")
+        step = text.split("## Step 5")[1].split("**Look.**")[0]
+        self.assertIn("export_scene.gltf", step)
+        self.assertIn("export_animations=True", step)
+        self.assertIn("use_visible=True", step)
+        self.assertNotIn("LOW", step)
 
     def test_the_workshop_marks_blocked_rows_and_goes_on(self):
         plain = " ".join(skill_text("workshop").split())
