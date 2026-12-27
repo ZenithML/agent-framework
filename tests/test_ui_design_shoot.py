@@ -381,6 +381,7 @@ class PictureTest(Folder):
                 self.assertEqual(len(list((self.tmp / name).glob("*.png"))), 1)
 
     def test_an_interrupted_run_leaves_its_pictures_listed(self):
+        Handler.release.clear()  # an earlier test sets it, and then /hang answers at once
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
