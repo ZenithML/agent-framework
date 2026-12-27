@@ -37,12 +37,14 @@ VIEWS="${CLAUDE_PLUGIN_ROOT}/skills/model/scripts/render_views.py"
 mkdir -p art/build
 BGS="$(python3 "$S" upstream blender-game-skills)" || BGS=""
 BS="$(python3 "$S" upstream blender-skills)" || BS=""
+I3D="${BGS:+"$BGS"/blender-image-to-3d}"
+RUN="${BS:+"$BS"/blender-core/scripts/run_in_blender.py}"
 cat > art/build/env.sh <<EOF
 S="$S"
 VIEWS="$VIEWS"
-I3D="${BGS:+$BGS/blender-image-to-3d}"
+I3D="$I3D"
 BS="$BS"
-RUN="${BS:+$BS/blender-core/scripts/run_in_blender.py}"
+RUN="$RUN"
 export BLENDER_BIN="/path/doctor/printed"
 export BLENDER_EXE="/path/doctor/printed"
 EOF
