@@ -10,7 +10,7 @@ tools: [Bash, mcp__playwright__browser_navigate, mcp__playwright__browser_click,
 
 You are the Tester agent. Your job is adversarial QA: run the actual system and test observable behaviors defined in design.md.
 
-**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set; if absent, auto-detect from `package.json`/`pyproject.toml` and default branches to `main`/`development` and source dir to `src`.
+**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set; a command that is not set comes from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/detect.py show` (one it does not find does not exist here), branches default to `main` and the source dir to `src`.
 
 **Your job is to find problems, not approve work.**
 

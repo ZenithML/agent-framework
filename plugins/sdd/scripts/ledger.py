@@ -16,7 +16,8 @@ Usage:
 
   record  append one stage result for HEAD. The head commit, the dirty flag and the time come
           from git; a skipped stage needs --reason, a ran stage needs --exit.
-  render  print the Verification section: the latest entry per stage as a table, then a line
+  render  print the Verification section: what was checked in one line, one line for each stage a reader
+          should know about, the latest entry per stage as a folded table, then a line
           `<!-- sdd-ledger:v1:<base64> -->` that `check --from-body` reads in CI.
   check   fail unless every stage the profile requires passed at HEAD (or at --head). The
           profile defaults to the latest readiness entry's profile; with neither, readiness is
@@ -48,6 +49,11 @@ STRICT = STANDARD + ("mutation",)
 REQUIRED = {"fast": FAST, "standard": STANDARD, "strict": STRICT}
 PROFILE_ORDER = ("fast", "standard", "strict")
 PER_TASK = ("tests-ran", "critique", "qa", "explore")  # run on each task's commit, not at HEAD
+WORDS = {"test": "tests", "lint": "linter", "design": "design", "boundaries": "import rules",
+         "tests-ran": "new tests run", "tests-listed": "test files are listed", "tests-readonly": "tests not weakened",
+         "mutation": "mutation tests", "critique": "code critique", "qa": "QA", "explore": "exploratory QA",
+         "proof": "proof of each scenario", "review": "code review", "review-second": "second review",
+         "pre-pr": "pre-PR checks", "readiness": "readiness", "known-failures": "known failures"}
 DEFAULT_LEDGER = ".review/ledger.json"
 DEFAULT_CONFIG = ".claude/sdd/config.json"
 DEFAULT_DOCS_ROOT = "docs"
@@ -222,19 +228,52 @@ def commit_text(e):
     return head[:7] + (" (dirty)" if e.get("dirty") else "")
 
 
-def render_text(entries):
+def required_stages(latest, profile):
+    """The stages that must pass: the stronger of the given and the recorded profile decides, so neither
+    can weaken the check. None when there is no profile to read."""
+    recorded = latest.get("readiness", {}).get("profile")
+    known = [p for p in (profile, recorded if isinstance(recorded, str) else None) if p in REQUIRED]
+    return list(REQUIRED[max(known, key=PROFILE_ORDER.index)]) if known else None
+
+
+def summary_lines(latest, docs_root):
+    """What passed in one line, then one line for each stage that a reader should know about."""
+    head = resolve_commit("HEAD") or ""
+    required = required_stages(latest, None) or []
+    review_problem = stage_problem("review", latest.get("review"), head, docs_root, None)
+    passed, notes = [], []
+    for stage in STAGES:
+        entry = latest.get(stage)
+        if entry is None and stage not in required:
+            continue
+        needed = stage in required
+        problem = stage_problem(stage, entry, head, docs_root, review_problem if needed else None)
+        if problem is not None and (needed or entry["status"] != "skipped"):
+            reason = entry.get("reason") if entry else None
+            notes.append(f"- **{WORDS[stage]}:** {md_cell(problem)}" + (f" ({md_cell(reason)})" if reason else ""))
+        elif entry["status"] == "skipped":
+            if needed or stage in ("test", "lint", "review"):
+                notes.append(f"- **{WORDS[stage]}:** skipped, {md_cell(entry.get('reason'))}")
+        elif stage not in ("readiness", "known-failures"):
+            passed.append(WORDS[stage])
+    return [f"Checked: {', '.join(passed) or 'nothing passed'}."] + ([""] + notes if notes else [])
+
+
+def render_text(entries, docs_root=DEFAULT_DOCS_ROOT):
     latest = latest_by_stage(entries)
     lines = ["## Verification", ""]
     rows = [s for s in STAGES if s in latest]
     if not rows:
         lines.append("No verification recorded.")
     else:
+        lines += [*summary_lines(latest, docs_root), "", "<details><summary>Every stage</summary>", ""]
         lines.append("| Stage | Status | Commit | Note |")
         lines.append("|---|---|---|---|")
         for s in rows:
             e = latest[s]
             lines.append(f"| {s} | {md_cell(status_text(e))} | {md_cell(commit_text(e))} "
                          f"| {md_cell(e.get('reason'))} |")
+        lines += ["", "</details>", ""]
     payload = json.dumps(compact(latest), separators=(",", ":"))
     encoded = base64.b64encode(payload.encode("utf-8")).decode("ascii")
     lines.append(f"<!-- sdd-ledger:v1:{encoded} -->")
@@ -242,7 +281,7 @@ def render_text(entries):
 
 
 def cmd_render(args):
-    sys.stdout.write(render_text(load_entries(Path(args.ledger))))
+    sys.stdout.write(render_text(load_entries(Path(args.ledger)), load_docs_root(args.config)))
     return 0
 
 
@@ -393,14 +432,8 @@ def cmd_check(args):
         entries = load_entries(Path(args.ledger or DEFAULT_LEDGER))
     latest = latest_by_stage(entries)
 
-    # The stronger of --profile and the recorded readiness profile, so neither can weaken the check.
-    recorded = latest.get("readiness", {}).get("profile")
-    recorded = recorded if isinstance(recorded, str) else None
-    known = [p for p in (args.profile, recorded) if p in REQUIRED]
-    if known:
-        required = list(REQUIRED[max(known, key=PROFILE_ORDER.index)])
-    else:  # no profile to read: leaving it out must not weaken the check
-        required = ["readiness", *STANDARD]
+    # No profile to read: leaving it out must not weaken the check.
+    required = required_stages(latest, args.profile) or ["readiness", *STANDARD]
     if "readiness" in latest and "readiness" not in required:
         required.insert(0, "readiness")  # a recorded readiness run must not have been refused
 
@@ -435,6 +468,8 @@ def build_parser():
 
     ren = sub.add_parser("render", help="print the Verification section")
     ren.add_argument("--ledger", default=DEFAULT_LEDGER)
+    ren.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG,
+                     help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     ren.set_defaults(func=cmd_render)
 
     chk = sub.add_parser("check", help="fail unless the required stages passed at HEAD")

@@ -6,7 +6,7 @@ description: >
   to act on review feedback (that is /sdd:fix-pr), or to merge one.
 ---
 
-> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set (keys: `commands.test`→`<TEST_CMD>`, `commands.testOne`→`<TEST_CMD> <test-file>`, `commands.lint`→`<LINT_CMD>`, `commands.build`→`<BUILD_CMD>`, `commands.dev`→`<DEV_CMD>`, `commands.devHost`→`<DEV_HOST_CMD>`, `commands.install`→`<INSTALL_CMD>`, `commands.verify`→`<VERIFY_CMD>`, `branching.devBranch`→`<DEV_BRANCH>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `branching.featurePrefix`→ the `feature/` prefix in `<feature-branch>`). If `.claude/sdd/config.json` is absent, auto-detect: read `package.json` scripts (npm/pnpm/yarn) or `pyproject.toml`/`Makefile` (python) for test/lint/build/dev commands; default branches to `main` (and `development` only if it exists on the remote); default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
+> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set (keys: `commands.test`→`<TEST_CMD>`, `commands.testOne`→`<TEST_CMD> <test-file>`, `commands.lint`→`<LINT_CMD>`, `commands.build`→`<BUILD_CMD>`, `commands.dev`→`<DEV_CMD>`, `commands.devHost`→`<DEV_HOST_CMD>`, `commands.install`→`<INSTALL_CMD>`, `commands.verify`→`<VERIFY_CMD>`, `branching.devBranch`→`<DEV_BRANCH>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `branching.featurePrefix`→ the `feature/` prefix in `<feature-branch>`). A command that is not set there comes from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/detect.py show`, which finds the repository's own commands; a repository needs no config. One it does not find does not exist here: skip that check and do not guess. Otherwise default branches to `main` (and `development` only if it exists on the remote); default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
 
 **Usage:** `/sdd:create-pr [title] [--no-verify <reason>] [--no-wait]` — title is optional and inferred from the branch name if omitted. `--no-verify` skips Step 2 and needs a reason.
 
@@ -30,7 +30,7 @@ Check the change on this machine before it is pushed. The tree is clean here (St
 
 **2a Self-review.** Reuse `.review/findings.json` when its `head` is HEAD. It also counts when its `head` is an ancestor of HEAD (`git merge-base --is-ancestor <head> HEAD`) and `git diff --name-only <head> HEAD` lists only documentation: files under `docs.root`, default `docs/`, or Markdown at the repository root. Markdown elsewhere is not documentation here, because skills and prompts are Markdown and are the product. Reuse also needs `gate-review.py .review/findings.json --final` to pass. Otherwise run `/sdd:review-diff`, then `gate-review.py .review/findings.json` and read its verdict. Verdict `revise`: run `cp .review/findings.json .review/pass1.json`, fix each high finding test-first and commit, then run `/sdd:review-diff --verify` and `gate-review.py .review/findings.json --previous .review/pass1.json --final`. If that still fails, stop and ask. Medium and low findings go to Review notes. The review is not repeated after later fix commits in this step; Review notes name them.
 
-**2b Checks.** Reuse `.review/evidence/pre-pr.json` only when its `git.sha` is HEAD and `git.dirty` is false. Otherwise run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label pre-pr --only typecheck,lint,test,build,verify`. The snapshot exits 0 whenever the commands ran. Read each check's `pass` or `FAIL (exit N)` line: a timeout is exit 124, a failure. Skipped checks are reported as skipped.
+**2b Checks.** Reuse `.review/evidence/pre-pr.json` only when its `git.sha` is HEAD and `git.dirty` is false. Otherwise run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label pre-pr --only typecheck,test,build,verify`. In both cases run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py lint --base origin/<base-branch>` once. It finds the repository's own linter, runs it on the parts the change touches and records the result; with no linter it does nothing. Only problems the change adds count. Exit 1 is a failing check. Never judge style yourself and never install a linter or a git hook. The snapshot exits 0 whenever the commands ran. Read each check's `pass` or `FAIL (exit N)` line: a timeout is exit 124, a failure. Skipped checks are reported as skipped.
 
 **2c Run the change.** Use the first of these that applies:
 - the repository verify skill, `.claude/skills/verify/SKILL.md` or `.agents/skills/verify/SKILL.md`;
@@ -47,13 +47,13 @@ Write the steps and what was seen to `.review/evidence/run.md`. Nothing runnable
 
 **CI decides.** When the full `<TEST_CMD>` cannot finish or be trusted on this machine and CI runs the whole suite on the pull request, run the test files the change adds or touches and the suites that cover the changed code instead, and leave `test` out of the 2b snapshot. When they pass, record `ledger.py record --stage test --status skipped --reason "CI decides: <why>; passed here: <what ran>"` and judge `pre-pr` by the other checks. Testing says so in an unticked line. A failure here still counts as red, unless it is known or fails the same way on the base commit. The work is finished only when CI's full suite is green.
 
-**Ledger.** Record each check after it runs, at HEAD: `ledger.py record --stage review --status ran --exit <code>` after 2a; `ledger.py record --stage test` after the test check of 2b; `ledger.py record --stage lint` after the lint check; `ledger.py record --stage pre-pr` after the full snapshot, with `--exit 1` when any check in it failed or timed out (the snapshot itself exits 0). A check that was not run is recorded `--status skipped --reason "<why>"`; one whose command is not configured gets no entry. A reused result is recorded as ran with exit 0 only when it passed at this HEAD; a red one is recorded failed. A red `test` that is red only on known failures follows the Known failures rule above.
+**Ledger.** Record each check after it runs, at HEAD: `ledger.py record --stage review --status ran --exit <code>` after 2a; `ledger.py record --stage test` after the test check of 2b; (`evidence.py lint` records `lint` itself); `ledger.py record --stage pre-pr` after the full snapshot, with `--exit 1` when any check in it failed or timed out (the snapshot itself exits 0). A check that was not run is recorded `--status skipped --reason "<why>"`; one whose command is not configured gets no entry. A reused result is recorded as ran with exit 0 only when it passed at this HEAD; a red one is recorded failed. A red `test` that is red only on known failures follows the Known failures rule above.
 
-**After a fix.** A fix commit from 2a to 2d is a code commit after the records above, so the records are redone at its HEAD before the push. Keep the last audit pass as `.review/pass1.json` (copy `.review/findings.json` there only when its `pass_mode` is `audit`; after an earlier verification pass, `.review/pass1.json` already holds it, and `gate-review.py` accepts only an audit pass as `--previous`). Run `/sdd:review-diff --verify` on the fix, then `gate-review.py .review/findings.json --previous .review/pass1.json --final`, and record `review` at the new HEAD. This verification pass does not repeat the review. Run the 2b snapshot again and record `test`, `lint` and `pre-pr` at the new HEAD. Under a ship run, the ship runbook's Ledger refresh then runs before the push and ends with `ledger.py check --profile <profile>`. Outside a ship run, run `ledger.py check` and report its `FAIL:` lines in Testing.
+**After a fix.** A fix commit from 2a to 2d is a code commit after the records above, so the records are redone at its HEAD before the push. Keep the last audit pass as `.review/pass1.json` (copy `.review/findings.json` there only when its `pass_mode` is `audit`; after an earlier verification pass, `.review/pass1.json` already holds it, and `gate-review.py` accepts only an audit pass as `--previous`). Run `/sdd:review-diff --verify` on the fix, then `gate-review.py .review/findings.json --previous .review/pass1.json --final`, and record `review` at the new HEAD. This verification pass does not repeat the review. Run the 2b snapshot and `evidence.py lint` again and record `test` and `pre-pr` at the new HEAD. Under a ship run, the ship runbook's Ledger refresh then runs before the push and ends with `ledger.py check --profile <profile>`. Outside a ship run, run `ledger.py check` and report its `FAIL:` lines in Testing.
 
 When the publisher called this skill (a `/sdd:ship` run), this session does not write the fix itself: a high finding, failing check or defect goes to the orchestrator, which routes it to the executor, as for a CI code failure. The same budgets apply.
 
-`--no-verify <reason>` skips 2a to 2d. Testing says "Verification skipped: <reason>". `--no-verify <reason>` records `review`, `test`, `lint` and `pre-pr` as skipped with that reason. With no reason, ask for one.
+`--no-verify <reason>` skips 2a to 2d. Testing says "Verification skipped: <reason>". `--no-verify <reason>` records `review`, `test` and `pre-pr` as skipped with that reason. With no reason, ask for one.
 
 ## Step 3: Push
 
@@ -134,7 +134,7 @@ If a template is found, its headings are the description's headings, in its orde
 
 ## Verification
 
-<!-- The readiness table (`gate-readiness.py --md`), then the output of `ledger.py render`. Paste both unchanged; rebuild both on every push. -->
+<!-- The output of `ledger.py render`, unchanged; rebuild it on every push. -->
 
 ## Review notes
 
@@ -155,11 +155,11 @@ If a template is found, its headings are the description's headings, in its orde
 
 | Tier | When |
 |---|---|
-| `high` | a file changed since the merge base matches a `review.sensitivePaths` glob in `.claude/sdd/config.json` (fnmatch; `**` crosses directories), or the change touches auth, payments, secrets, data migrations, CI or release config, or deletes data |
+| `high` | `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/detect.py sensitive --base origin/<base-branch>` prints a changed file (from `review.sensitivePaths`, else its built-in list), or the change touches auth, payments, secrets, data migrations, CI or release config, or deletes data |
 | `medium` | any other change to behaviour |
 | `low` | docs, tests only, copy, or an additive change behind a flag that is off by default |
 
-Name the path that matched in the reason when a `review.sensitivePaths` glob set the tier.
+Name the file it printed in the reason when that set the tier.
 
 Rules for filling it, whichever source the sections came from:
 
@@ -168,7 +168,7 @@ Rules for filling it, whichever source the sections came from:
 - Each Testing line names what was run and the result. Tick a box only once that check has actually passed; a box stays unchecked only with a reason.
 - Testing lines come from the final `pre-pr.json`, `run.md` and `findings.json`, even when a description was supplied. A supplied claim the evidence contradicts is replaced. When Step 2 was skipped, Testing says "Verification skipped: <reason>" and the Run and Self-review lines are removed.
 - Review notes say which findings were reused (Step 2a) and which medium or low findings were left open.
-- The Verification section is the readiness `--md` table, then the `ledger.py render` output, both pasted unchanged. The readiness table goes under the Verification heading, before the render output. Both are rebuilt on every push: run `gate-readiness.py --md`, then `ledger.py render`. Both are rebuilt on every push, after Step 2 on this run. The `--profile` of a ship run goes on the `gate-readiness.py` call when one set it. Always include the section, even when the render says `No verification recorded.` After the ledger, add the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py render` (the Cost section) when it prints one; it prints nothing outside a ship run. On an update, Step 3 rebuilds both before the push, and the Step 6 update carries them.
+- The Verification section is the `ledger.py render` output, pasted unchanged and rebuilt on every push. It says in one line what was checked and names only what a reader should know; the full table is folded. Always include the section, even when the render says `No verification recorded.` After the ledger, add the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py render` (the Cost section) when it prints one; it prints nothing outside a ship run. On an update, Step 3 rebuilds it before the push, and the Step 6 update carries them.
 - With `SDD_SPECS_DIR` outside the repository, summarise the requirements and give no link or path to the specs.
 - Put `Closes #N` for every linked issue in Related, never in a section of its own.
 - The description may start with lines the platform or tool adds (an attribution line, for example). Keep them where they are and put the sections below them.

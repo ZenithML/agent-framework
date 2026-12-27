@@ -82,7 +82,9 @@ class CreatePrTests(unittest.TestCase):
         t = collapsed(section(self.raw, "## Step 2: Verify before push"))
         for needle in [
             "Reuse `.review/evidence/pre-pr.json` only when its `git.sha` is HEAD and `git.dirty` is false",
-            "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label pre-pr --only typecheck,lint,test,build,verify",
+            "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label pre-pr --only typecheck,test,build,verify",
+            "scripts/evidence.py lint --base origin/<base-branch>` once",
+            "Never judge style yourself and never install a linter or a git hook.",
             "a timeout is exit 124, a failure",
             "Skipped checks are reported as skipped.",
         ]:
@@ -134,7 +136,7 @@ class CreatePrTests(unittest.TestCase):
     def test_risk_section_and_tier_rule(self):
         body = collapsed(section(self.raw, "## Step 5: Build PR body"))
         self.assertIn("## Risk", self.raw)
-        for needle in ["`high`", "`medium`", "`low`", "`review.sensitivePaths`", "fnmatch",
+        for needle in ["`high`", "`medium`", "`low`", "`review.sensitivePaths`", "detect.py sensitive",
                        "**How to undo:**", "**Written by:**"]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, body)

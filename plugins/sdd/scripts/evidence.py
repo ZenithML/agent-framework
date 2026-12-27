@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """evidence: before/after evidence for refactors, migrations and productionization.
 
-Harness-agnostic (python3 standard library only). Two subcommands:
+Harness-agnostic (python3 standard library only). Three subcommands:
 
   snapshot  run the project's configured commands from $SDD_CONFIG, else .claude/sdd/config.json, and record, for
             each, whether it passed and how long it took, plus the numbers a script can read
@@ -11,19 +11,24 @@ Harness-agnostic (python3 standard library only). Two subcommands:
             that passed and now fails, more failing or fewer passing tests, coverage or
             mutation score down beyond a tolerance, a slower benchmark, or a check that was
             measured before and is missing after.
+  lint      run the repository's own linter on the parts the change touches and record the `lint` stage
+            in the ledger. Problems that the merge base has too do not count. No linter: nothing happens.
 
 Usage:
   evidence.py snapshot --label <name> [--out DIR] [--config PATH] [--only test,lint,...]
                        [--paths P ...] [--metric-cmd CMD ...] [--bench-runs N]
                        [--timeout SECONDS] [--json] [--test-files FILE ...]
+  evidence.py lint [--base REF] [--config PATH] [--timeout SECONDS]
   evidence.py compare BEFORE.json AFTER.json [--max-coverage-drop PTS] [--max-mutation-drop PTS]
                        [--max-bench-regression PCT] [--allow-fewer-tests]
                        [--lower-is-better NAME ...] [--higher-is-better NAME ...]
                        [--max-metric-regression PCT] [--md FILE] [--json]
-Exit:  0 pass, 1 regression (compare) or a check that could not run (snapshot), 2 usage.
+Exit:  0 pass, 1 regression (compare), a check that could not run (snapshot) or new lint problems (lint),
+       2 usage.
 
 Checks: typecheck, lint, build, test, coverage, mutate, bench, verify (`commands.verify` runs the
-change end to end). Commands come from `commands.<name>` in the config. A `{changed_files}` placeholder (used by
+change end to end). Commands come from `commands.<name>` in the config, else from
+detect.py. `test` and `lint` run with CI=true, and no command gets input. A `{changed_files}` placeholder (used by
 `commands.mutate`) is filled with --paths; without --paths that command is skipped and noted.
 `commands.bench` runs --bench-runs times (default 5) and records the median wall time.
 --metric-cmd runs an extra command only for the `METRIC` lines it prints (for example a count of
@@ -34,7 +39,9 @@ Snapshots land in --out (default .review/evidence) as <label>.json; a .review/ d
 `.gitignore` of `*` so evidence is never committed by accident.
 """
 import argparse
+import collections
 import datetime
+import importlib.util
 import json
 import math
 import os
@@ -43,9 +50,21 @@ import shlex
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
+
+
+def sibling(name):
+    """Another script of this folder, as a module."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+detect = sibling("detect")
 VERSION = 1
 CHECKS = ["typecheck", "lint", "build", "test", "coverage", "mutate", "bench", "verify"]
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -205,11 +224,13 @@ def git(root, *args):
         return ""
 
 
-def run(cmd, root, timeout):
+def run(cmd, root, timeout, ci=False):
     start = time.time()
+    env = {**os.environ, "CI": "true"} if ci else None  # a test runner must not start to watch files
     try:
         proc = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=timeout)
+                              encoding="utf-8", errors="replace", timeout=timeout, env=env,
+                              stdin=subprocess.DEVNULL)
         code, out = proc.returncode, (proc.stdout or "") + "\n" + (proc.stderr or "")
     except subprocess.TimeoutExpired as e:
         code = 124
@@ -220,21 +241,32 @@ def run(cmd, root, timeout):
 
 def snapshot(args):
     root = Path(args.root).resolve()
-    cfg_path = root / args.config
+    cfg_path = root / (args.config or os.environ.get("SDD_CONFIG") or detect.DEFAULT_CONFIG)
     try:
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    except OSError:
-        print(f"cannot read {cfg_path}; run the sdd-init skill or pass --config", file=sys.stderr)
+    except FileNotFoundError:
+        if args.config:
+            print(f"cannot read {cfg_path}: no such file", file=sys.stderr)
+            return 2
+        cfg = {}
+    except OSError as e:
+        print(f"cannot read {cfg_path}: {e.strerror}", file=sys.stderr)
         return 2
     except json.JSONDecodeError as e:
         print(f"{cfg_path} is not valid JSON: {e}", file=sys.stderr)
         return 2
-    commands = cfg.get("commands", {})
+    commands = dict(detect.section(cfg, "commands"))
     only = [c.strip() for c in args.only.split(",")] if args.only else [] if args.test_files else CHECKS
     unknown = [c for c in only if c not in CHECKS]
     if unknown:
         print(f"unknown check(s): {', '.join(unknown)}; choose from {', '.join(CHECKS)}", file=sys.stderr)
         return 2
+    try:
+        found, _ = detect.commands(root, cfg, [n for n in only if n in detect.NAMES and n not in commands])
+    except detect.DetectError as e:
+        print(e, file=sys.stderr)
+        return 2
+    commands.update({name: detect.one_line(parts) for name, parts in found.items()})
     test_one = commands.get("testOne") or ""
     if args.test_files and "{file}" not in test_one:
         print("--test-files needs commands.testOne with a {file} placeholder", file=sys.stderr)
@@ -251,7 +283,7 @@ def snapshot(args):
     for name in only:
         cmd = commands.get(name)
         if not cmd:
-            snap["skipped"][name] = f"commands.{name} is not configured"
+            snap["skipped"][name] = "none in this repository" if name in detect.NAMES else f"commands.{name} is not configured"
             continue
         if "{changed_files}" in cmd:
             if not args.paths:
@@ -261,7 +293,7 @@ def snapshot(args):
         runs = args.bench_runs if name == "bench" else 1
         durations, code, out, started = [], 0, "", time.time()
         for i in range(runs):
-            code, out, secs, start = run(cmd, root, args.timeout)
+            code, out, secs, start = run(cmd, root, args.timeout, ci=name in ("test", "lint"))
             if i == 0:
                 started = start
             durations.append(secs)
@@ -284,7 +316,7 @@ def snapshot(args):
     for given in args.test_files:
         name = os.path.normpath(given).replace(os.sep, "/")
         cmd = test_one.replace("{file}", shlex.quote(name))
-        code, out, secs, _ = run(cmd, root, args.timeout)
+        code, out, secs, _ = run(cmd, root, args.timeout, ci=True)
         snap["test_files"] = snap["test_files"] or {}
         snap["test_files"][name] = {"cmd": cmd, "exit": code, "seconds": secs, "tests": parse_tests(out),
                                     "tail": "\n".join(clean(out).rstrip().splitlines()[-TAIL:])}
@@ -323,6 +355,196 @@ def snapshot(args):
         for name, why in snap["skipped"].items():
             print(f"  {name}: skipped, {why}")
     return 0
+
+
+# ---------------------------------------------------------------- lint
+
+FAILED_BEFORE = "the linter already failed before this change; nothing new"
+
+
+def missing_program(code, out, command):
+    """Whether the program behind a command is not installed here, as shells, make, Poetry, Bundler and Cargo say it."""
+    if command["source"] == "config":  # a setting that names a missing program is wrong, not optional
+        return False
+    if code == 127 or (command["run"].startswith("make ") and re.search(r"^make.*\bError 127$", out, re.M)):
+        return True
+    return ((command["tool"] == "poetry" and "Command not found" in out)
+            or (command["tool"] == "bundle" and code == 7)  # its gems are not installed
+            or (command["run"].startswith("cargo clippy") and "is not installed for the toolchain" in out))
+
+
+def problem_lines(out, roots, files, folder, moved):
+    """{(file, problem): the lines as printed}. None when the output names no file.
+
+    A line is a problem when it names a file of the repository, or starts with a position below one that does.
+    Anything else, such as a total, is left out. Positions and column padding do not tell two problems apart.
+    """
+    current, previous, problems = "", "", {}
+    for line in clean(out).splitlines():
+        for root in roots:
+            line = line.replace(root + os.sep, "")
+        text, named = line.strip(), None
+        for token in re.findall(r"[^\s:()'\"`,]+", text):
+            name = os.path.normpath(token).replace(os.sep, "/")
+            named = next((p for p in (name, os.path.normpath(os.path.join(folder, name)).replace(os.sep, "/"))
+                          if p in files), None)
+            if named:
+                current = named
+                break
+        if named or (current and re.match(r"\d+:\d+\b", text)):
+            problem = text.replace(token, "FILE") if named else text
+            if text.startswith("-->"):  # Rust prints the message on the line above the place
+                problem, text = f"{previous} {problem}", f"{previous} {text}"
+            problem = " ".join(re.sub(r"\b\d+\b", "#", problem).split())
+            problems.setdefault((moved.get(current, current), problem), []).append(
+                text if named else f"{current}: {text}")
+        previous = text
+    return problems or None
+
+
+def link_dependencies(root, tree, folders):
+    """Make the installed packages of the repository visible in the base checkout, by links."""
+    links = []
+    for folder in {up for f in folders for up in detect.parents(f)}:
+        for name in ("node_modules", ".venv", "venv"):
+            source, link = root / folder / name, tree / folder / name
+            if source.is_dir() and link.parent.is_dir() and not link.exists():
+                link.symlink_to(source.resolve(), target_is_directory=True)
+                links.append(link)
+    return links
+
+
+def new_problems(command, code, out, base, root, timeout):
+    """The problem lines that the merge base does not have, or None when the two runs cannot be compared."""
+    if command["run"].startswith("make "):  # make exits 2 and names the linter's own exit code
+        reports = code == 2 and re.search(r"^make.*\bError (1|101)$", out, re.M)
+    else:
+        reports = code == (101 if command["run"].startswith("cargo ") else 1)
+    if base is None or not reports:  # any other code is a crash or a time-out, not a list of problems
+        return None
+    with tempfile.TemporaryDirectory() as temp:
+        tree, links = Path(temp).resolve() / "base", []
+        if detect.git("-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", str(tree), base, cwd=root) is None:
+            return None
+        try:
+            if not (tree / command["dir"]).is_dir():
+                return None
+            links = link_dependencies(root, tree, [command["dir"]])
+            before_code, before, _, _ = run(command["run"], tree / command["dir"], timeout, ci=True)
+        except OSError:
+            return None
+        finally:
+            for link in links:
+                link.unlink()
+            detect.git("worktree", "remove", "--force", str(tree), cwd=root)
+    if before_code != code:
+        return None
+    files = {n for ref in (base, "HEAD") for n in (detect.git("ls-tree", "-r", "-z", "--name-only", ref, cwd=root)
+                                                 or "").split("\0")} | set(detect.Repo(root).files)
+    moved = detect.moved(base, root)
+    old = problem_lines(before, [str(tree)], files, command["dir"], moved)
+    now = problem_lines(out, [str(root), str(root.resolve())], files, command["dir"], {})
+    if old is None or now is None:
+        return None
+    new = []
+    for key, lines in now.items():
+        known = old.get(key, [])
+        lines.sort(key=known.count)  # the ones that the base does not print word for word come first
+        new += lines[:max(0, len(lines) - len(known))]
+    return new
+
+
+def nothing_to_lint(root, message):
+    """Say it, and replace an earlier result of this change, which would otherwise stay in the pull request."""
+    print(f"lint: {message}")
+    try:
+        entries = json.loads((root / ".review/ledger.json").read_text(encoding="utf-8")).get("entries", [])
+    except (OSError, ValueError, AttributeError):
+        return 0
+    if any(isinstance(e, dict) and e.get("stage") == "lint" for e in entries):
+        return record_lint(root, "--status", "skipped", "--reason", message)
+    return 0
+
+
+def record_lint(root, *result):
+    """Write the result to the ledger. 0, or 2 when it could not be written."""
+    written = subprocess.run([sys.executable, str(Path(__file__).with_name("ledger.py")), "record", "--stage", "lint",
+                              *result], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if written.returncode != 0:
+        print(written.stderr.strip() or "the ledger could not be written", file=sys.stderr)
+        return 2
+    return 0
+
+
+def lint(args):
+    root = detect.repo_root()
+    if root is None:
+        print("not inside a git repository", file=sys.stderr)
+        return 2
+    root = Path(root)
+    try:
+        cfg = detect.read_config(args.config)
+        found, broken = detect.commands(root, cfg, ["lint"])
+        found = found["lint"]
+        try:
+            base = detect.merge_base(args.base, cfg, root)
+        except detect.DetectError:
+            if args.base:
+                raise
+            base = None
+        if found and base:
+            found = detect.touched(found, detect.changed(base, root)[0])
+            if not found:
+                return nothing_to_lint(root, "the change touches no part that has a linter")
+    except detect.DetectError as e:
+        print(e, file=sys.stderr)
+        return 2
+    for name in broken:
+        print(f"NOTE: {name} is not valid JSON and was ignored")
+    if not found:
+        return nothing_to_lint(root, "this repository has no linter")
+    failed, skipped = [], []
+    for command in found:
+        where = f"{command['run']}" + (f" in {command['dir']}" if command["dir"] else "")
+        tool = command["tool"]
+        if tool and tool not in ("poetry", "bundle") and detect.installed(root, command["dir"], tool) is None:
+            print(f"lint: {where}: {tool} is not installed here")
+            skipped.append(f"{tool} is set up but not installed here")
+            continue
+        before = tree_state(root)
+        code, out, secs, _ = run(command["run"], root / command["dir"], args.timeout, ci=True)
+        edited = {name for name, _ in set(tree_state(root).items()) ^ set(before.items())}
+        if edited:
+            names = ", ".join(sorted(edited))
+            print(f"FAIL lint: {where} changed files: {names}. Commit them, then run this again")
+            failed.append("the linter changed files")
+        elif code == 0:
+            print(f"lint: {where}: pass in {secs}s")
+        elif missing_program(code, out, command):
+            print(f"lint: {where}: the linter is not installed here")
+            skipped.append("the linter is set up but not installed here")
+        else:
+            new = new_problems(command, code, out, base, root, args.timeout)
+            if new == []:
+                print(f"lint: {where}: {FAILED_BEFORE}")
+                skipped.append(FAILED_BEFORE)
+                continue
+            shown = "\n".join(new if new else clean(out).rstrip().splitlines()[-TAIL:])
+            print(f"FAIL lint: {where} (exit {code})" + (", new problems:" if new else ":") + f"\n{shown}")
+            failed.append(f"{command['run']} failed")
+    if failed:
+        result = ["--status", "failed", "--exit", "1", "--reason", "; ".join(dict.fromkeys(failed))]
+    elif skipped:
+        result = ["--status", "skipped", "--reason", "; ".join(dict.fromkeys(skipped))]
+    else:
+        result = ["--status", "ran", "--exit", "0"]
+    return record_lint(root, *result) or (1 if failed else 0)
+
+
+def tree_state(root):
+    """{tracked file that differs from HEAD: its content's id}, to see what a command edited."""
+    names = (detect.git("diff", "--name-only", "-z", "HEAD", "--", cwd=root) or "").split("\0")[:-1]
+    return {n: detect.git("hash-object", "--", n, cwd=root) for n in names}
 
 
 # ---------------------------------------------------------------- compare
@@ -475,8 +697,7 @@ def main(argv=None):
     s.add_argument("--label", required=True, help="e.g. baseline, wave-1, after")
     s.add_argument("--out", default=".review/evidence", help="directory, relative to --root")
     s.add_argument("--root", default=".", help="repository root (default: current directory)")
-    s.add_argument("--config", default=os.environ.get("SDD_CONFIG") or ".claude/sdd/config.json",
-                   help="relative to --root (default: $SDD_CONFIG, else .claude/sdd/config.json)")
+    s.add_argument("--config", help="relative to --root (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     s.add_argument("--only", help="comma-separated subset of: " + ",".join(CHECKS))
     s.add_argument("--paths", nargs="*", default=[], help="area paths: fills {changed_files}, measures size")
     s.add_argument("--test-files", nargs="+", default=[], metavar="FILE",
@@ -486,6 +707,11 @@ def main(argv=None):
     s.add_argument("--bench-runs", type=int, default=5)
     s.add_argument("--timeout", type=int, default=1800, help="seconds per command run")
     s.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("lint", help="run the repository's own linter and record the result")
+    p.add_argument("--base", help="the branch the change will merge into")
+    p.add_argument("--config", help="default: $SDD_CONFIG, else .claude/sdd/config.json")
+    p.add_argument("--timeout", type=int, default=1800, help="seconds per command run")
 
     c = sub.add_parser("compare", help="diff two snapshots; exit 1 on regression")
     c.add_argument("before")
@@ -506,6 +732,8 @@ def main(argv=None):
         if args.bench_runs < 1:
             ap.error("--bench-runs must be at least 1")
         return snapshot(args)
+    if args.cmd == "lint":
+        return lint(args)
     return compare(args)
 
 

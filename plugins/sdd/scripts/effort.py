@@ -23,8 +23,9 @@ Usage:
   found: S is spec, plan, critique, qa, explore or review (default: the open stage). --fix needs --fixed.
 
   --effort and --profile are the user's flags. --pick is the session's own choice: a flag or
-  pipeline.effort wins over it, and pipeline.profile fast or strict fixes it. A file that matches
-  review.sensitivePaths raises every level that no flag set to thorough. A light run is for up to
+  pipeline.effort wins over it, and pipeline.profile fast or strict fixes it. A sensitive
+  file (review.sensitivePaths, else the built-in list of detect.py) raises every level that no flag
+  set to thorough. A light run is for up to
   pipeline.lightMaxLines changed lines (default 200, added plus removed).
 
 Exit:  0 ok, 1 the loop's rounds are used up, 2 usage or setup problem, 3 the time limit is reached,
@@ -33,7 +34,7 @@ Exit:  0 ok, 1 the loop's rounds are used up, 2 usage or setup problem, 3 the ti
 """
 import argparse
 import base64
-import fnmatch
+import importlib.util
 import json
 import os
 import subprocess
@@ -70,6 +71,16 @@ FOUND_COUNTS = (("fixed", "fixed", "fixed"), ("open", "open", "open"), ("test_ga
 STATE = ".review/effort.json"
 DEFAULT_CONFIG = ".claude/sdd/config.json"
 LIGHT_MAX_LINES = 200  # of 702 merged pull requests, larger ones needed a later fix about twice as often
+
+
+def load_detect():
+    spec = importlib.util.spec_from_file_location("detect", Path(__file__).with_name("detect.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+detect = load_detect()
 
 
 class UsageError(Exception):
@@ -119,15 +130,11 @@ def pipeline_choice(config):
     return (None if effort == "auto" else effort), profile
 
 
-def risk_settings(config):
-    """(review.sensitivePaths, pipeline.lightMaxLines) from the config."""
-    globs = section(config, "review").get("sensitivePaths", [])
-    if not isinstance(globs, list) or not all(isinstance(g, str) for g in globs):
-        raise UsageError("review.sensitivePaths must be a list of glob strings")
+def light_limit(config):
     limit = section(config, "pipeline").get("lightMaxLines", LIGHT_MAX_LINES)
     if not is_count(limit) or limit == 0:
         raise UsageError(f"pipeline.lightMaxLines must be a whole number above 0, not {limit!r}")
-    return globs, limit
+    return limit
 
 
 def resolve(effort, profile, pick, cfg_effort, cfg_profile):
@@ -167,101 +174,23 @@ def raised_profile(profile):
 
 # ---- risk and size ----------------------------------------------------------
 
-def matches_glob(path, glob):
-    """The rule of gate-tests.py: `*` crosses `/`, a leading `**/` also matches at the root, and a
-    glob without `/` also matches the file name."""
-    return (fnmatch.fnmatchcase(path, glob)
-            or (glob.startswith("**/") and fnmatch.fnmatchcase(path, glob[3:]))
-            or ("/" not in glob and fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], glob)))
-
-
-def sensitive(files, globs):
-    """[(file, the first glob it matches)], in file order."""
-    found = ((f, next((g for g in globs if matches_glob(f, g)), None)) for f in files)
-    return [(f, g) for f, g in found if g is not None]
-
-
 def shown(path):
     """A file name for one line of output: newlines and bytes that are not UTF-8 are escaped."""
     return path.replace("\n", "\\n").encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def sensitive_reason(hits):
-    return "; ".join(f"{shown(path)} matches review.sensitivePaths {glob}" for path, glob in hits)
+    return "; ".join(f"{shown(path)} matches {source} {glob}" for path, glob, source in hits)
 
 
 def expected_paths(paths, root):
-    """Paths as typed, from the repository root. Each is also tried as a folder."""
+    """Paths as typed, from the repository root. One without an extension is also tried as a folder."""
     out = []
     for path in paths:
         path = os.path.relpath(path, root) if os.path.isabs(path) else os.path.normpath(path)
         path = path.replace(os.sep, "/")
-        out += [path, path + "/"]
+        out += [path] if os.path.splitext(path)[1] and not Path(root, path).is_dir() else [path, path + "/"]
     return out
-
-
-def git(*args, cwd=None):
-    """The output of a git command, or None when it failed."""
-    try:
-        r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8",
-                           errors="surrogateescape")
-    except OSError:
-        return None
-    return r.stdout if r.returncode == 0 else None
-
-
-def repo_root():
-    return (git("rev-parse", "--show-toplevel") or "").rstrip("\n") or None
-
-
-def merge_base(base, config):
-    """The commit where this work left the branch it will merge into."""
-    if base:
-        refs = [base]
-    else:
-        branching = section(config, "branching")
-        names = [branching.get("devBranch"), branching.get("mainBranch") or "main"]
-        refs = [ref for name in names if isinstance(name, str) and name for ref in (f"origin/{name}", name)]
-    ref = next((r for r in refs if commit_sha(r)), None)
-    if ref is None:
-        raise UsageError(f"no branch to compare with (tried {', '.join(refs)}): pass --base REF")
-    found = git("merge-base", ref, "HEAD")
-    if not found:
-        raise UsageError(f"no common commit with {ref}: pass --base REF")
-    return found.strip()
-
-
-def count_lines(path):
-    """The lines of a new file as git counts them: 0 for a binary file, 1 for a link."""
-    try:
-        if path.is_symlink():
-            return 1
-        data = path.read_bytes()
-    except OSError:
-        return 0
-    if b"\0" in data[:8000]:
-        return 0
-    return data.count(b"\n") + (bool(data) and not data.endswith(b"\n"))
-
-
-def changed(base, root):
-    """(files, changed lines) since base, with uncommitted edits and new files. A moved file is listed under
-    both names and counts only its edits, as on a pull request."""
-    diff = git("diff", "--numstat", "-z", "--find-renames", "--no-ext-diff", "--no-textconv", "--no-relative",
-               base, "--", cwd=root)
-    new = git("ls-files", "--others", "--exclude-standard", "-z", cwd=root)
-    if diff is None or new is None:
-        raise UsageError("git could not list the change")
-    files, lines = [], 0
-    rows = iter(diff.split("\0")[:-1])
-    for row in rows:
-        added, removed, name = row.split("\t", 2)
-        lines += sum(int(n) for n in (added, removed) if n != "-")
-        files += [name] if name else [next(rows), next(rows)]  # a move has its two names in the next fields
-    for name in new.split("\0")[:-1]:
-        files.append(name)
-        lines += count_lines(Path(root, name))
-    return files, lines
 
 
 # ---- state ------------------------------------------------------------------
@@ -426,8 +355,8 @@ def cmd_start(args):
         cfg_profile = "strict"
     effort, profile, source, note = resolve(args.effort, args.profile, args.pick, cfg_effort, cfg_profile)
     if args.paths:
-        globs, _ = risk_settings(config)
-        hits = sensitive(expected_paths(args.paths, repo_root() or os.getcwd()), globs)
+        light_limit(config)
+        hits = detect.sensitive(expected_paths(args.paths, detect.repo_root() or os.getcwd()), config)
         if hits and effort != "thorough":
             if source == "flag":
                 warnings.append(f"{sensitive_reason(hits[:1])}, and the level stays {effort} because a flag set it")
@@ -468,13 +397,13 @@ def cmd_fit(args):
     path = Path(args.state)
     state = open_run(path)
     config = read_config(args.config)
-    globs, limit = risk_settings(config)
-    root = repo_root()
+    limit = light_limit(config)
+    root = detect.repo_root()
     if root is None:
         raise UsageError("not inside a git repository")
-    files, lines = changed(merge_base(args.base, config), root)
+    files, lines = detect.changed(detect.merge_base(args.base, config), root)
     kept = state["kept"]
-    hits = [h for h in sensitive(files, globs) if h[0] not in kept["paths"]] if state["effort"] != "thorough" else []
+    hits = [h for h in detect.sensitive(files, config) if h[0] not in kept["paths"]] if state["effort"] != "thorough" else []
     too_big = state["effort"] == "light" and lines > limit and not kept["size"]
     if not hits and not too_big:
         print(f"FITS {state['effort']}: {lines} changed lines")
@@ -486,7 +415,7 @@ def cmd_fit(args):
         print(f"NOTE: {why}; the level stays {state['effort']} because a flag set it")
         return 0
     if args.keep:
-        state["kept"] = {"size": kept["size"] or too_big, "paths": kept["paths"] + [f for f, _ in hits]}
+        state["kept"] = {"size": kept["size"] or too_big, "paths": kept["paths"] + [hit[0] for hit in hits]}
         save(path, state)
         print(f"KEPT {state['effort']}: {why}")
         return 0
@@ -627,9 +556,11 @@ def render_text(state):
         rounds[stage] = rounds.get(stage, 0) + count
     names = [s for s in STAGES if s in state["stages"] or s in rounds or s in state["found"]]
     waited = round(state["waited"] / 60)
-    lines = ["### Cost", "",
-             f"Effort `{state['effort']}`, profile `{state['profile']}`: {time_line(state)}"
-             + (f", plus {waited} waiting for the user." if waited else "."), "",
+    tokens = sum(row["tokens"] or 0 for row in state["stages"].values())
+    lines = [f"**Cost:** `{state['effort']}` effort, {time_line(state)}"
+             + (f", plus {waited} waiting for the user" if waited else "")
+             + (f", {tokens:,} tokens reported" if tokens else "") + ".", "",
+             "<details><summary>Cost per stage</summary>", "",
              "| Stage | Minutes | Fix rounds | Tokens | Found |", "|---|---|---|---|---|"]
     rows = []
     for name in names:
@@ -652,7 +583,7 @@ def render_text(state):
                "waited": round(state["waited"] / 60, 1), "stops": state["stops"],
                "harness": harness_version(), "stages": rows}
     encoded = base64.b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
-    return "\n".join([*lines, f"<!-- sdd-cost:v1:{encoded} -->"]) + "\n"
+    return "\n".join([*lines, "", "</details>", "", f"<!-- sdd-cost:v1:{encoded} -->"]) + "\n"
 
 
 def cmd_render(args):
@@ -738,7 +669,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except UsageError as exc:
+    except (UsageError, detect.DetectError) as exc:
         print(f"effort: {exc}", file=sys.stderr)
         return 2
 

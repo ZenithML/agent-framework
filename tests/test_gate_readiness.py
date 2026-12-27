@@ -26,19 +26,19 @@ FULL = {
 }
 
 # Expected status per gate for the bare config, as 'RUN', 'SKIP' or 'WARN <key>'.
-BARE_FAST = {"test": "RUN", "lint": "WARN commands.lint", "design": "SKIP",
-             "boundaries": "WARN boundaries", "mutation": "SKIP", "qa": "SKIP",
+BARE_FAST = {"test": "RUN", "lint": "SKIP", "design": "SKIP",
+             "boundaries": "SKIP", "mutation": "SKIP", "qa": "SKIP",
              "explore": "SKIP", "proof": "SKIP", "review": "RUN", "review-second": "SKIP",
-             "risk": "WARN review.sensitivePaths"}
-BARE_STANDARD = {"test": "RUN", "lint": "WARN commands.lint", "design": "RUN",
-                 "boundaries": "WARN boundaries", "mutation": "SKIP", "qa": "WARN verify.cli",
-                 "explore": "WARN verify.cli", "proof": "RUN", "review": "RUN",
-                 "review-second": "SKIP", "risk": "WARN review.sensitivePaths"}
-BARE_STRICT = {"test": "RUN", "lint": "WARN commands.lint", "design": "RUN",
-               "boundaries": "WARN boundaries", "mutation": "WARN commands.mutate",
-               "qa": "WARN verify.cli", "explore": "WARN verify.cli", "proof": "RUN",
-               "review": "RUN", "review-second": "WARN review.secondOpinion.command",
-               "risk": "WARN review.sensitivePaths"}
+             "risk": "RUN"}
+BARE_STANDARD = {"test": "RUN", "lint": "SKIP", "design": "RUN",
+                 "boundaries": "SKIP", "mutation": "SKIP", "qa": "RUN",
+                 "explore": "RUN", "proof": "RUN", "review": "RUN",
+                 "review-second": "SKIP", "risk": "RUN"}
+BARE_STRICT = {"test": "RUN", "lint": "SKIP", "design": "RUN",
+               "boundaries": "SKIP", "mutation": "WARN commands.mutate",
+               "qa": "RUN", "explore": "RUN", "proof": "RUN",
+               "review": "RUN", "review-second": "SKIP",
+               "risk": "RUN"}
 
 FULL_FAST = {"test": "RUN", "lint": "RUN", "design": "SKIP", "boundaries": "RUN",
              "mutation": "SKIP", "qa": "SKIP", "explore": "SKIP", "proof": "SKIP",
@@ -91,7 +91,7 @@ class ReadinessTests(unittest.TestCase):
 
     def run_script(self, *args, cwd=None):
         r = subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True,
-                           text=True, encoding="utf-8", cwd=cwd)
+                           text=True, encoding="utf-8", cwd=cwd or self.dir)
         return r.returncode, r.stdout, r.stderr
 
     def readiness(self, config, *args):
@@ -138,7 +138,7 @@ class TableTests(ReadinessTests):
         config = {"commands": {"test": "npm test"}, "devServer": {"url": "http://x"}}
         _, out, _ = self.readiness(config, "--profile", "standard")
         self.assertEqual(shapes(out)["explore"], "RUN")
-        self.assertEqual(shapes(out)["qa"], "WARN verify.cli")
+        self.assertEqual(shapes(out)["qa"], "RUN")
 
     def test_explore_runs_with_dev_host_alone(self):
         config = {"commands": {"test": "npm test", "devHost": "npm run dev:host"}}
@@ -159,10 +159,10 @@ class TableTests(ReadinessTests):
         self.assertEqual(shapes(out)["proof"], "RUN")
         self.assertEqual(shapes(out)["qa"], "SKIP")
 
-    def test_explore_on_under_fast_without_driver_warns(self):
+    def test_explore_on_under_fast_runs_without_a_driver(self):
         config = {"commands": {"test": "npm test"}, "pipeline": {"explore": True}}
         _, out, _ = self.readiness(config, "--profile", "fast")
-        self.assertEqual(shapes(out)["explore"], "WARN verify.cli")
+        self.assertEqual(shapes(out)["explore"], "RUN")
         self.assertEqual(shapes(out)["proof"], "RUN")
 
     def test_proof_skipped_under_fast_without_explore(self):
@@ -173,21 +173,21 @@ class TableTests(ReadinessTests):
         _, out, _ = self.readiness(FULL, "--profile", "standard")
         self.assertEqual(shapes(out)["review-second"], "SKIP")
 
-    def test_review_second_warns_under_strict_without_command(self):
+    def test_review_second_is_optional_under_strict(self):
         config = {"commands": {"test": "npm test"}, "review": {"sensitivePaths": ["a/**"]}}
         code, out, _ = self.readiness(config, "--profile", "strict")
-        self.assertEqual(shapes(out)["review-second"], "WARN review.secondOpinion.command")
+        self.assertEqual(shapes(out)["review-second"], "SKIP")
         self.assertNotIn("FAIL: strict requires review-second", out)
 
     def test_boundaries_empty_list_is_not_set(self):
         config = dict(BARE, boundaries=[])
         _, out, _ = self.readiness(config, "--profile", "standard")
-        self.assertEqual(shapes(out)["boundaries"], "WARN boundaries")
+        self.assertEqual(shapes(out)["boundaries"], "SKIP")
 
-    def test_risk_empty_sensitive_paths_is_not_set(self):
+    def test_risk_runs_with_an_empty_list(self):
         config = {"commands": {"test": "npm test"}, "review": {"sensitivePaths": []}}
         _, out, _ = self.readiness(config, "--profile", "standard")
-        self.assertEqual(shapes(out)["risk"], "WARN review.sensitivePaths")
+        self.assertEqual(shapes(out)["risk"], "RUN")
 
     def test_review_always_runs(self):
         for profile in ("fast", "standard", "strict"):
@@ -226,10 +226,10 @@ class StrictTests(ReadinessTests):
         self.assertNotIn("FAIL", out)
         self.assertEqual(code, 0)
 
-    def test_lint_warning_under_strict_is_advice_not_refusal(self):
+    def test_no_linter_is_fine_under_strict(self):
         config = {"commands": {"test": "npm test", "mutate": "npx stryker run"}}
         code, out, _ = self.readiness(config, "--profile", "strict")
-        self.assertEqual(shapes(out)["lint"], "WARN commands.lint")
+        self.assertEqual(shapes(out)["lint"], "SKIP")
         self.assertNotIn("FAIL", out)
         self.assertEqual(code, 0)
 
@@ -247,9 +247,9 @@ class StrictTests(ReadinessTests):
         self.assertEqual(code, 0)
         self.assertNotIn("FAIL", out)
 
-    def test_warnings_only_under_standard_exit_zero(self):
+    def test_a_missing_linter_is_no_warning(self):
         code, out, _ = self.readiness(BARE, "--profile", "standard")
-        self.assertIn("WARN lint: no lint command (set commands.lint)", out.splitlines())
+        self.assertIn("SKIP lint: no linter in this repository", out.splitlines())
         self.assertEqual(code, 0)
 
 
@@ -260,8 +260,7 @@ class BddScenarioTests(ReadinessTests):
         self.assertEqual(len(lines), 11)
         self.assertEqual(lines[0], "RUN test")
         self.assertEqual(lines[2], "RUN design")
-        self.assertEqual(lines[-1], "WARN risk: every PR is tiered by judgement "
-                                    "(set review.sensitivePaths)")
+        self.assertEqual(lines[-1], "RUN risk")
         self.assertEqual(code, 0)
 
     def test_every_line_has_single_spaces_and_a_known_shape(self):
@@ -321,8 +320,7 @@ class BddScenarioTests(ReadinessTests):
         lines = md.splitlines()
         self.assertEqual(code, 1)
         self.assertEqual(len(lines), 15)
-        self.assertEqual(lines[12], "| risk | WARN | every PR is tiered by judgement "
-                                    "(set review.sensitivePaths) |")
+        self.assertEqual(lines[12], "| risk | RUN |  |")
         self.assertEqual(lines[13], "")
         self.assertEqual(lines[14], "FAIL: strict requires mutation: set commands.mutate")
 
@@ -344,8 +342,8 @@ class BddScenarioTests(ReadinessTests):
         self.assertIn("config", err)
 
     def test_default_config_path_is_read_from_the_working_directory(self):
-        code, _, err = self.run_script(cwd=self.dir)
-        self.assertEqual(code, 2, err)
+        code, out, err = self.run_script(cwd=self.dir)
+        self.assertEqual((code, shapes(out)["test"]), (0, "WARN commands.test"), err)
         (self.dir / ".claude/sdd").mkdir(parents=True)
         (self.dir / ".claude/sdd/config.json").write_text(json.dumps(BARE), encoding="utf-8")
         code, out, err = self.run_script(cwd=self.dir)
@@ -386,15 +384,15 @@ class PinTests(ReadinessTests):
     def test_blank_string_values_are_not_set(self):
         cases = [
             ({"commands": {"test": "npm test"}}, "commands.lint", "standard", "lint",
-             "WARN commands.lint"),
+             "SKIP"),
             ({"commands": {"test": "npm test"}}, "commands.mutate", "strict", "mutation",
              "WARN commands.mutate"),
             ({"commands": {"test": "npm test"}}, "verify.cli", "standard", "qa",
-             "WARN verify.cli"),
+             "RUN"),
             ({"commands": {"test": "npm test"}}, "verify.cli", "standard", "explore",
-             "WARN verify.cli"),
+             "RUN"),
             ({"commands": {"test": "npm test"}}, "review.secondOpinion.command", "strict",
-             "review-second", "WARN review.secondOpinion.command"),
+             "review-second", "SKIP"),
             ({}, "commands.test", "standard", "test", "WARN commands.test"),
         ]
         for base, dotted, profile, gate, expected in cases:
@@ -414,18 +412,16 @@ class PinTests(ReadinessTests):
     def test_exact_plain_lines_for_named_rows(self):
         cases = [
             (BARE, "standard", "RUN test"),
-            (BARE, "standard", "WARN lint: no lint command (set commands.lint)"),
-            (BARE, "standard", "WARN boundaries: no import rules (set boundaries)"),
+            (BARE, "standard", "SKIP lint: no linter in this repository"),
+            (BARE, "standard", "SKIP boundaries: no import rules, optional"),
             (BARE, "standard", "SKIP mutation: profile standard and pipeline.mutate not set"),
-            (BARE, "standard", "WARN qa: the tester writes its own launch steps (set verify.cli)"),
-            (BARE, "standard",
-             "WARN explore: no verify.cli, devServer.url or commands.devHost (set verify.cli)"),
+            (BARE, "standard", "RUN qa"),
+            (BARE, "standard", "RUN explore"),
             (BARE, "standard", "SKIP review-second: profile standard"),
             (BARE, "fast", "SKIP mutation: profile fast and pipeline.mutate not set"),
             (BARE, "fast", "SKIP qa: profile fast"),
             (BARE, "strict", "WARN mutation: asked for but no mutate command (set commands.mutate)"),
-            (BARE, "strict", "WARN review-second: no second reviewer "
-                             "(set review.secondOpinion.command)"),
+            (BARE, "strict", "SKIP review-second: no second reviewer, optional"),
             (FULL, "standard", "RUN explore"),
             (FULL, "standard", "RUN qa"),
             (FULL, "strict", "RUN review-second"),
@@ -454,6 +450,23 @@ class PinTests(ReadinessTests):
                         gate, status, note = [c.strip() for c in line.strip("|").split("|")]
                         actual[gate] = (status, note)
                     self.assertEqual(actual, expected)
+
+
+class NoSetupTests(ReadinessTests):
+    def test_a_script_in_package_json_needs_no_config(self):
+        (self.dir / "package.json").write_text(json.dumps({"scripts": {"test": "vitest run", "lint": "eslint ."}}))
+        for profile in ("fast", "standard"):
+            code, out, err = self.run_script("--profile", profile)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("WARN", out)
+            self.assertIn("RUN lint", out.splitlines())
+
+    def test_without_detect_beside_it_nothing_breaks(self):
+        alone = self.dir / "gate-readiness.py"
+        alone.write_text(SCRIPT.read_text())
+        r = subprocess.run([sys.executable, "-I", str(alone)], capture_output=True, text=True, cwd=self.dir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("WARN test: no test command found (set commands.test)", r.stdout)
 
 
 class ProfileDefaultTests(ReadinessTests):

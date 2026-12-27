@@ -95,6 +95,8 @@ for violations that already exist. Both run on python3 with the standard library
 The verification-integrity scripts make a run's gates visible and checkable, and all of them are
 single standard-library files:
 
+- `detect.py` finds the repository's commands, its linter and the sensitive files in a change; `evidence.py lint`
+  runs the linter on the parts the change touches and counts only new problems.
 - `gate-readiness.py` reports which gates run, skip or warn for the config and the profile
   (`--md` prints the table). It runs first, as Stage 0 of the ship runbook and in `sdd-init`; under
   `strict` it stops on a required gate that is not configured.
@@ -117,7 +119,7 @@ single standard-library files:
   report.
 
 The CI step that runs `ledger.py check` on each pull request, and the keys these scripts read, are
-in [Configuration](configuration.md#verification-integrity).
+in [Configuration](advanced-configuration.md#verification-integrity).
 
 How the stages hand off to each other is in
 [`plugins/sdd/standards/agent-pipeline.md`](../plugins/sdd/standards/agent-pipeline.md). The

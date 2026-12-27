@@ -27,7 +27,7 @@
         },
         "lint": {
           "type": "string",
-          "description": "<LINT_CMD> \u2014 run the linter. e.g. 'npm run lint', 'ruff check .'"
+          "description": "<LINT_CMD> \u2014 run the linter. Not needed: scripts/detect.py finds the repository's own linter. An empty string means none on purpose. e.g. 'npm run lint', 'ruff check .'"
         },
         "typecheck": {
           "type": "string",
@@ -129,7 +129,7 @@
             "thorough"
           ],
           "default": "auto",
-          "description": "How much a ship run does: number of critic, QA and fix rounds, exploratory QA, second-opinion review and a limit on active minutes (light 60, standard 180, thorough 360). auto (default): the session picks a level for each change, says why; a change that touches review.sensitivePaths runs at thorough. light runs the fast profile. The profile follows from the level, so most repositories need only this setting. The ship flag --effort overrides it for one run."
+          "description": "How much a ship run does: number of critic, QA and fix rounds, exploratory QA, second-opinion review and a limit on active minutes (light 60, standard 180, thorough 360). auto (default): the session picks a level for each change, says why; a change that touches a sensitive file runs at thorough. light runs the fast profile. The profile follows from the level, so most repositories need only this setting. The ship flag --effort overrides it for one run."
         },
         "lightMaxLines": {
           "type": "integer",
@@ -232,7 +232,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Glob patterns (fnmatch; ** crosses directories) for files whose change is always Risk tier high in a PR body and runs at thorough effort, e.g. 'src/auth/**', 'db/migrations/**'."
+          "description": "Glob patterns (fnmatch; ** crosses directories) for files whose change is always Risk tier high in a PR body and runs at thorough effort, e.g. 'src/auth/**', 'db/migrations/**'. Not set: the built-in list of scripts/detect.py (sign-in, payments, secrets, migrations, release and deploy workflows). An empty list turns it off."
         },
         "secondOpinion": {
           "type": "object",

@@ -144,15 +144,15 @@ follow-up. Under `strict` or `thorough`, a second reviewer adds its own pass.
 **Why it matters:** every section is generated from something the run recorded, not written from
 memory, so you can trace any claim in the PR back to a file or a gate.
 
-![Anatomy of the pull request: Summary, Risk and Changes come from requirements.md and design.md; Testing from QA and exploratory QA; Verification from the readiness table and the run ledger; Proof from the proof manifest; Cost from the effort script; Review notes from the diff review](assets/how-it-works/19-pr-anatomy.excalidraw.svg)
+![Anatomy of the pull request: Summary, Risk and Changes come from requirements.md and design.md; Testing from QA and exploratory QA; Verification from the run ledger; Proof from the proof manifest; Cost from the effort script; Review notes from the diff review](assets/how-it-works/19-pr-anatomy.excalidraw.svg)
 
 A good reading order:
 
 1. **Summary and Risk.** What changes, the risk tier, and how to undo it. If the risk tier
    surprises you, stop and find out why.
-2. **Verification.** The readiness table, then the ledger: every gate, ran or skipped, with the
-   commit it ran on. CI checks the same ledger, and fails when a required stage is missing, failed
-   or older than the final commit. Read every **skipped** row and its reason.
+2. **Verification.** One line says what was checked. Below it is a line for each check that failed, was
+   skipped or is missing. The folded table has every gate with the commit it ran on. CI checks the same ledger, and fails when a required stage is missing, failed
+   or older than the final commit. Read those lines first.
 3. **Testing.** QA scenarios run, exploratory QA or why it was skipped, and any known failures,
    each with an owner and an expiry date.
 4. **Proof.** As above: open the evidence for the scenarios that matter most.

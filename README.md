@@ -70,7 +70,8 @@ this source checkout. Consumer plugin installations still use `/sdd:ship`.
 | [Reviewing the pipeline's work](docs/reviewing.md) | What to check in the spec, design, tests, QA evidence, diff review and pull request |
 | [Installation](docs/installation.md) | Flat copy, GitHub marketplace and vendored copy, and how to update each |
 | [Plugins](docs/plugins.md) | What `sdd`, `render` and `ci-runner` contain, and every skill |
-| [Configuration](docs/configuration.md) | What `sdd-init` sets up, `.claude/sdd/config.json`, placeholders, the SessionStart hook |
+| [Configuration](docs/configuration.md) | What works without a config, effort levels, sensitive files, the linter |
+| [Advanced configuration](docs/advanced-configuration.md) | Every other setting, `sdd-init`, the CI ledger check, running from another host |
 | [Branching](docs/branching.md) | GitHub Flow (default), trunk-based and Gitflow |
 | [Docs index](docs/INDEX.md) | Standards, research, and everything else in `docs/` |
 

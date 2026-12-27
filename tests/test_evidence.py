@@ -182,7 +182,8 @@ class SnapshotCompareTests(unittest.TestCase):
         self.assertFalse(s["commands"]["verify"]["ok"])
 
     def test_unknown_check_and_missing_config_are_usage_errors(self):
-        self.assertEqual(self.snap("x").returncode, 2)
+        self.assertEqual(self.snap("x", "--config", "nope.json").returncode, 2)
+        self.assertEqual(self.snap("x").returncode, 0)
         self.config(test="true")
         self.assertEqual(self.snap("x", "--only", "deploy").returncode, 2)
 

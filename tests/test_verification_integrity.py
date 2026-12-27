@@ -19,9 +19,8 @@ PR_TEMPLATE = ROOT / ".github/pull_request_template.md"
 
 # The one rule for the PR Verification section. create-pr and the publisher must both carry it.
 SHARED_VERIFICATION_RULE = (
-    "The Verification section is the readiness `--md` table, then the `ledger.py render` output, both pasted "
-    "unchanged. The readiness table goes under the Verification heading, before the render output. Both are "
-    "rebuilt on every push: run `gate-readiness.py --md`, then `ledger.py render`."
+    "The Verification section is the `ledger.py render` output, pasted unchanged and rebuilt on every push. It "
+    "says in one line what was checked and names only what a reader should know; the full table is folded."
 )
 
 STAGES = ["readiness", "design", "boundaries", "tests-ran", "tests-listed", "tests-readonly", "mutation",
@@ -34,7 +33,8 @@ VI_SCRIPTS = {
     "ledger": {"record", "render", "check"},
     "second-opinion": {"run"},
     "escapes": set(),
-    "evidence": {"snapshot", "compare"},
+    "evidence": {"snapshot", "compare", "lint"},
+    "detect": {"show", "sensitive"},
 }
 
 
@@ -96,8 +96,7 @@ class RunbookStageZeroAndLedgerTests(unittest.TestCase):
             "which key to set",
             "Exit 2 is a setup problem (unreadable config, unknown profile): stop and escalate",
             "`--status failed --exit 2 --reason \"<message>\"`",
-            "gate-readiness.py --profile <profile> --md",
-            "goes under the Verification heading of the PR description",
+            "a WARN is something to tell the user now, a SKIP needs nothing. It does not go into the PR.",
         ]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, stage0)
@@ -122,6 +121,9 @@ class RunbookStageZeroAndLedgerTests(unittest.TestCase):
         ledger = flat(section(self.raw, "## Ledger", "## State Machine"))
         for stage in STAGES:
             with self.subTest(stage=stage):
+                if stage == "lint":  # the linter's own command records it
+                    self.assertIn("scripts/evidence.py lint", ledger)
+                    continue
                 self.assertRegex(ledger, ledger_record(stage))
         self.assertIn("ran (with its exit code) or skipped (with a reason)", ledger)
 
@@ -188,7 +190,7 @@ class RunbookTestGateTests(unittest.TestCase):
             "Exit 2 is a setup problem: escalate",
             "gate-tests.py listed",
             "ledger.py record --stage tests-listed --status ran --exit <code>",
-            "When it is not set, record nothing: the readiness table already says so.",
+            "When it is not set, record nothing.",
         ]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, gates)
@@ -271,7 +273,8 @@ class RunbookTestGateTests(unittest.TestCase):
             "It runs again after any later code commit: a create-pr 2d fix or a CI_FAIL fix",
             "The per-task stages (`tests-ran`, `critique`, `qa`, `explore`) stay as recorded",
             "1. `readiness`: run `gate-readiness.py --profile <profile>` and record it.",
-            "2. `design`, `boundaries`, `mutation`, `proof` and `lint`",
+            "2. `lint`: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py lint`",
+            "`design`, `boundaries`, `mutation` and `proof`",
             "3. `tests-listed` and `tests-readonly` (standard, strict)",
             "`gate-tests.py readonly --tests-commit C1 --tests-commit C2 ... --all-tests` with the first task's `START` and every tests commit of the run",
             "Appended regression tests pass this check.",
@@ -307,10 +310,11 @@ class CreatePrVerificationTests(unittest.TestCase):
         self.step5 = flat(section(self.raw, "## Step 5: Build PR body", "## Step 6: Create or update PR"))
 
     def test_step2_records_each_check_as_a_whole_command(self):
-        for stage in ["review", "test", "lint", "pre-pr"]:
+        for stage in ["review", "test", "pre-pr"]:
             with self.subTest(stage=stage):
                 self.assertRegex(self.step2, ledger_record(stage))
-        self.assertIn("`--no-verify <reason>` records `review`, `test`, `lint` and `pre-pr` as skipped with that reason",
+        self.assertIn("(`evidence.py lint` records `lint` itself)", self.step2)
+        self.assertIn("`--no-verify <reason>` records `review`, `test` and `pre-pr` as skipped with that reason",
                       self.step2)
         self.assertNotIn("—", self.step2)
 
@@ -343,8 +347,8 @@ class PublisherVerificationTests(unittest.TestCase):
     def test_publisher_carries_the_same_shared_rule(self):
         self.assertIn(SHARED_VERIFICATION_RULE, self.text)
 
-    def test_fill_table_names_the_stage_zero_table_then_render(self):
-        self.assertIn("| Verification | the readiness `--md` table from Stage 0, then the `ledger.py render` output; "
+    def test_fill_table_names_the_render_output(self):
+        self.assertIn("| Verification | the `ledger.py render` output; "
                       "the rule is below |", self.raw)
 
 
@@ -514,7 +518,7 @@ class CreatePrPushAndFixTests(unittest.TestCase):
             "**After a fix.** A fix commit from 2a to 2d is a code commit after the records above",
             "Run `/sdd:review-diff --verify` on the fix, then `gate-review.py .review/findings.json --previous .review/pass1.json --final`",
             "This verification pass does not repeat the review.",
-            "Run the 2b snapshot again and record `test`, `lint` and `pre-pr` at the new HEAD.",
+            "Run the 2b snapshot and `evidence.py lint` again and record `test` and `pre-pr` at the new HEAD.",
             "ends with `ledger.py check --profile <profile>`",
         ]:
             with self.subTest(needle=needle):
@@ -522,7 +526,7 @@ class CreatePrPushAndFixTests(unittest.TestCase):
 
     def test_step5_rebuilds_on_update_before_push(self):
         step5 = flat(section(self.raw, "## Step 5: Build PR body", "## Step 6: Create or update PR"))
-        self.assertIn("On an update, Step 3 rebuilds both before the push, and the Step 6 update carries them.", step5)
+        self.assertIn("On an update, Step 3 rebuilds it before the push, and the Step 6 update carries them.", step5)
 
 
 class PublisherFixRoundTests(unittest.TestCase):
@@ -537,9 +541,9 @@ class PublisherFixRoundTests(unittest.TestCase):
 
 
 class DocsCiTests(unittest.TestCase):
-    """docs/configuration.md must name the trigger types and the failure messages ledger.py prints."""
+    """docs/advanced-configuration.md must name the trigger types and the failure messages ledger.py prints."""
 
-    DOCS = ROOT / "docs/configuration.md"
+    DOCS = ROOT / "docs/advanced-configuration.md"
     LEDGER = PLUGIN / "scripts/ledger.py"
     MESSAGES = [
         "no sdd-ledger line in the PR body",

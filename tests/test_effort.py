@@ -189,9 +189,18 @@ class SensitiveStartTests(RiskCase):
         self.configure()
         self.start("--pick", "light", "--paths", "src/authors.ts")
         self.assertEqual(self.level(), ("light", "fast"))
-        self.config.unlink()
+        self.configure(sensitive=[])
         self.start("--new", "--pick", "light", "--paths", "src/auth/a.ts")
         self.assertEqual(self.level(), ("light", "fast"))
+
+    def test_without_a_list_the_built_in_one_is_used(self):
+        self.config.unlink(missing_ok=True)
+        out = self.start("--pick", "light", "--paths", "src/auth/a.ts")[1]
+        self.assertEqual(self.level(), ("thorough", "standard"))
+        self.assertIn("matches the built-in list **/auth/**", out)
+        for path in ("docs/auth.md", "src/auth.test.ts", "tests/auth/a.py", ".github/workflows/ci.yml", "src/authors.ts"):
+            self.start("--new", "--pick", "light", "--paths", path)
+            self.assertEqual(self.level(), ("light", "fast"), path)
 
     def test_how_a_path_is_written_does_not_matter(self):
         self.configure(sensitive=["src/auth/**", "**/secrets.*", "Dockerfile"])
@@ -569,7 +578,7 @@ class RenderTests(EffortCase):
         self.branch = "feat/b"
         self.assertEqual(self.run_cli("render"), (0, ""))
         self.run_cli("stage", "spec")
-        self.assertIn("### Cost", self.run_cli("render")[1])
+        self.assertIn("**Cost:**", self.run_cli("render")[1])
 
     def test_cost_table_and_payload(self):
         self.start()
@@ -583,7 +592,7 @@ class RenderTests(EffortCase):
         saved = self.state.read_text()
         code, out = self.run_cli("render")
         self.assertEqual((code, self.state.read_text()), (0, saved))
-        self.assertIn("Effort `standard`, profile `standard`: 36 of 180 minutes used.", out)
+        self.assertIn("**Cost:** `standard` effort, 36 of 180 minutes used, 120,000 tokens reported.", out)
         self.assertIn("| implement | 30.0 | 0 | 120,000 |", out)
         self.assertIn("| qa | 6.0 | 2 | not reported |", out)
         payload = json.loads(base64.b64decode(re.search(r"<!-- sdd-cost:v1:(\S+) -->", out)[1]))

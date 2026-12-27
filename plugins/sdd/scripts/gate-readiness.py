@@ -8,7 +8,8 @@ order and prints one line per gate:
   SKIP <gate>: <reason>
   WARN <gate>: <reason> (set <key>)
 
-A WARN means the gate will not run and the key is what turns it on. Under the strict
+A command that is not set is looked up by detect.py, so a repository needs no config. A WARN means that a
+person must act: the gate was asked for and cannot run, and the key turns it on. A SKIP needs nothing. Under the strict
 profile a WARN on `test` or `mutation` is a refusal: the script adds
 `FAIL: strict requires <gate>: set <key>` after the gate lines and exits 1.
 
@@ -20,6 +21,7 @@ Usage: gate-readiness.py [--profile fast|standard|strict] [--config PATH] [--md]
 Exit:  0 no refusal, 1 strict refusal, 2 unreadable or invalid config, unknown profile.
 """
 import argparse
+import importlib.util
 import json
 import os
 import sys
@@ -34,9 +36,28 @@ class UsageError(Exception):
     pass
 
 
-def load_config(path):
+def found_command(name):
+    """Whether detect.py finds a command. Without detect.py beside this script, nothing is found."""
+    script = Path(__file__).with_name("detect.py")
+    if not script.is_file():
+        return False
+    spec = importlib.util.spec_from_file_location("detect", script)
+    detect = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(detect)
+    try:
+        return bool(detect.commands(detect.repo_root() or os.getcwd(), {}, [name])[0][name])
+    except (detect.DetectError, OSError):
+        return False
+
+
+def load_config(path, named=True):
+    """The config object. A missing file at the default path is an empty config."""
     try:
         text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if not named:
+            return {}
+        raise UsageError(f"cannot read config {path}: No such file or directory")
     except OSError as e:
         raise UsageError(f"cannot read config {path}: {e.strerror}")
     except UnicodeDecodeError as e:
@@ -96,18 +117,21 @@ def evaluate(config, profile):
     def has(dotted):
         return is_set(get(config, dotted))
 
+    def command(name):
+        value = get(config, f"commands.{name}")
+        return is_set(value) if value is not None else found_command(name)
+
     strict = profile == "strict"
     fast = profile == "fast"
     flag = get(config, "pipeline.explore")
     explore = flag if isinstance(flag, bool) else not fast
     asked_mutate = strict or get(config, "pipeline.mutate") is True
-    driven = any(has(k) for k in ("verify.cli", "devServer.url", "commands.devHost"))
 
     rows = [
-        gate_row("test", has("commands.test"), "no test command", "commands.test"),
-        gate_row("lint", has("commands.lint"), "no lint command", "commands.lint"),
+        gate_row("test", command("test"), "no test command found", "commands.test"),
+        run_row("lint") if command("lint") else skip_row("lint", "no linter in this repository"),
         skip_row("design", "profile fast") if fast else run_row("design"),
-        gate_row("boundaries", has("boundaries"), "no import rules", "boundaries"),
+        run_row("boundaries") if has("boundaries") else skip_row("boundaries", "no import rules, optional"),
     ]
     if not asked_mutate:
         rows.append(skip_row("mutation", f"profile {profile} and pipeline.mutate not set"))
@@ -117,13 +141,11 @@ def evaluate(config, profile):
     if fast:
         rows.append(skip_row("qa", "profile fast"))
     else:
-        rows.append(gate_row("qa", has("verify.cli"),
-                             "the tester writes its own launch steps", "verify.cli"))
+        rows.append(run_row("qa"))
     if not explore:
         rows.append(skip_row("explore", "explore is off"))
     else:
-        rows.append(gate_row("explore", driven,
-                             "no verify.cli, devServer.url or commands.devHost", "verify.cli"))
+        rows.append(run_row("explore"))
     if fast and not explore:
         rows.append(skip_row("proof", "profile fast"))
     else:
@@ -132,10 +154,9 @@ def evaluate(config, profile):
     if not strict:
         rows.append(skip_row("review-second", f"profile {profile}"))
     else:
-        rows.append(gate_row("review-second", has("review.secondOpinion.command"),
-                             "no second reviewer", "review.secondOpinion.command"))
-    rows.append(gate_row("risk", has("review.sensitivePaths"),
-                         "every PR is tiered by judgement", "review.sensitivePaths"))
+        rows.append(run_row("review-second") if has("review.secondOpinion.command")
+                    else skip_row("review-second", "no second reviewer, optional"))
+    rows.append(run_row("risk"))
     return rows
 
 
@@ -174,12 +195,11 @@ def markdown_lines(rows):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Report which ship gates run, skip or warn.")
     ap.add_argument("--profile", help="fast, standard or strict (default: pipeline.profile, else standard)")
-    ap.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG,
-                    help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json)")
+    ap.add_argument("--config", help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     ap.add_argument("--md", action="store_true", help="print a Markdown table")
     args = ap.parse_args(argv)
     try:
-        config = load_config(args.config)
+        config = load_config(args.config or os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG, named=bool(args.config))
         profile = resolve_profile(args.profile, config)
     except UsageError as e:
         print(f"gate-readiness: {e}", file=sys.stderr)

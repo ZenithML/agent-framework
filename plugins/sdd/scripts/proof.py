@@ -376,6 +376,9 @@ def cmd_list(args):
     if not entries and not m.get("skipped"):
         lines.append("No proof recorded.")
     if args.md and entries:
+        scenarios = len({e.get("scenario") for e in entries})
+        lines += [f"{len(entries)} record{'s' * (len(entries) != 1)} for {scenarios} "
+                  f"scenario{'s' * (scenarios != 1)}.", "", "<details><summary>Every record</summary>", ""]
         lines.append("| Scenario | Kind | Phase | Bug | File | Commit | Note |")
         lines.append("|---|---|---|---|---|---|---|")
         for e in entries:
@@ -384,6 +387,7 @@ def cmd_list(args):
             cells.append(head[:7])
             cells.append(e.get("note"))
             lines.append("| " + " | ".join(md_cell(c) for c in cells) + " |")
+        lines += ["", "</details>"]
     elif entries:
         for e in entries:
             lines.append(f"{e.get('id')} {e.get('phase')} {e.get('kind')} {e.get('scenario')} "
