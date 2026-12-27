@@ -108,7 +108,8 @@ look at it in the running screen -> `ASSETS.md`
 
 Cleared variables: names ending in `_API_KEY`, `_API_KEY_ID`, `_API_KEY_SECRET` or `_AUTH_TOKEN`, names starting with
 `SPRITE_GEN_`, names starting with
-`CLAUDE_CODE_USE_`, `AWS_BEARER_TOKEN_BEDROCK` and `AGY_ADC_AUTH`. Refused options apply to `pixel`, `paint` and `edit` only, never to the script arguments of `blend`.
+`CLAUDE_CODE_USE_`, `AWS_BEARER_TOKEN_BEDROCK` and `AGY_ADC_AUTH`. `pixel --subject` first reads `claude auth status --json` with the cleared environment and exits 1, starting nothing, unless doctor would call Claude ready. `--scene` may be given more than once; all files count.
+Refused options apply to `pixel`, `paint` and `edit` only, never to the script arguments of `blend`.
 The wrapper reads tokens left to right: `--opt=value`, or `--opt value`, where the token after an option that takes a value is
 data and is not scanned (`--prompt --yes` is a prompt). A token refuses when it equals a refused option or is a prefix of one (`--r`, `--y` too), and is not a
 prefix of an allowed option of that command (`--prov` refuses, `--pro` is left to upstream as ambiguous). Values that start with a dash are joined as
