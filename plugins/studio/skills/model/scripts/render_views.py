@@ -2,6 +2,8 @@
 
     studio.py blend render_views.py -- FILE.glb OUT_DIR [--size 768]
 
+It writes FILE-front.png, FILE-side.png and FILE-three_quarter.png into OUT_DIR.
+
 Runs inside Blender 5.x or with the bpy package. Cycles on the CPU, so it needs no screen or GPU. It
 shows the file as `studio.py glb` counts it (only the lowest `_LOD<n>`, no colliders) and a rigged
 file in its rest pose.
@@ -42,7 +44,7 @@ def parse_args(argv):
     """The arguments after `--`; Blender puts its own before it."""
     parser = argparse.ArgumentParser(prog="render_views.py")
     parser.add_argument("file", help="the GLB to look at")
-    parser.add_argument("out_dir", help="where front.png, side.png and three_quarter.png go")
+    parser.add_argument("out_dir", help="where FILE-front.png, FILE-side.png and FILE-three_quarter.png go")
     parser.add_argument("--size", type=positive, default=768, help="edge of each picture in pixels")
     return parser.parse_args(argv[argv.index("--") + 1:] if "--" in argv else argv[1:])
 
@@ -210,7 +212,9 @@ def render(path, out_dir, size):
         for light, (light_turn, light_height, _, _) in LIGHTS.items():
             towards = direction(turn + light_turn, light_height)
             lights[light].rotation_euler = (-towards).to_track_quat("-Z", "Y").to_euler()
-        picture = os.path.join(out_dir, f"{name}.png")
+        # a contact sheet labels a picture with its file name only, so the name says which model
+        stem = os.path.splitext(os.path.basename(path))[0]
+        picture = os.path.join(out_dir, f"{stem}-{name}.png")
         bpy.context.scene.render.filepath = picture
         bpy.ops.render.render(write_still=True)
         print(picture, flush=True)
