@@ -49,7 +49,7 @@
    - A reused `--out` first loses the PNGs named in its `report.json`, and that report; nothing else is deleted.
    - A page with `<meta name="ui-design-sheet">` gets no `same picture` note; for other pages the printed note adds
      `(set the theme with --dark-class or --dark-attr)`.
-   - Files are `01-<slug>-<width>-<scheme>.png`. A page over 10,000 px is cut there and marked `cut`. `report.json` also has the final
+   - Files are `01-<slug>-<width>-<scheme>.png`. A page over 10,000 px is cut there and marked `cut`. A checkbox or radio button whose label is 24 by 24 px or more is not a small target. `report.json` also has the final
      URL, so a redirect to a sign-in page shows. Bad arguments or a missing file: exit 2.
 4. **Skills.** `system`: look for `DESIGN.md`, read the theme sources or ask, write the file, `lint`, `drift`, show, and offer one line for
    `AGENTS.md` ("Before UI work, read `DESIGN.md`"), written after a yes. `icons`: style from `DESIGN.md`, draw, `svg --sheet`, `shoot.mjs` on the sheet, look.

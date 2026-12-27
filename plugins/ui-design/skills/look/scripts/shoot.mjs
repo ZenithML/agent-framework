@@ -230,9 +230,13 @@ function smallTargets() {
     }
     return false;
   };
+  const large = ({ width, height }) => width >= 24 && height >= 24;
+  // A tap on its label ticks a checkbox or radio button, so a large label is a large target.
+  const labelled = (el) => el.matches('input[type=checkbox], input[type=radio]')
+    && [...el.labels].some((label) => large(label.getBoundingClientRect()));
   return [...document.querySelectorAll(selector)].flatMap((el) => {
     const { width, height } = el.getBoundingClientRect();
-    if (!width || !height || (width >= 24 && height >= 24)) return [];
+    if (!width || !height || large({ width, height }) || labelled(el)) return [];
     if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || inLine(el)) return [];
     const label = (el.getAttribute('aria-label') || el.textContent || el.value || '').trim().slice(0, 40);
     const element = el.tagName.toLowerCase() + (el.id ? `#${el.id}` : '') + (label ? ` "${label}"` : '');
