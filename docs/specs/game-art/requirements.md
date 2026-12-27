@@ -13,7 +13,7 @@ checking half. Good open-source tools for the missing parts exist and need no ex
 
 ## Goals
 
-- One skill, `director`, turns a game idea into an art bible and an asset list, then drives the other skills
+- One skill, `director`, turns a game idea into an art direction file and an asset list, then drives the other skills
   through it: one finished asset of each kind first, then the rest.
 - A `model-3d` skill builds rigged, textured, game-ready GLB models in Blender with pinned upstream skills.
 - One command says whether a GLB, or a whole scene of them, fits a PC or a standalone VR budget.
@@ -105,14 +105,21 @@ file is removed, and an edited one stays with a warning.
 ### Story 9: the director
 **Given** a user describes a game (for example a 3D action RPG that also has a VR version)
 **When** the agent follows the `director` skill
-**Then** it writes `docs/art/bible.md` (style, scale, camera, platforms and budgets, skeleton, naming, palette) and
+**Then** it writes `docs/art/art-direction.md` (style, scale, camera with VR eye height, palette, lighting,
+silhouettes, materials, animation with the shared skeleton, platforms and budgets, naming, folders) and
 `docs/art/assets.md` (one row per asset: name, kind, route, platform, status), makes one asset per kind and shows it before
 making the rest, and sends each row to `model-3d`, `draw-2d` or `dcg`. For PC and VR it plans one master with a lighter VR version.
+
+**Given** a `DESIGN.md` at the repository root
+**When** the director or `draw-2d` works
+**Then** what is drawn flat on the screen follows `DESIGN.md` and what is in the world and lit follows
+`art-direction.md`; a colour with a meaning in both is named by its token, not copied. Without the file,
+`draw-2d` uses `art-direction.md`. The file is not required, and is not created unless the user asks.
 
 ### Story 10: 3D models
 **Given** a row for a character, creature, weapon, prop or environment piece
 **When** the agent follows the `model-3d` skill
-**Then** it works from a concept image or the bible, uses the pinned Blender skills, shares one humanoid skeleton,
+**Then** it works from a concept image or the art direction file, uses the pinned Blender skills, shares one humanoid skeleton,
 makes LODs, exports GLB, looks at renders of it, passes the budget check, and records sources in `ASSETS.md`.
 
 **Given** the name of a pinned upstream skill set

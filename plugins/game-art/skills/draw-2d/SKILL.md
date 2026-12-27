@@ -10,9 +10,10 @@ licences: `${CLAUDE_PLUGIN_ROOT}/standards/art.md`. Run every command from the p
 
 ## Step 1: Style brief
 
-Write five lines before drawing, from `docs/art/bible.md` when it exists: subject and use, size
-on screen in px, style and references, palette, background (transparent or not). Add the file
-name in lower-case with dashes.
+Write five lines before drawing: subject and use, size on screen in px, style and references,
+palette, background (transparent or not). Add the file name in lower-case with dashes.
+For UI and icons, take them from `DESIGN.md` at the repository root when it exists, and otherwise
+from `docs/art/art-direction.md`; all other art follows `docs/art/art-direction.md`.
 
 ## Step 2: Pick the route
 

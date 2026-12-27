@@ -11,7 +11,7 @@
    (`frames`, `tune`, `trap`, `dcg`) except `render-init`, which becomes `game-art-init`.
    Every `/render:<skill>` in the repository's live docs and skills becomes `/game-art:<skill>`; old specs stay as written.
    Version 0.4.0. `marketplace.json` lists `game-art` and gains `"renames": {"render": "game-art"}`.
-2. **Three new skills**, each with `evaluations/baseline-evals.json`: `director` (bible, asset list, order of work),
+2. **Three new skills**, each with `evaluations/baseline-evals.json`: `director` (art direction, asset list, order of work),
    `draw-2d` (2D and UI), `model-3d` (3D). They share `plugins/game-art/skills/director/scripts/game_art.py`, one Python 3
    standard-library file. It holds the pins and starts upstream tools:
 
@@ -67,7 +67,7 @@
    `blender-character-rigging` (rig, weights), `blender-animation` (`retarget`), `blender-environment-kits` (`kit_check`), `blender-game-optimization`
    (`make_lods --rename` gives `_LOD0`...), `blender-texture-baking`, `blender-export-pipelines`. The humanoid skeleton is the Quaternius Universal Animation
    Library rig (CC0, 120+ clips) saved once as `art/rig/humanoid.blend`; when the user has not downloaded it, a Rigify rig from
-   `blender-character-rigging` takes its place, and the bible says which. With only the `bpy` package: simple props and weapons by `blend`, no
+   `blender-character-rigging` takes its place, and the art direction file says which. With only the `bpy` package: simple props and weapons by `blend`, no
    upstream gates, and the skill says to install Blender before characters and creatures. That script saves a `.blend` in
    `art/<Name>/` so that the VR step works, and exports with our own glTF call; upstream scripts are only ever run by an installed Blender, and `skills/model-3d/scripts/render_views.py` (ours, run by `blend`) renders a GLB from front, side and three-quarter
    with Cycles on the CPU, so the look step works without Blender too. In `director`, rows a missing tool blocks are marked `blocked` and the rest go on.
@@ -102,6 +102,7 @@ look at it in the running screen -> `ASSETS.md`
 | 10 | Blender in a cloud container | require an install; `bpy` package | either, said openly | `bpy` runs our own scripts; upstream tools still need the real program |
 | 11 | Image-to-3D | Hunyuan3D-2.1; TRELLIS.2; none | none built in, TRELLIS.2 named | Hunyuan3D's licence leaves out the EU; TRELLIS.2 is MIT but needs a 24 GB NVIDIA GPU |
 | 1 | Plugin name | `render`, `art`, `visual`, `studio`, `game-art` | `game-art` | game-art: says what the package makes; `studio` was too generic |
+| 12 | Name of the style file, and its split with `DESIGN.md` | one file for both; `DESIGN.md` only; `docs/art/art-direction.md` beside an optional `DESIGN.md` | `art-direction.md` for the world and lit, `DESIGN.md` for what is drawn flat on the screen, one home per fact | the user's choice of name; `DESIGN.md`'s tokens describe screens, not lighting, materials or silhouettes |
 | 2 | Upstream code | copy, submodule, run at a pinned commit | run at a pinned commit through uv | no copied code, exact version, credit stays with the authors |
 | 3 | Painted route | several providers; Antigravity only | Antigravity only | the user's choice; one quota and one set of terms to explain |
 | 4 | Pixel art inside a session | always a nested `claude` run; the session writes the grid | the session writes the grid, nested run optional | no second sign-in, works in any agent, upstream still checks the grid |
@@ -179,6 +180,7 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 - **Scenario:** blend uses Blender first — Given Blender is or is not installed When `blend` runs Then it says which one runs the script and returns its exit code
 - **Scenario:** the director and model-3d skills cover their steps — Given both SKILL.md files When read Then every step of Stories 9 and 10 is there
 - **Scenario:** the skill covers the steps — Given the art SKILL.md When read Then it names the style, routes, two-image limit, checks, accessibility checks (1.1.1, 1.4.5, 1.4.11), real screen, `ASSETS.md` row and the Antigravity case
+- **Scenario:** screens follow DESIGN.md — Given the director and draw-2d skills and the art standard When read Then flat screen art goes to `DESIGN.md` when it exists, world art to `art-direction.md`, and `DESIGN.md` is neither required nor created unasked
 - **Scenario:** the pins are cited — Given the Upstream table When compared with `game_art.py` Then commits match and each row has author, licence and use
 - **Scenario:** the marketplace maps the old name — Given `marketplace.json` When read Then `renames.render` is `game-art`
 - **Scenario:** render install moves to game-art — Given a flat render install with an edited skill When re-installed Then it is under `game-art-*` with the edit
@@ -202,7 +204,7 @@ Run `upstream blender-game-skills` twice. Both print one folder that holds `blen
 
 #### The director plan
 
-In an empty folder, follow the director skill for "a 3D action RPG, later also in VR", up to the first asset. `docs/art/bible.md` and
+In an empty folder, follow the director skill for "a 3D action RPG, later also in VR", up to the first asset. `docs/art/art-direction.md` and
 `docs/art/assets.md` exist with the fields and columns of Story 9, every 3D row has a VR version, and one weapon GLB passes `glb` for both profiles.
 
 #### Nothing paid can run

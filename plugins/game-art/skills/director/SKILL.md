@@ -1,6 +1,6 @@
 ---
 name: director
-description: Turn a game idea into an art bible and an asset list, then make the assets in order like a studio — one finished asset of each kind first, then the rest. Use for "make the art for my game" or a whole set of assets, in 2D, 3D, PC or VR. Does not trigger for one model (use model-3d instead), one image or icon (use draw-2d instead), a three.js model or sound built in code (use dcg instead), or judging rendered frames (use frames instead).
+description: Turn a game idea into an art direction file and an asset list, then make the assets in order like a studio — one finished asset of each kind first, then the rest. Use for "make the art for my game" or a whole set of assets, in 2D, 3D, PC or VR. Does not trigger for one model (use model-3d instead), one image or icon (use draw-2d instead), a three.js model or sound built in code (use dcg instead), or judging rendered frames (use frames instead).
 ---
 
 **Usage:** `/game-art:director {game idea}`, or `/game-art:director` to carry on with `docs/art/assets.md`.
@@ -15,8 +15,10 @@ Run every command from the project root.
 
 ## Step 1: Look before asking
 
-If `docs/art/bible.md` and `docs/art/assets.md` exist, read them and go to step 4. Do not
-rewrite them. Otherwise check the machine:
+If `docs/art/art-direction.md` and `docs/art/assets.md` exist, read them and go to step 4. Do not
+rewrite them. A `DESIGN.md` at the repository root, when there is one, defines the screens: read it,
+and take UI values from it. It is not required, and you do not create it unless the user asks.
+Otherwise check the machine:
 
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
@@ -35,17 +37,18 @@ Ask only what the idea leaves open, all in one message, with defaults the user c
 engine or renderer, the size of a first playable (how many characters, creatures, weapons,
 rooms), and where the game loads assets from (default `assets/`).
 
-## Step 3: Write the bible and the asset list
+## Step 3: Write the art direction and the asset list
 
 Write both files before making any asset.
 
-`docs/art/bible.md`:
+`docs/art/art-direction.md`:
 
 ```markdown
-# Art bible: <game>
+# Art direction: <game>
 
 ## Style
-<two sentences, the references, what is never done>
+Mood: <three words>. References: <two or three>. How realistic: <stylised ... photographic>.
+Do: <...>. Never: <...>.
 
 ## Scale
 1 unit = 1 m. Hero height <1.8> m. Door <1.2 x 2.4> m. Kit grid <2> m.
@@ -53,6 +56,25 @@ Write both files before making any asset.
 ## Camera
 <third person, distance, lens>. VR: <first or third person>, eye height <1.6> m.
 Subject height on screen: <128> px.
+
+## Palette
+World colours: <6 to 12 hex colours, each with its use>.
+A colour that means something in game and UI: its token name from `DESIGN.md` when that file
+exists, never copied: <enemy = colors.danger>.
+
+## Lighting
+Light: <key direction and colour, ambient>. Fog: <colour, distance>. Time of day: <...>.
+
+## Silhouettes
+Read from afar by shape. Hero: <...>. Enemy: <...>. Loot: <...>.
+
+## Materials
+Metal: <...>. Roughness: <...>. Wear: <...>. Texel density: <512> px per m.
+
+## Animation
+Style: <snappy | weighty | realistic>. Shared skeleton: one for all humanoids,
+`art/rig/humanoid.blend`, from <Quaternius Universal Animation Library (CC0) | a Rigify rig>.
+Creatures: one rig per body type.
 
 ## Platforms and budgets
 Checked by `game_art.py glb`. A value at the limit passes.
@@ -65,18 +87,11 @@ Checked by `game_art.py glb`. A value at the limit passes.
 A VR scene in view: at most 1,300,000 triangles and 200 draw calls.
 PC and VR: one master per asset, exported as `<Name>.glb` and a lighter `<Name>_VR.glb`.
 
-## Skeleton
-One humanoid skeleton for all humanoids: `art/rig/humanoid.blend`, from <Quaternius Universal
-Animation Library (CC0) | a Rigify rig>. Creatures: one rig per body type.
-
 ## Naming
 `CH_` character, `CR_` creature, `WP_` weapon, `PR_` prop, `AR_` architecture kit piece,
 `EN_` environment; PascalCase after it. Meshes `<Name>_<Part>_LOD<n>`, colliders `COL_<part>`,
 sockets `SOCKET_<role>`, clips `<Name>_<Clip>` with `_loop` when it loops. 2D files in
 lower-case with dashes.
-
-## Palette
-<6 to 12 hex colours, each with its use>
 
 ## Folders
 Sources `art/`, delivered files `<assets/>`, source records `<assets/>ASSETS.md`.
@@ -114,10 +129,10 @@ For each kind, in the order above, take the first row and follow its skill to th
 concept, build, checks, renders, `ASSETS.md` row, status `checked`. A concept image comes from
 `/game-art:draw-2d`. Without `agy` there is no painted concept: a written brief in `art/<Name>/ref/brief.md` (silhouette,
 parts, sizes, materials, colours), or the user's own reference picture, replaces it, with the user's yes. When a missing tool blocks a row (without Blender, the hero character), mark it
-`blocked` and go on with the next kind; take scale and style from the bible. Then **stop**: show the renders or images and the check output, and ask the user
+`blocked` and go on with the next kind; take scale and style from the art direction file. Then **stop**: show the renders or images and the check output, and ask the user
 to look. Do not start a second asset of any kind before that.
 
-After the yes, set the rows you made to `approved` and write what was learned into the bible (measured
+After the yes, set the rows you made to `approved` and write what was learned into the art direction file (measured
 scale, texel density, the rig, the export command). After changes, redo only what they name.
 
 ## Step 5: The rest

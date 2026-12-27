@@ -11,8 +11,8 @@ evidence. Open one pinned `blender-skills` skill where it adds a tool. Rules and
 
 ## Step 1: Inputs
 
-1. Read `docs/art/bible.md` (scale, camera, budgets, skeleton, naming) and the asset's row in
-   `docs/art/assets.md`. Without a bible, ask for platform (PC, VR), real size and budget.
+1. Read `docs/art/art-direction.md` (scale, camera, budgets, skeleton, naming) and the asset's row in
+   `docs/art/assets.md`. Without that file, ask for platform (PC, VR), real size and budget.
 2. Have a concept image in `art/<Name>/ref/`. If there is none, make one with `/game-art:draw-2d`
    (front and side view, plain background) and get the user's yes. Status `concept`. Without `agy`
    there is no painted concept: a written brief of a few lines in `art/<Name>/ref/brief.md` (silhouette,
@@ -61,7 +61,7 @@ there are then no upstream gates, so say that in your report.
 ## Step 3: Follow the spine
 
 Read `$I3D/SKILL.md` and, for the asset's category, its section in `$I3D/references/categories.md`.
-Work in `art/<Name>/`. The bible's budgets win over the upstream table. Pillow is needed only by
+Work in `art/<Name>/`. The art direction's budgets win over the upstream table. Pillow is needed only by
 the compare sheet. The spine's `scripts/...` commands run like this:
 
 ```bash
@@ -72,7 +72,7 @@ uv run --no-project --with pillow "$I3D"/scripts/compose_review.py --help
 
 | Phase | Script in `$I3D/scripts` | Also open |
 |---|---|---|
-| 0 brief, 1 master file | `init_master.py` | `TARGET` comes from the bible |
+| 0 brief, 1 master file | `init_master.py` | `TARGET` comes from the art direction |
 | 2 blockout, 3 forms | `review_render.py`, `compose_review.py`, `world_gate.py` | |
 | 4 topology and LODs | `validate.py` | `blender-game-optimization` |
 | 5 UVs, baking, materials | `bake_maps.py` | `blender-texture-baking` |
@@ -180,7 +180,7 @@ python3 "$S" blend art/build/save_rig.py -- "$PWD/art/build/rigify.blend" "$PWD/
 The shared rig then has the first character's proportions and no clips. It is not fitted again
 with Rigify: later characters move the joints of their copy, as below.
 
-Write which one in the bible. For a character, `build/06_rig.py` takes a copy of the shared rig,
+Write which one in the art direction file. For a character, `build/06_rig.py` takes a copy of the shared rig,
 keeps every bone name and moves the joints (in edit mode) to the character's proportions. Run it
 with `--master art/<Name>/<Name>_baked.blend`:
 

@@ -8,7 +8,7 @@
       "id": "model-3d-001-happy-path",
       "query": "Use the model-3d skill to build CH_Knight from art/CH_Knight/ref/front.png for PC and VR.",
       "expected_behavior": [
-        "Reads docs/art/bible.md and runs game_art.py upstream blender-game-skills and blender-skills",
+        "Reads docs/art/art-direction.md and runs game_art.py upstream blender-game-skills and blender-skills",
         "Follows the phases of blender-image-to-3d in art/CH_Knight/ and uses art/rig/humanoid.blend for the skeleton",
         "Exports CH_Knight.glb and CH_Knight_VR.glb, looks at renders, and runs game_art.py glb with --profile pc and --profile vr and --kind character",
         "Adds a row to ASSETS.md with file, source, tool and commit, prompt or grid and licence, then sets the row to checked"

@@ -141,7 +141,7 @@ code-driven rigged 3D models and procedural audio.
 
 | Skill | Does |
 |---|---|
-| `/game-art:director` | Turn a game idea into an art bible and an asset list, make one finished asset of each kind first, then the rest; PC and VR |
+| `/game-art:director` | Turn a game idea into an art direction file and an asset list, make one finished asset of each kind first, then the rest; PC and VR |
 | `/game-art:model-3d` | Build a rigged, textured GLB in Blender with pinned upstream skills, with LODs, a VR version and a triangle budget check |
 | `/game-art:draw-2d` | Sprites, icons, textures, concept images and UI art as SVG, a pixel grid or a painted image, checked before use |
 | `/game-art:game-art-init` | Build the apparatus: determinism, capture, the named set, budgets. Run once, **before** any perceptual work |

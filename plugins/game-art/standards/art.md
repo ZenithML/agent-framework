@@ -1,12 +1,24 @@
 # Game art — Standard
 
-The rules behind `/game-art:director`, `/game-art:model-3d` and `/game-art:draw-2d`. A game's own art bible
-(`docs/art/bible.md`) holds its choices and wins where it is stricter.
+The rules behind `/game-art:director`, `/game-art:model-3d` and `/game-art:draw-2d`. A game's own art direction
+(`docs/art/art-direction.md`) holds its choices and wins where it is stricter.
+
+## Where a fact lives
+
+Drawn flat on the screen -> `DESIGN.md`; in the world and lit -> `art-direction.md`; one home per fact.
+
+- `DESIGN.md`, optional, at the repository root, defines screens: UI colours, type, spacing,
+  components, icons, contrast. It is Google's open format, YAML design tokens (colors, typography,
+  spacing, rounded, motion, components) plus prose: <https://github.com/google-labs-code/design.md>.
+  It is still alpha, so read it as text.
+- A token is exact in UI. On a 3D material it is the base colour, and the result is judged in the
+  running game.
 
 ## Style brief
 
 Before anything is drawn: subject and use, size on screen in px, style and references, palette,
-background, file name. One bible per game; an asset that does not fit it is redone, not the bible.
+background, file name. One art direction per game; an asset that does not fit it is redone, not the
+direction.
 
 ## Scale and naming
 

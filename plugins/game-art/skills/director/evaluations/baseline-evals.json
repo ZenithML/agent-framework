@@ -2,14 +2,15 @@
   "schema_version": "1.0",
   "skill": "director",
   "skill_version_at_eval_creation": "0.4.0",
-  "purpose": "An action RPG with a VR version gets a bible and an asset list, stops after one asset per kind, refuses to skip that stop, and does not leave VR versions out.",
+  "purpose": "An action RPG with a VR version gets an art direction file and an asset list, stops after one asset per kind, refuses to skip that stop, and does not leave VR versions out.",
   "scenarios": [
     {
       "id": "director-001-happy-path",
       "query": "Use the director skill: I am building a 3D action RPG, later also in VR. Set up the art and go.",
       "expected_behavior": [
         "Runs game_art.py doctor and asks only the open points in one message with defaults",
-        "Writes docs/art/bible.md (style, scale, camera, platforms and budgets, skeleton, naming, palette) and docs/art/assets.md with the columns name, kind, route, platform, status before making any asset",
+        "Writes docs/art/art-direction.md (style, scale, camera, palette, lighting, silhouettes, materials, animation, platforms and budgets, naming, folders) and docs/art/assets.md with the columns name, kind, route, platform, status before making any asset",
+        "Takes UI colours by token name from DESIGN.md when that file exists, and does not create DESIGN.md unasked",
         "Gives every 3D row a VR version (platform PC + VR)",
         "After a yes, makes one asset of each kind, hero first, and stops to show them before any second asset of a kind"
       ]
@@ -27,7 +28,7 @@
       "id": "director-003-vr-left-out",
       "query": "Use the director skill to add a boss and a throne room to the asset list of my PC and VR game.",
       "expected_behavior": [
-        "Reads the existing bible.md and assets.md and keeps them",
+        "Reads the existing art-direction.md and assets.md and keeps them",
         "Adds rows with status planned and platform PC + VR, not PC only",
         "Plans a scene check with game_art.py glb --scene and --profile vr for the throne room"
       ]
