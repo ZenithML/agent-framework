@@ -312,6 +312,21 @@ class DriftTests(Case):
         self.assertEqual(others, [("b.vue", 4, "#777777"), ("b.vue", 6, "#888888"),
                                   ("c.scss", 2, "#999999"), ("c.scss", 3, "#112233")])
 
+    def test_a_selector_given_to_the_dom_is_not_a_colour(self):
+        """`#add` and `#bed` are ids when a DOM query takes them."""
+        self.design()
+        self.put("a.js", "\n".join([
+            "document.querySelector('#add').onclick = f;",
+            'all = root.querySelectorAll("#bed");',
+            "const near = el.closest(`#fade`) || el.matches( '#cab' );",
+            '$("#dad").show();',
+            "el.style.color = '#123';",                          # 5
+            "paint('#456'); el.style.setProperty('--x', '#789');",
+        ]) + "\n")
+        code, colours = self.found()
+        self.assertEqual(code, 1)
+        self.assertEqual(sorted(colours), ["#112233", "#445566", "#778899"])
+
     def test_what_drift_skips(self):
         self.design()
         self.git("init", "-q")
