@@ -14,7 +14,9 @@ evidence. Open one pinned `blender-skills` skill where it adds a tool. Rules and
 1. Read `docs/art/bible.md` (scale, camera, budgets, skeleton, naming) and the asset's row in
    `docs/art/assets.md`. Without a bible, ask for platform (PC, VR), real size and budget.
 2. Have a concept image in `art/<Name>/ref/`. If there is none, make one with `/studio:art`
-   (front and side view, plain background) and get the user's yes. Status `concept`.
+   (front and side view, plain background) and get the user's yes. Status `concept`. Without `agy`
+   there is no painted concept: a written brief of a few lines in `art/<Name>/ref/brief.md` (silhouette,
+   parts, sizes, materials, colours), or the user's own reference picture, replaces it, with the user's yes.
 
 ## Step 2: Tools
 
@@ -33,20 +35,22 @@ Blender, leave them empty):
 S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
 VIEWS="${CLAUDE_PLUGIN_ROOT}/skills/model/scripts/render_views.py"
 mkdir -p art/build
-BGS="$(python3 "$S" upstream blender-game-skills)" && BS="$(python3 "$S" upstream blender-skills)" &&
+BGS="$(python3 "$S" upstream blender-game-skills)" || BGS=""
+BS="$(python3 "$S" upstream blender-skills)" || BS=""
 cat > art/build/env.sh <<EOF
 S="$S"
 VIEWS="$VIEWS"
-I3D="$BGS/blender-image-to-3d"
+I3D="${BGS:+$BGS/blender-image-to-3d}"
 BS="$BS"
-RUN="$BS"/blender-core/scripts/run_in_blender.py
+RUN="${BS:+$BS/blender-core/scripts/run_in_blender.py}"
 export BLENDER_BIN="/path/doctor/printed"
 export BLENDER_EXE="/path/doctor/printed"
 EOF
 ```
 
 `$VIEWS` renders a GLB for a look. `$I3D` is the spine skill and `$BS` the folder of `blender-skills`. The paths belong to this
-machine: write the file again on another one.
+machine: write the file again on another one. A set that cannot be fetched (offline) leaves its variables empty; the file is
+still written, and the no-Blender path below works without them.
 
 **Without Blender 5.2 or newer:** do not build a character or creature; tell the user to install
 Blender from blender.org. Simple props and weapons can still be made with a `bpy` script (below);
@@ -361,7 +365,7 @@ cp art/CH_Knight/exports/CH_Knight.glb assets/CH_Knight.glb
 
 **VR version.** When the PC file passes `--profile vr`, copy it to `<Name>_VR.glb`. Otherwise
 save this as `art/build/vr_version.py`. The ratio is the VR limit divided by the triangle count,
-rounded down; `1` keeps the mesh and only shrinks textures over 2048.
+rounded down; `1` keeps the mesh and only shrinks textures over 2048. Look at the hard-surface edges after a reduction, since thin trim can tear: rebuild that part by hand if so.
 
 ```python
 import re

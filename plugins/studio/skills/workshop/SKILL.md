@@ -111,7 +111,8 @@ then the rest. Show the user both files and wait for a yes or changes.
 
 For each kind, in the order above, take the first row and follow its skill to the end:
 concept, build, checks, renders, `ASSETS.md` row, status `checked`. A concept image comes from
-`/studio:art`. When a missing tool blocks a row (without Blender, the hero character), mark it
+`/studio:art`. Without `agy` there is no painted concept: a written brief in `art/<Name>/ref/brief.md` (silhouette,
+parts, sizes, materials, colours), or the user's own reference picture, replaces it, with the user's yes. When a missing tool blocks a row (without Blender, the hero character), mark it
 `blocked` and go on with the next kind; take scale and style from the bible. Then **stop**: show the renders or images and the check output, and ask the user
 to look. Do not start a second asset of any kind before that.
 
