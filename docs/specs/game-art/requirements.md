@@ -105,7 +105,7 @@ file is removed, and an edited one stays with a warning.
 ### Story 9: the director
 **Given** a user describes a game (for example a 3D action RPG that also has a VR version)
 **When** the agent follows the `director` skill
-**Then** it writes `docs/art/art-direction.md` (style, scale, camera with VR eye height, palette, lighting,
+**Then** it writes `ART_DIRECTION.md` (style, scale, camera with VR eye height, palette, lighting,
 silhouettes, materials, animation with the shared skeleton, platforms and budgets, naming, folders) and
 `docs/art/assets.md` (one row per asset: name, kind, route, platform, status), makes one asset per kind and shows it before
 making the rest, and sends each row to `model-3d`, `draw-2d` or `dcg`. For PC and VR it plans one master with a lighter VR version.
@@ -113,8 +113,8 @@ making the rest, and sends each row to `model-3d`, `draw-2d` or `dcg`. For PC an
 **Given** a `DESIGN.md` at the repository root
 **When** the director or `draw-2d` works
 **Then** what is drawn flat on the screen follows `DESIGN.md` and what is in the world and lit follows
-`art-direction.md`; a colour with a meaning in both is named by its token, not copied. Without the file,
-`draw-2d` uses `art-direction.md`. The file is not required, and is not created unless the user asks.
+`ART_DIRECTION.md`; a colour with a meaning in both is named by its token, not copied. Without the file,
+`draw-2d` uses `ART_DIRECTION.md`. The file is not required, and is not created unless the user asks.
 
 ### Story 10: 3D models
 **Given** a row for a character, creature, weapon, prop or environment piece
