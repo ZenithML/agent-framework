@@ -22,7 +22,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "plugins/ui-design/skills/system/scripts/ui_design.py"
 LINTER = ["-y", "-p", "@google/design.md@0.5.0", "designmd", "lint"]
-NOT_CHECKED = "not checked: named colours, oklch(), Tailwind classes"
+NOT_CHECKED = "not checked: named colours, oklch(), Tailwind classes, see-through black and white"
 
 
 def load():
@@ -260,10 +260,11 @@ class DriftTests(Case):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(NOT_CHECKED, result.stdout)
 
-    def test_design_ok_outside_a_comment_does_not_skip(self):
+    def test_design_ok_skips_its_line_wherever_the_word_is(self):
         self.design()
         self.put("a.js", "const designOk = 'design-ok #abcdef';\n")
-        self.assertEqual(self.found()[0], 1)
+        self.put("b.css", "a { content: \"design-ok\"; color: #abcdef; }\n")
+        self.assertEqual(self.found(), (0, {}))
 
     def test_colours_anywhere_in_design_md_count(self):
         self.design("# t\n\nUse rgb(1, 2, 3) for ink.\n\n| a | `#ABC` |\n| b | hsl(0, 100%, 50%) |\n")
@@ -306,7 +307,8 @@ class DriftTests(Case):
         self.assertEqual({hex_: [line for name, line in places if name == "a.tsx"]
                           for hex_, places in colours.items() if any(n == "a.tsx" for n, _ in places)},
                          {"#cccccc": [1], "#333333": [2], "#000000": [4], "#222222": [6], "#112233": [15],
-                          "#444444": [16], "#555555": [17], "#666666": [19]})
+                          "#444444": [16], "#555555": [17], "#666666": [19],
+                          "#aa0004": [11]})  # `<!--` is a comment in markup files only
         others = sorted((name, line, hex_) for hex_, places in colours.items()
                         for name, line in places if name != "a.tsx")
         self.assertEqual(others, [("b.vue", 4, "#777777"), ("b.vue", 6, "#888888"),
@@ -352,10 +354,10 @@ class DriftTests(Case):
     def test_a_path_given_by_hand_is_read_even_when_ignored(self):
         self.design()
         self.git("init", "-q")
-        self.put(".gitignore", "ignored.css\nbuild/\n")
+        self.put(".gitignore", "ignored.css\nout/\n")
         self.put("ignored.css", "a { color: #abcdef; }\n")
-        self.put("build/b.css", "a { color: #abcdee; }\n")
-        code, colours = self.found("ignored.css", "build")
+        self.put("out/b.css", "a { color: #abcdee; }\n")
+        code, colours = self.found("ignored.css", "out")
         self.assertEqual((code, sorted(colours)), (1, ["#abcdee", "#abcdef"]))
 
     def test_outside_git_the_folder_is_walked_without_node_modules(self):
@@ -591,7 +593,7 @@ class DriftReviewTests(Case):
                                         "  see /* here",
                                         "`;",
                                         "const c = '#cccccc';  /* #dddddd */",
-                                        "f(/* #eeeeee */ x, {/* #eeeeef */});"), [2, 4, 8], name)
+                                        "f(/* #eeeeee */ x, {/* #eeeeef */});"), [2, 4, 8, 8, 9, 9], name)
 
     def test_design_ok_in_a_css_template_literal_still_skips_its_line(self):
         self.assertEqual(self.lines("s.ts", "const s = css`", "  color: #abcdef; /* design-ok */",
@@ -652,6 +654,91 @@ class DriftReviewTests(Case):
     def test_a_symlink_is_not_followed_in_git(self):
         self.git("init", "-q")
         self.check_symlink()
+
+
+class DriftSimpleRuleTests(Case):
+    git = DriftTests.git
+    found, lines = DriftReviewTests.found, DriftReviewTests.lines
+
+    def setUp(self):
+        super().setUp()
+        self.put("DESIGN.md", "| ink | #111111 |\n")
+
+    def test_only_these_comments_are_left_out_of_scripts(self):
+        self.assertEqual(self.lines("a.ts",
+                                    "  /* #aaaaaa */",
+                                    "/* one",
+                                    "   #aaaaaa */ const x = 1;",
+                                    "// #aaaaaa /* not opened",
+                                    "const a = '#bbbbbb'; // was #aaaaaa",
+                                    "const r = /[/*]/; const b = '#cccccc'; /* */",
+                                    "const t = `a /* ${x}`; const c = '#dddddd';",
+                                    "/* never closed #eeeeee",
+                                    "const h = `<!-- #abcdef -->`;"), [5, 6, 7, 8, 9])
+
+    def test_html_comments_are_left_out_of_markup_files(self):
+        for name in ("a.html", "a.vue", "a.svelte", "a.astro"):
+            self.assertEqual(self.lines(name, "<p> <!-- #abcdef", "#abcdef --> </p>"), [], name)
+
+    def test_style_blocks_are_cut_out_of_markup_files_only(self):
+        source = 'const s = "<style>a{} /* #abcdef */</style>";'
+        for name in ("a.js", "a.jsx", "a.ts", "a.tsx"):
+            self.assertEqual(self.lines(name, source), [1], name)
+        self.assertEqual(self.lines("a.html", "<style>a{} /* #abcdef */</style>"), [])
+
+    def test_a_style_tag_in_an_html_comment_opens_no_block(self):
+        self.assertEqual(self.lines("a.html", "<!-- <style> -->", '<p style="color: #abcdef">{{ x }}</p>',
+                                    "<style>a{}</style>"), [2])
+
+    def test_see_through_black_and_white_are_not_reported(self):
+        self.put("a.css", "".join(f"a {{ color: {value}; }}\n" for value in (
+            "rgba(0,0,0,.5)", "rgb(0 0 0 / 50%)", "#00000080", "#fff8", "#0000", "hsla(0, 0%, 100%, 0.2)",
+            "rgba(255,255,255,0)")))
+        self.assertEqual(self.found(), {})
+        self.put("b.css", "".join(f"a {{ color: {value}; }}\n" for value in (
+            "#000000ff", "rgba(0,0,0,1)", "rgb(255 255 255 / 100%)", "#ffff", "rgba(1,0,0,.5)", "#abcdef00")))
+        self.assertEqual({hex_: len(places) for hex_, places in self.found().items()},
+                         {"#000000": 2, "#ffffff": 2, "#010000": 1, "#abcdef": 1})
+
+    def check_build_folders(self):
+        for folder in ("vendor", "dist", "build"):
+            self.put(f"{folder}/a.css", "a { color: #abcdef; }\n")
+            self.put(f"web/{folder}/a.css", "a { color: #abcdef; }\n")
+        self.put("kept.css", "a { color: #111; }\n")
+        self.assertEqual(self.found(), {})
+
+    def test_vendor_dist_and_build_are_skipped_outside_git(self):
+        self.check_build_folders()
+
+    def test_vendor_dist_and_build_are_skipped_in_git(self):
+        self.git("init", "-q")
+        self.check_build_folders()
+
+    def test_a_long_at_rule_prelude_is_still_a_prelude(self):
+        self.assertEqual(self.lines("a.scss", f"@include x($a: {'a' * 700}, $b: #{{$c}}, $d: #abcdef) {{", "}"),
+                         [1])
+
+
+class LintFlowCommentTests(Case):
+    fake_npx, lint = LintTests.fake_npx, LintTests.lint
+
+    def test_a_comment_with_an_apostrophe_keeps_the_later_entries(self):
+        design = ('---\ncomponents: {\n  a: {backgroundColor: "#000", textColor: "#fff"},  # it\'s the {main one\n'
+                  '  b: {backgroundColor: "#000", textColor: "#fff"},\n  # don\'t\n'
+                  '  c: {backgroundColor: "#000", textColor: "#fff"}\n}\n---\n')
+        result = self.lint(report(SUMMARY), design=design)
+        self.assertIn("text pairs checked: 3", result.stdout, result.stdout + result.stderr)
+
+
+class SvgStyleElementTests(Case):
+    icon = SvgTests.icon
+
+    def test_a_style_element_is_a_broken_rule(self):
+        self.icon("a.svg", "<style>path{stroke-width:2}</style>" + PATH_BODY)
+        result = self.run_script("svg", "a.svg", "--sheet", "s.html")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("a.svg: style:", result.stdout)
+        self.assertEqual((self.dir / "s.html").read_text(encoding="utf-8").count("<img"), 6)
 
 
 class SvgReviewTests(Case):

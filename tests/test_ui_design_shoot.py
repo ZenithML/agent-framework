@@ -13,6 +13,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -104,6 +105,8 @@ class ArgumentTest(Folder):
             [page, "--dark-attr", "bad name=dark"],
             [page, "--wait", "soon"],
             [page, "--timeout", "0"],
+            [page, "--timeout", "600001"],
+            [page, "--wait", "600001"],
         ]
         for args in cases:
             with self.subTest(args=args):
@@ -355,6 +358,71 @@ class PictureTest(Folder):
             ["01-second-%d-%s.png" % (w, s) for w in (1440, 390) for s in ("light", "dark")]
             + ["mine.png", "notes.txt", "report.json"]))
         self.assertTrue(outside.is_file())
+
+    def test_a_listed_picture_that_is_already_gone_is_no_error(self):
+        page = self.write("small.html", html(body="<p>x</p>"))
+        self.shoot("gone", page)
+        (self.tmp / "gone" / "01-small-390-light.png").unlink()
+        result, out, _ = self.shoot("gone", page)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list(out.glob("*.png"))), 4)
+
+    def test_a_report_of_something_else_is_left_alone(self):
+        page = self.write("small.html", html(body="<p>x</p>"))
+        for name, body in (("other", '{"pictures": [{"file": "01-a-390-light.png"}]}'), ("text", "not json")):
+            with self.subTest(name):
+                report = self.write("%s/report.json" % name, body)
+                kept = self.write("%s/01-a-390-light.png" % name, "mine")
+                result = run([page, "--out", self.tmp / name], self.tmp)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(str(report), result.stderr)
+                self.assertEqual(report.read_text(encoding="utf-8"), body)
+                self.assertTrue(kept.is_file())
+                self.assertEqual(len(list((self.tmp / name).glob("*.png"))), 1)
+
+    def test_an_interrupted_run_leaves_its_pictures_listed(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(Handler.release.set)
+        good = self.write("first.html", html(body="<p>x</p>"))
+        out = self.tmp / "interrupted"
+        process = subprocess.Popen(
+            [NODE, str(SHOOT), str(good), "http://127.0.0.1:%d/hang" % server.server_address[1],
+             "--out", str(out), "--timeout", "60000"],
+            cwd=str(self.tmp), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        listed, end = [], time.monotonic() + 30
+        while len(listed) < 4 and time.monotonic() < end and process.poll() is None:
+            time.sleep(0.2)
+            try:
+                listed = json.loads((out / "report.json").read_text(encoding="utf-8"))["pictures"]
+            except (OSError, ValueError):
+                pass
+        process.terminate()
+        process.wait(30)
+        report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["tool"], "ui-design/shoot")
+        self.assertEqual(sorted(p["file"] for p in report["pictures"]),
+                         sorted(p.name for p in out.glob("*.png")))
+        self.assertEqual(len(report["pictures"]), 4)
+
+    def test_a_page_that_blocks_the_screenshot_does_not_hang_the_command(self):
+        """A full-page picture resizes the window, so this blocks at that step and not before."""
+        stuck = self.write("resize.html", html(
+            body='<div style="height:3000px"></div>', script="addEventListener('resize', () => { for (;;) {} });"))
+        good = self.write("after.html", html(body="<p>y</p>"))
+        result, out, pictures = self.shoot("resize", stuck, good, "--timeout", "3000")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for p in pictures:
+            if p["target"] == str(stuck):
+                self.assertIsNone(p["file"])
+                self.assertTrue(p["error"])
+            else:
+                self.assertTrue((out / p["file"]).is_file())
 
     def test_the_same_picture_note_hints_at_the_flags_except_on_an_icon_sheet(self):
         plain = self.write("plain.html", html(body="<p>x</p>"))
