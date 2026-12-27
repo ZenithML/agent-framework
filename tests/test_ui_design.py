@@ -402,7 +402,8 @@ class SvgTests(Case):
 
     def test_an_icon_set_passes_and_the_sheet_holds_each_icon_six_times(self):
         self.icon("add.svg")
-        self.icon("fill.svg", text='<svg viewBox="0 0 24 24" fill="currentColor"><circle r="4"/></svg>')
+        self.icon("fill.svg", text='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">'
+                                   '<circle r="4"/></svg>')
         self.icon("clip.svg", '<defs><clipPath id="c"><rect/></clipPath></defs><use href="#c" '
                               'clip-path="url(#c)" style="fill: none; stroke: currentColor"/>')
         result = self.run_script("svg", "add.svg", "fill.svg", "clip.svg", "--sheet", "out/sheet.html")
@@ -489,6 +490,199 @@ class SvgTests(Case):
         self.assertEqual(result.returncode, 2)
         self.assertIn("broken.svg", result.stdout)
         self.assertNotIn("<img", (self.dir / "s.html").read_text(encoding="utf-8"))
+
+
+UNCHECKED = """---
+name: t
+components:
+  body:
+    backgroundColor: "{colors.light.bg}"
+    textColor: var(--fg)
+  chip: {backgroundColor: "{spacing.md}", textColor: "#ffffff"}
+  note:
+    backgroundColor: rgb(0, 0, 0)  # ink
+    textColor: white
+  half:
+    backgroundColor: "#000000"
+    textColor: #ffffff
+---
+"""
+
+FLOW = """---
+name: t
+components: {
+  body: {backgroundColor: "{colors.bg}", textColor: "{colors.fg}"},
+  button: {
+    backgroundColor: "#000000",
+    textColor: "#ffffff"
+  },
+  divider: {backgroundColor: "#cccccc"}
+}
+spacing:
+  md: 8px
+---
+"""
+
+
+class LintPairTests(Case):
+    """Only pairs that the linter can compute are counted."""
+
+    fake_npx, lint = LintTests.fake_npx, LintTests.lint
+
+    def test_pairs_the_linter_skips_are_named_and_not_counted(self):
+        result = self.lint(report(SUMMARY), design=UNCHECKED)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("text pairs checked: 1", result.stdout)
+        lines = [line for line in result.stdout.splitlines() if line.startswith("not checked: ")]
+        self.assertEqual(lines, ["not checked: components.body", "not checked: components.chip",
+                                 "not checked: components.half"])
+
+    def test_no_checkable_pair_left(self):
+        design = "---\ncomponents:\n  body:\n    backgroundColor: var(--bg)\n    textColor: var(--fg)\n---\n"
+        result = self.lint(report(SUMMARY), design=design)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("not checked: components.body", result.stdout)
+        self.assertIn("contrast: no pair to check", result.stdout)
+
+    def test_flow_style_over_several_lines_counts_pairs(self):
+        result = self.lint(report(SUMMARY), design=FLOW)
+        self.assertIn("text pairs checked: 2", result.stdout)
+
+
+class DriftReviewTests(Case):
+    git = DriftTests.git
+
+    def setUp(self):
+        super().setUp()
+        self.put("DESIGN.md", "| ink | #111111 |\n")
+
+    def found(self, *args):
+        result = self.run_script("drift", "--json", *args)
+        data = json.loads(result.stdout)
+        return {c["hex"]: [(p["file"], p["line"]) for p in c["places"]] for c in data["colours"]}
+
+    def lines(self, name, *source):
+        self.put(name, "\n".join(source) + "\n")
+        return sorted(line for places in self.found(name).values() for _, line in places)
+
+    def test_a_slash_star_in_a_regex_or_template_literal_opens_no_comment(self):
+        for name in ("a.js", "a.tsx", "a.vue"):
+            self.assertEqual(self.lines(name,
+                                        "url.replace(/\\/*$/, '');",
+                                        "const a = '#aaaaaa';",
+                                        "const g = `${dir}/*.png`;",
+                                        "const b = '#bbbbbb';",
+                                        "const h = `",
+                                        "  see /* here",
+                                        "`;",
+                                        "const c = '#cccccc';  /* #dddddd */",
+                                        "f(/* #eeeeee */ x, {/* #eeeeef */});"), [2, 4, 8], name)
+
+    def test_design_ok_in_a_css_template_literal_still_skips_its_line(self):
+        self.assertEqual(self.lines("s.ts", "const s = css`", "  color: #abcdef; /* design-ok */",
+                                    "  color: #abcdee;", "`;"), [3])
+
+    def test_a_comment_in_a_style_block_is_still_a_comment(self):
+        self.assertEqual(self.lines("a.html", "<style>a{}/* #abcdef */</style>"), [])
+
+    def test_a_hex_in_an_at_rule_prelude_is_a_value(self):
+        self.assertEqual(self.lines("a.scss",
+                                    "@include button(#ff0000) {",
+                                    "}",
+                                    "@each $c in #f00, #0f0 {",
+                                    "}",
+                                    "a { @if $c == #fff {",
+                                    "} }",
+                                    "@media print {",
+                                    "  #fade { x: y }",
+                                    "}",
+                                    "@at-root #add { x: y }"), [1, 3, 3, 5])
+
+    def test_rgb_percentages_round_half_up(self):
+        self.put("a.css", "a { color: rgb(50%,50%,50%); }\n")
+        self.assertEqual(list(self.found()), ["#808080"])
+
+    def test_scss_interpolation_does_not_hide_a_value(self):
+        self.assertEqual(self.lines("a.scss", "a { border: #999999 #{$style}; }"), [1])
+
+    def test_a_file_in_a_merge_conflict_is_counted_once(self):
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        for branch, value in (("main", "#aaaaaa"), ("other", "#bbbbbb"), ("main", "#cccccc")):
+            if branch == "other":
+                self.git("checkout", "-q", "-b", "other")
+            elif value == "#cccccc":
+                self.git("checkout", "-q", "main")
+            self.put("a.css", f"a {{ color: {value}; }}\n")
+            self.git("add", "a.css")
+            self.git("commit", "-q", "-m", value)
+        merge = subprocess.run(["git", "-C", str(self.dir), "merge", "other"], capture_output=True)
+        self.assertNotEqual(merge.returncode, 0)
+        self.assertEqual({hex_: len(places) for hex_, places in self.found().items()},
+                         {"#cccccc": 1, "#bbbbbb": 1})
+
+    def check_symlink(self):
+        outside = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        (outside / "o.css").write_text("a { color: #abcdef; }\n", encoding="utf-8")
+        self.put("a.css", "a { color: #111; }\n")
+        os.symlink(outside / "o.css", self.dir / "link.css")
+        os.symlink(outside, self.dir / "linked")
+        self.assertEqual(self.found(), {})
+
+    def test_a_symlink_is_not_followed_outside_git(self):
+        self.check_symlink()
+
+    def test_a_symlink_is_not_followed_in_git(self):
+        self.git("init", "-q")
+        self.check_symlink()
+
+
+class SvgReviewTests(Case):
+    icon = SvgTests.icon
+
+    def check(self, *names):
+        return self.run_script("svg", *names)
+
+    def test_a_stroked_shape_without_a_width_counts_as_1_beside_one_that_has_it(self):
+        head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor">'
+        self.icon("a.svg", text=head + '<path stroke-width="2" d="M1 1h2"/><path d="M1 2h2"/></svg>')
+        result = self.check("a.svg")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("stroke-width: 1 ", result.stdout)
+        self.icon("b.svg", text=head + '<g stroke-width="2"><path d="M1 1h2"/></g>'
+                                       '<path stroke="none" d="M1 2h2"/>'
+                                       '<clipPath id="c"><rect/></clipPath></svg>')
+        self.assertEqual(self.check("b.svg").returncode, 0)
+
+    def test_animation_elements_are_unsafe(self):
+        for tag in ("set", "animate", "animateTransform", "animateMotion"):
+            with self.subTest(tag):
+                self.icon("a.svg", f'<path d="M1 1h2"><{tag} attributeName="d" to="x"/></path>')
+                result = self.run_script("svg", "a.svg", "--sheet", "s.html")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"a.svg: {tag}:", result.stdout)
+                self.assertNotIn("<img", (self.dir / "s.html").read_text(encoding="utf-8"))
+
+    def test_a_file_without_the_svg_xmlns_fails(self):
+        for name, attribute in (("a", ""), ("b", 'xmlns="http://example.com/ns"')):
+            self.icon(f"{name}.svg", text=f'<svg {attribute} viewBox="0 0 24 24" fill="none"/>')
+            result = self.check(f"{name}.svg")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(f"{name}.svg: xmlns:", result.stdout)
+
+    def test_the_sheet_carries_its_marker(self):
+        self.icon("a.svg")
+        self.assertEqual(self.run_script("svg", "a.svg", "--sheet", "s.html").returncode, 0)
+        self.assertIn('<meta name="ui-design-sheet"', (self.dir / "s.html").read_text(encoding="utf-8"))
+
+    def test_an_unwritable_sheet_exits_2(self):
+        self.icon("a.svg")
+        self.put("file", "x")
+        result = self.run_script("svg", "a.svg", "--sheet", "file/s.html")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("cannot write", result.stderr)
 
 
 if __name__ == "__main__":

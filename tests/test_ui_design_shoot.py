@@ -324,6 +324,68 @@ class PictureTest(Folder):
             self.assertEqual(len(list(made[0].glob("*.png"))), 4)
             folders += made
 
+    def test_a_page_that_blocks_its_main_thread_does_not_hang_the_command(self):
+        stuck = self.write("stuck.html", html(
+            body="<p>x</p>", script="addEventListener('load', () => setTimeout(() => { for (;;) {} }, 0));"))
+        good = self.write("good.html", html(body="<p>y</p>"))
+        result, out, pictures = self.shoot("stuck", stuck, good, "--timeout", "3000")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(len(pictures), 8)
+        for p in pictures:
+            if p["target"] == str(stuck):
+                self.assertIsNone(p["file"])
+                self.assertTrue(p["error"])
+            else:
+                self.assertTrue((out / p["file"]).is_file())
+        self.assertIn(str(stuck), result.stdout)
+
+    def test_a_reused_folder_loses_only_the_pictures_of_its_last_report(self):
+        first = self.write("first.html", html(body="<p>x</p>"))
+        second = self.write("second.html", html(body="<p>y</p>"))
+        self.shoot("reused", first)
+        out = self.tmp / "reused"
+        (out / "mine.png").write_bytes(b"mine")
+        (out / "notes.txt").write_text("mine", encoding="utf-8")
+        outside = self.write("01-outside-390-light.png", "mine")
+        report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+        report["pictures"] += [{"file": "../01-outside-390-light.png"}, {"file": "notes.txt"}, {"file": None}]
+        (out / "report.json").write_text(json.dumps(report), encoding="utf-8")
+        self.shoot("reused", second)
+        self.assertEqual(sorted(p.name for p in out.iterdir()), sorted(
+            ["01-second-%d-%s.png" % (w, s) for w in (1440, 390) for s in ("light", "dark")]
+            + ["mine.png", "notes.txt", "report.json"]))
+        self.assertTrue(outside.is_file())
+
+    def test_the_same_picture_note_hints_at_the_flags_except_on_an_icon_sheet(self):
+        plain = self.write("plain.html", html(body="<p>x</p>"))
+        sheet = self.write("sheet.html", '<meta name="ui-design-sheet">' + html(body="<p>x</p>"))
+        result, _, pictures = self.shoot("notes", plain, sheet)
+        lines = [line for line in result.stdout.splitlines() if line.startswith(SAME)]
+        self.assertEqual(len(lines), 2, result.stdout)
+        for line in lines:
+            self.assertIn(str(plain), line)
+            self.assertIn("(set the theme with --dark-class or --dark-attr)", line)
+        self.assertEqual([p["note"] for p in pictures if "note" in p], [SAME, SAME])
+        self.assertEqual({tuple(sorted(p)) for p in pictures if p["target"] == str(sheet) and p["width"] == 1440},
+                         {tuple(sorted(("target", "url", "status", "width", "scheme", "file", "error",
+                                        "consoleErrors", "overflow", "cut")))})
+
+    def test_a_hidden_button_is_not_a_small_target(self):
+        button = '<button id="%s" style="width:10px;height:10px;padding:0;border:0;%s"></button>'
+        page = self.write("hidden.html", html(
+            body=button % ("seen", "") + button % ("invisible", "visibility:hidden")
+            + button % ("clear", "opacity:0") + '<div style="opacity:0">%s</div>' % (button % ("faded", ""))))
+        _, _, pictures = self.shoot("hidden", page)
+        small = [p for p in pictures if p["width"] == 390 and p["scheme"] == "light"][0]["smallTargets"]
+        self.assertEqual([t["element"] for t in small], ["button#seen"])
+
+    def test_an_out_folder_that_cannot_be_made_exits_2(self):
+        page = self.write("small.html", html(body="<p>x</p>"))
+        self.write("a-file", "x")
+        result = run([page, "--out", self.tmp / "a-file" / "out"], self.tmp)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("cannot write", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

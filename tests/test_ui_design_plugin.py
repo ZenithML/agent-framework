@@ -243,6 +243,16 @@ class DevScriptTests(unittest.TestCase):
             self.assertIn(wanted, both)
             self.assertIn(f"{ROOT}/plugins/game-art", both)
 
+class ReviewTests(unittest.TestCase):
+    def test_icons_covers_a_missing_node_beside_exit_3(self):
+        self.assertIn("node: command not found", skill("icons"))
+
+    def test_system_leaves_an_empty_chosen_list_out(self):
+        self.assertIn("leave the `### chosen` list out when nothing was chosen", flat(skill("system")))
+
+    def test_contributing_names_the_dev_flag(self):
+        self.assertIn("--with-ui-design", (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
