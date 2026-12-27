@@ -1018,6 +1018,12 @@ def bash_blocks(name):
     return re.findall(r"(?ms)^```bash\n(.*?)^```", skill_text(name))
 
 
+def vr_version_script():
+    """The bpy script the model skill tells the user to save as art/build/vr_version.py."""
+    after = skill_text("model").split("save this as `art/build/vr_version.py`")[1]
+    return re.search(r"(?ms)^```python\n(.*?)^```", after).group(1)
+
+
 ENV_FILE = "art/build/env.sh"
 ASSIGNED = re.compile(r"(?:^|;|&&)[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)=", re.MULTILINE)
 USED = re.compile(r"(?<!\\)\$\{?([A-Za-z_]\w*)")
@@ -1250,7 +1256,28 @@ class WithoutBlenderTests(unittest.TestCase):
         self.assertIn("export_scene.gltf", step)
         self.assertIn("export_animations=True", step)
         self.assertIn("use_visible=True", step)
-        self.assertNotIn("LOW", step)
+
+    def test_the_vr_version_reduces_the_low_collection_or_all_scene_meshes(self):
+        script = vr_version_script()
+        self.assertIn('low = bpy.data.collections.get("LOW")', script)
+        self.assertIn("low.all_objects", script)
+        self.assertIn("bpy.context.scene.objects", script)
+        self.assertNotIn("visible_get", script)
+
+    def test_the_vr_version_unhides_each_mesh_it_reduces(self):
+        script = vr_version_script()
+        self.assertIn("hide_set(False)", script)
+        self.assertIn("obj.hide_viewport = False", script)
+        self.assertIn("obj.hide_render = False", script)
+        self.assertLess(script.index("hide_set(False)"), script.index("modifier_apply"))
+
+    def test_the_vr_glb_keeps_only_low_meshes_and_armatures_when_low_exists(self):
+        script = vr_version_script()
+        glb = script.split("if glb:")[1]
+        self.assertIn('"ARMATURE"', glb)
+        self.assertIn("hide_set(True)", glb)
+        self.assertIn("use_visible=True", glb)
+        self.assertLess(glb.index("hide_set(True)"), glb.index("export_scene.gltf"))
 
     def test_the_workshop_marks_blocked_rows_and_goes_on(self):
         plain = " ".join(skill_text("workshop").split())
