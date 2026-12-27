@@ -745,6 +745,13 @@ class GlbTests(ScriptCase):
         doc["scenes"] = [{"nodes": [0, 1, 2, 3, 4, 5, 6]}]
         self.assertEqual(self.glb(doc)[1]["triangles"], 1 + 64)
 
+    def test_the_lowest_lod_in_the_file_counts_when_there_is_no_lod0(self):
+        doc = model(1, 2, 4, 8)
+        for node, name in zip(doc["nodes"], ["Sword_LOD1", "Sword_LOD2", "COL_Sword_LOD0", "Guard"]):
+            node["name"] = name
+        doc["scenes"] = [{"nodes": [0, 1, 2, 3]}]
+        self.assertEqual(self.glb(doc)[1]["triangles"], 2 + 8)
+
     def test_a_blender_copy_suffix_is_ignored_in_names(self):
         doc = model(1, 2, 4, 8, 16, 32)
         for node, name in zip(doc["nodes"], ["Sword_LOD0.001", "Sword_LOD1.001", "sword-colonly.001",
