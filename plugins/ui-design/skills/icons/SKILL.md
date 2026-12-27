@@ -25,6 +25,7 @@ One SVG per icon, named in lower case with dashes. Every file:
 - one stroke width and one corner style across the set;
 - a `fill` on the root element (without one a shape is black);
 - only `currentColor` or `none` as colours;
+- no `<style>` element: set attributes;
 - no script, no animation, no text, no image, no outside link.
 
 ```xml

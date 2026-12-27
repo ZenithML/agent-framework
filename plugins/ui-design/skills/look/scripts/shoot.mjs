@@ -18,8 +18,8 @@ Options:
   --out DIR               folder to write to (default: a new temporary folder, printed)
   --dark-class NAME       add this class to the root element before the dark picture
   --dark-attr NAME=VALUE  set this attribute on the root element before the dark picture
-  --wait MS               wait this long after the page has loaded (default 0)
-  --timeout MS            limit for loading, reading and picturing a page (default 30000)
+  --wait MS               wait this long after the page has loaded (default 0, at most 600000)
+  --timeout MS            limit for loading, reading and picturing a page (default 30000, at most 600000)
   --help                  show this text
 
 Exit codes:
@@ -32,6 +32,8 @@ const INSTALL = 'npm i -D playwright && npx playwright install chromium';
 const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 const SCHEMES = ['light', 'dark'];
 const MAX_HEIGHT = 10000;
+const MAX_MS = 600000;
+const TOOL = 'ui-design/shoot'; // marks the report.json that a later run may replace
 const SAME = 'dark: same picture as light';
 const HINT = '(set the theme with --dark-class or --dark-attr)';
 const PICTURE_NAME = /^\d{2,}-[a-z0-9-]+-\d+-(light|dark)\.png$/;
@@ -43,7 +45,9 @@ function fail(code, message) {
 
 function number(name, value, min) {
   const n = Number(value);
-  if (!/^\d+$/.test(value) || n < min) fail(2, `--${name} needs a number of milliseconds, ${min} or more`);
+  if (!/^\d+$/.test(value) || n < min || n > MAX_MS) {
+    fail(2, `--${name} needs a number of milliseconds, ${min} to ${MAX_MS}`);
+  }
   return n;
 }
 
@@ -158,16 +162,18 @@ function within(promise, ms) {
 }
 
 // Removes the pictures that the last report in a reused folder names, and that report. Nothing else.
+// A report.json that this command did not write stops the run.
 function removeLastRun(out) {
   const report = join(out, 'report.json');
-  let pictures;
+  if (!existsSync(report)) return;
+  let last;
   try {
-    pictures = JSON.parse(readFileSync(report, 'utf8')).pictures;
-  } catch {
-    return;
+    last = JSON.parse(readFileSync(report, 'utf8'));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
   }
-  if (!Array.isArray(pictures)) return;
-  for (const file of pictures.map((p) => p?.file)) {
+  if (last?.tool !== TOOL) throw new Error(`${report} is not a report of this command; choose another --out`);
+  for (const file of [last.pictures].flat().map((p) => p?.file)) {
     if (!PICTURE_NAME.test(file ?? '') || !existsSync(join(out, file))) continue;
     unlinkSync(join(out, file));
   }
@@ -289,11 +295,15 @@ async function main() {
   const pictures = [];
   const sheets = new Set(); // icon sheets fix their own colours, so light and dark are meant to match
   let out;
+  // Written at the start and after each page, so an interrupted run leaves its pictures listed.
+  const save = () => writeFileSync(join(out, 'report.json'),
+    `${JSON.stringify({ tool: TOOL, pictures }, null, 2)}\n`);
   try {
     try {
       out = options.out ? resolve(options.out) : mkdtempSync(join(tmpdir(), 'shoot-'));
       mkdirSync(out, { recursive: true });
       removeLastRun(out);
+      save();
     } catch (error) {
       process.stderr.write(`shoot: cannot write to the folder: ${error.message}\n`);
       process.exitCode = 2;
@@ -320,8 +330,8 @@ async function main() {
         console.log(`failed: ${page.target} at ${p.width} ${p.scheme}: ${problem}`);
       }
       pictures.push(...taken);
+      save();
     }
-    writeFileSync(join(out, 'report.json'), `${JSON.stringify({ pictures }, null, 2)}\n`);
     console.log(`${pictures.filter((p) => p.file).length} pictures and report.json in ${out}`);
   } finally {
     // A browser that does not close is killed: Playwright does that when the process exits.
@@ -329,4 +339,6 @@ async function main() {
   }
 }
 
+// Stops at once, as on ^C: Playwright alone would close the browser and let the run go on to report failures.
+process.on('SIGTERM', () => process.exit(143));
 await main();

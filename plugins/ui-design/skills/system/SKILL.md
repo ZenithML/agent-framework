@@ -154,6 +154,10 @@ Exit 0 valid; 1 an error or a text pair below WCAG AA; 2 nothing was checked; 3 
 run (it needs Node 18 or later, and the network the first time). After 2 or 3, do not call the file
 valid. Exit 1 is expected when the app's own pairs fail: show them, keep the values.
 
+For an app, two warnings are expected: `'light.border' is defined but never referenced by any
+component` (borders, status colours and other tokens with no text on them), and `No 'primary' color
+defined` when no group of colours has a `primary`. Do not invent a pair or a colour to silence them.
+
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/ui_design.py"
 python3 "$S" drift

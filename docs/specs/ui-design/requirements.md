@@ -82,11 +82,11 @@ colours), or `contrast: no pair to check`. It exits 1 when there is an error or 
 first. The same colour in another notation (`#fff`, `#FFFFFF`, `rgb(255,255,255)`) counts as one. It exits 1 when it
 found some, 0 when not, and 2 when `DESIGN.md` is missing or holds no colour.
 It reads files that git tracks or would track, with the endings css, scss, less, html, js, jsx, ts, tsx, vue, svelte and astro, and skips
-tests, minified files and `node_modules`. A colour value is hex (3, 4, 6 or 8 digits), `rgb()`, `rgba()`, `hsl()` or `hsla()` with plain
-numbers; opacity is ignored when comparing. Named colours, `oklch()` and Tailwind classes such as `bg-red-500` are not found, and the output says so.
+tests, minified files and `node_modules`, `vendor`, `dist` and `build` folders. A colour value is hex (3, 4, 6 or 8 digits), `rgb()`, `rgba()`, `hsl()` or `hsla()` with plain
+numbers; opacity is ignored when comparing, but a see-through black or white is not reported. Named colours, `oklch()` and Tailwind classes such as `bg-red-500` are not found, and the output says so.
 Outside a git work tree it walks the folder with the same endings and skips. When it read no source file it exits 2 and says so.
 
-**Given** a line with the comment `design-ok`
+**Given** a line that says `design-ok`
 **When** the drift command runs
 **Then** that line is skipped.
 

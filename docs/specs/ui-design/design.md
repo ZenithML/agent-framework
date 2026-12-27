@@ -24,20 +24,20 @@
      do not change the exit. Exit 3 covers no `npx`, a timeout,
      and output that is not the linter's JSON (its last lines are shown).
    - **drift.** Colours are compared as RGB, opacity ignored. In `DESIGN.md` every hex, `rgb()` and `hsl()` in the whole text counts, tables and prose
-     included. In code, comments (`/* */`, `<!-- -->`, and `//` at a line start or after a space) are left out first. Outside style
-     sheets and `<style>` blocks, `/*` opens a comment only at a line start or after a space, `{`, `(`, `;` or `,`, and never inside a
-     quoted or backtick string, so a regex or a path pattern hides nothing (a missed comment is better than a hidden colour);
-     a `/* design-ok */` inside a template literal still skips its line. In style sheets and `<style>` blocks a selector
-     (`#fade {`) is not a value; a hex in the prelude of an at-rule
-     (`@include button(#f00) {`) is one, except after `@at-root`, `@scope`, `@supports` and `@nest`. Symlinks are not followed
+     included. In code, style sheets and `<style>` blocks (cut out of html, vue, svelte and astro files, after `<!-- -->` is removed)
+     lose their `/* */`, `<!-- -->` and `//` comments outside quoted strings. The rest of a file loses only a block comment whose
+     `/*` is first on its line, a `//` to the line's end at a line start or after a space, and `<!-- -->` in those four kinds of
+     file; strings are not tracked, so no regex or template hides a colour, and a trailing `/* was #f00 */` is reported. A line
+     that says `design-ok` is skipped. A see-through black or white (shadows, overlays) is not reported. In style sheets and
+     `<style>` blocks a selector (`#fade {`) is not a value; a hex in the prelude of an at-rule (`@include button(#f00) {`) is one,
+     except after `@at-root`, `@scope`, `@supports` and `@nest`. Symlinks are not followed
      unless given by hand. Elsewhere a hex counts after a space, quote, backtick, `[`, `(`, `,` or `:`, so `"1px solid #ccc"` is found. It does not count
      after `href=`, `to=` or `url(`, as the quoted selector of `querySelector(`, `querySelectorAll(`, `closest(`, `matches(` or `$(`, nor when it is 3 or 4 digits without a letter after an ordinary word and a space (`issue #123`); after a size, a comma, a colon or a border style (`1px solid #333`) it does. Files over 1 MB are skipped and named. Test files are paths with a
-     `test`, `tests`, `__tests__`, `spec` or `e2e` folder, or `.test.` / `.spec.` in the name; minified is `.min.`. Output per colour: hex, count and every place,
-     then the line `not checked: named colours, oklch(), Tailwind classes`. A path given by hand is read even when git ignores it.
-   - **svg.** Rules: well-formed XML, `viewBox="0 0 24 24"`, no `script`, `foreignObject`, `text`, `image`, `on*` attribute or outside link,
+     `test`, `tests`, `__tests__`, `spec` or `e2e` folder, or `.test.` / `.spec.` in the name; minified is `.min.`, and `node_modules`, `vendor`, `dist` and `build` folders are skipped. Output per colour: hex, count and every place,
+     then the line `not checked: named colours, oklch(), Tailwind classes, see-through black and white`. A path given by hand is read even when git ignores it.
+   - **svg.** Rules: well-formed XML, `viewBox="0 0 24 24"`, no `script`, `foreignObject`, `text`, `image`, `style` element, `on*` attribute or outside link,
      no colour other than `currentColor` or `none`, the SVG `xmlns` on the root (without it the file does not show as an image), a `fill` on the root element (without one a shape is
-     black), and one `stroke-width` across all files (a drawn stroked shape with none of its own or inherited counts as 1, unless a
-     `<style>` element sets widths). Animation elements (`set`, `animate`, `animateTransform`, `animateMotion`) are unsafe. XML with a
+     black), and one `stroke-width` across all files (a drawn stroked shape with none of its own or inherited counts as 1). Animation elements (`set`, `animate`, `animateTransform`, `animateMotion`) are unsafe. XML with a
      DOCTYPE is refused. The sheet carries `<meta name="ui-design-sheet">`.
 3. **`skills/look/scripts/shoot.mjs`** (Node 18 or later): `shoot.mjs TARGET... [--out DIR] [--dark-class NAME | --dark-attr NAME=VALUE] [--wait MS] [--timeout MS]`.
    - Finds Playwright from the project (`playwright`, `@playwright/test`, `playwright-core`), then the global folder (`npm root -g`), then
@@ -46,14 +46,15 @@
      lazy images and reveal-on-scroll content are in the picture, with up to 5 s for the images, then `--wait`.
      Reading and picturing the page have the same limit, so a page that blocks its main thread fails its pictures; a browser that
      does not close is killed.
-   - A reused `--out` first loses the PNGs named in its `report.json`, and that report; nothing else is deleted.
+   - A reused `--out` first loses the PNGs named in its `report.json`, and that report; nothing else is deleted. A `report.json`
+     without `"tool": "ui-design/shoot"` is left alone and the run exits 2. The report is written at the start and after each page.
    - A page with `<meta name="ui-design-sheet">` gets no `same picture` note; for other pages the printed note adds
      `(set the theme with --dark-class or --dark-attr)`.
    - Files are `01-<slug>-<width>-<scheme>.png`. A page over 10,000 px is cut there and marked `cut`. A checkbox or radio button whose label is 24 by 24 px or more is not a small target. `report.json` also has the final
-     URL, so a redirect to a sign-in page shows. Bad arguments or a missing file: exit 2.
+     URL, so a redirect to a sign-in page shows. Bad arguments (`--wait` or `--timeout` above 600000 too) or a missing file: exit 2.
 4. **Skills.** `system`: look for `DESIGN.md`, read the theme sources or ask, write the file, `lint`, `drift`, show, and offer one line for
    `AGENTS.md` ("Before UI work, read `DESIGN.md`"), written after a yes. `icons`: style from `DESIGN.md`, draw, `svg --sheet`, `shoot.mjs` on the sheet, look.
-   `look`: `shoot.mjs`, open every picture, report by picture and rule. Each script path uses `${CLAUDE_PLUGIN_ROOT}`; `icons` uses the script of `system` and of `look`.
+   `look`: `shoot.mjs`, open every picture, report by picture and rule, and say what a full-page picture cannot show (fixed bars, panels that scroll). Each script path uses `${CLAUDE_PLUGIN_ROOT}`; `icons` uses the script of `system` and of `look`.
 5. **Install.** `install-skills.sh` and `dev.sh` get `--with-ui-design`; it combines with `--with-game-art`. Flat names, the invocation rewrite
    (`/ui-design:<skill>`), `--status` detection, the suggested update command and removal work as for `game-art`. A bare `/look` or `/system` in other text is not
    rewritten: ui-design skills are rewritten only in the `/ui-design:` form. Docs: README, `docs/plugins.md`, `docs/installation.md`, `docs/INDEX.md`. sdd goes to 0.37.0 because the installer ships with its release.
@@ -162,4 +163,5 @@ Install with `--with-ui-design` into a new repository: `/ui-design-system`, `/ui
 ## Edge Cases & Error Handling
 
 - One missing PATH for `drift` exits 2 and names it. A file that is not UTF-8 is read with replacement characters.
-- `lint` prints the linter's warnings that are not failures, so a missing typography section or `primary` colour is seen.
+- `lint` prints the linter's warnings that are not failures. For an app, unused tokens and a missing `primary` are expected; `system`
+  invents no pair or colour to silence them.

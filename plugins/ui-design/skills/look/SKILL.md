@@ -51,6 +51,10 @@ Open every picture with your file reading tool, all widths and schemes. Then rea
 console errors, HTTP status, sideways overflow, `cut` (the page is taller than 10,000 px and the
 picture stops there), and tap targets under 24 by 24 px at phone width.
 
+A full-page picture has two limits. A fixed or sticky bar can appear in the middle of it, which is
+not an overlap by itself. A page that scrolls inside a panel shows only its first screen: say that
+the rest was not seen.
+
 Compare the final URL with the one you asked for. A final URL that differs usually means a sign-in
 page. Pages behind a sign-in are out of reach, because the command never signs in: say so, and do
 not report on the sign-in page as if it were the page.

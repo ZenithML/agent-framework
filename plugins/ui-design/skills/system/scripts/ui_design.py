@@ -108,7 +108,8 @@ def component_entries(text):
             if rest.startswith("#"):
                 rest = rest.partition("\n")[2].lstrip()
             if rest.startswith("{"):
-                yield from flow_entries(re.sub(r"(?m)\s#[^\"'\n]*$", "", rest))
+                # without comments; a quoted string is matched first, so that its `#` stays
+                yield from flow_entries(re.sub(r"""("[^"\n]*"|'[^'\n]*')|(?<!\S)#.*""", r"\1", rest))
                 continue
             entries, indent = [], None
             for child in lines[at + 1:]:
@@ -199,27 +200,29 @@ def lint(args):
 STYLE_SHEETS = (".css", ".scss", ".less")
 SOURCES = STYLE_SHEETS + (".html", ".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".astro")
 TEST_FOLDERS = {"test", "tests", "__tests__", "spec", "e2e"}
+BUILT_FOLDERS = {"node_modules", "vendor", "dist", "build"}  # other people's code and build output
 MAX_BYTES = 1024 * 1024
-NOT_CHECKED = "not checked: named colours, oklch(), Tailwind classes"
+NOT_CHECKED = "not checked: named colours, oklch(), Tailwind classes, see-through black and white"
 
 _NUMBER = r"[+-]?(?:\d+\.?\d*|\.\d+)"
 _SEP = r"(?:\s*,\s*|\s+)"
-_ALPHA = rf"(?:\s*[,/]\s*{_NUMBER}%?)?\s*\)"
+_RGB_END = rf"(?:\s*[,/]\s*(?P<ra>{_NUMBER}%?))?\s*\)"
+_HSL_END = rf"(?:\s*[,/]\s*(?P<ha>{_NUMBER}%?))?\s*\)"
 HEX = r"(?<![&\w])#(?P<hex>[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])"
-RGB = rf"(?<![\w-])rgba?\(\s*(?P<r>{_NUMBER}%?){_SEP}(?P<g>{_NUMBER}%?){_SEP}(?P<b>{_NUMBER}%?){_ALPHA}"
-HSL = rf"(?<![\w-])hsla?\(\s*(?P<h>{_NUMBER})(?:deg)?{_SEP}(?P<s>{_NUMBER})%?{_SEP}(?P<l>{_NUMBER})%?{_ALPHA}"
+RGB = rf"(?<![\w-])rgba?\(\s*(?P<r>{_NUMBER}%?){_SEP}(?P<g>{_NUMBER}%?){_SEP}(?P<b>{_NUMBER}%?){_RGB_END}"
+HSL = rf"(?<![\w-])hsla?\(\s*(?P<h>{_NUMBER})(?:deg)?{_SEP}(?P<s>{_NUMBER})%?{_SEP}(?P<l>{_NUMBER})%?{_HSL_END}"
 COLOUR = re.compile(f"{HEX}|{RGB}|{HSL}", re.IGNORECASE)
 
-# Strings are matched so that a `/*` or `//` inside one opens no comment. A quote after a letter is an apostrophe.
+# In style sheets strings are matched too, so that a `/*` or `//` inside one opens no comment. A quote after a
+# letter is an apostrophe.
 _STRING = r""""(?:\\.|[^"\\\n])*"|(?<![A-Za-z0-9])'(?:\\.|[^'\\\n])*'"""
-_OTHER_COMMENTS = r"<!--.*?-->|(?<!\S)//[^\n]*"
-CSS_COMMENT = re.compile(rf"(?P<string>{_STRING})|/\*.*?\*/|{_OTHER_COMMENTS}", re.DOTALL)
-# Scripts also have template literals and regex literals (`/\/*$/`), so `/*` opens a comment only where
-# code can start one. A missed comment is better than a hidden colour.
-SCRIPT_COMMENT = re.compile(rf"(?P<string>{_STRING}|`(?:\\.|[^`\\])*`)|(?<![^\s{{(;,])/\*.*?\*/|{_OTHER_COMMENTS}",
-                            re.DOTALL)
-# `design-ok` in a comment inside a template literal (CSS in JS) still marks its line.
-TEMPLATE_MARKER = re.compile(r"(?<![^\s{(;,])/\*(?:(?!\*/)[^\n])*design-ok")
+_LINE_COMMENT = r"(?<!\S)//[^\n]*"
+CSS_COMMENT = re.compile(rf"(?P<string>{_STRING})|/\*.*?\*/|<!--.*?-->|{_LINE_COMMENT}", re.DOTALL)
+# Scripts have regex and template literals that no simple rule can read, so `/*` opens a comment only as the first
+# thing on its line. A reported comment is better than a hidden colour.
+SCRIPT_COMMENT = re.compile(rf"^[ \t]*/\*.*?\*/|{_LINE_COMMENT}", re.DOTALL | re.MULTILINE)
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+MARKUP = (".html", ".vue", ".svelte", ".astro")
 AT_RULE_VALUE = re.compile(r"\s*@(?!(?:at-root|scope|supports|nest)\b)")
 STYLE_BLOCK = re.compile(r"<style\b[^>]*>(.*?)</style>", re.DOTALL | re.IGNORECASE)
 LINK_BEFORE = re.compile(r"""(?:\b(?:href|to)\s*=\s*\{?\s*["'`]?|\burl\(\s*["']?)$""", re.IGNORECASE)
@@ -248,6 +251,16 @@ def rgb_of(match):
     return tuple(int(value * 255 + 0.5) for value in colorsys.hls_to_rgb(hue, lightness, saturation))
 
 
+def see_through(match):
+    """True when one COLOUR match has an opacity below 1."""
+    digits = match.group("hex")
+    if digits:
+        alpha = digits[3:] if len(digits) == 4 else digits[6:]
+        return alpha.lower() not in ("", "f", "ff")
+    alpha = match.group("ra") or match.group("ha")
+    return bool(alpha) and float(alpha.rstrip("%")) < (100 if alpha.endswith("%") else 1)
+
+
 def colours(text):
     """(match, rgb) for every colour value in the text."""
     for match in COLOUR.finditer(text):
@@ -259,16 +272,22 @@ def blank(text):
 
 
 def without_comments(text, suffix):
-    def strip(pattern, part):
-        return pattern.sub(lambda m: m.group(0) if m.group("string") else blank(m.group(0)), part)
+    def css(part):
+        return CSS_COMMENT.sub(lambda m: m.group(0) if m.group("string") else blank(m.group(0)), part)
+
+    def script(part):
+        return SCRIPT_COMMENT.sub(lambda m: blank(m.group(0)), part)
 
     if suffix in STYLE_SHEETS:
-        return strip(CSS_COMMENT, text)
+        return css(text)
+    if suffix not in MARKUP:
+        return script(text)
+    text = HTML_COMMENT.sub(lambda m: blank(m.group(0)), text)
     parts, end = [], 0
     for block in STYLE_BLOCK.finditer(text):
-        parts += [strip(SCRIPT_COMMENT, text[end:block.start(1)]), strip(CSS_COMMENT, block.group(1))]
+        parts += [script(text[end:block.start(1)]), css(block.group(1))]
         end = block.end(1)
-    return "".join(parts) + strip(SCRIPT_COMMENT, text[end:])
+    return "".join(parts) + script(text[end:])
 
 
 def counts_in_code(text, match, in_style):
@@ -283,7 +302,8 @@ def counts_in_code(text, match, in_style):
         if not (end and end.group(0) == "{"):
             return True
         # Before that `{`, a hex in an at-rule's prelude (`@include button(#f00) {`) is still a value.
-        return bool(AT_RULE_VALUE.match(re.split(r"[;{}]", text[max(0, match.start() - 500):match.start()])[-1]))
+        start = max(text.rfind(char, 0, match.start()) for char in ";{}") + 1
+        return bool(AT_RULE_VALUE.match(text, start, match.start()))
     if before and not (before[-1].isspace() or before[-1] in "\"'`[(,:"):
         return False
     digits = match.group("hex")
@@ -295,19 +315,22 @@ def counts_in_code(text, match, in_style):
 
 
 def code_colours(text, suffix):
-    """(line, rgb) for every colour value in one source file; `design-ok` comments skip their line."""
+    """(line, rgb) for every colour value in one source file.
+
+    Left out: lines that say `design-ok`, and see-through black and white (shadows and overlays)."""
     code = without_comments(text, suffix)
     code = re.sub(r"#\{[^{}\n]*\}", lambda m: blank(m.group(0)), code)  # SCSS interpolation
-    skipped = {number for number, (old, new) in enumerate(zip(text.split("\n"), code.split("\n")), 1)
-               if old.count("design-ok") > new.count("design-ok") or TEMPLATE_MARKER.search(new)}
+    skipped = {number for number, line in enumerate(text.split("\n"), 1) if "design-ok" in line}
     if suffix in STYLE_SHEETS:
         styles = [(0, len(code))]
     else:
-        styles = [match.span(1) for match in STYLE_BLOCK.finditer(code)]
+        styles = [match.span(1) for match in STYLE_BLOCK.finditer(code)] if suffix in MARKUP else []
     line, counted = 1, 0
     for match, rgb in colours(code):
         line, counted = line + code.count("\n", counted, match.start()), match.start()
         in_style = any(start <= match.start() < end for start, end in styles)
+        if see_through(match) and rgb in ((0, 0, 0), (255, 255, 255)):
+            continue
         if line not in skipped and counts_in_code(code, match, in_style):
             yield line, rgb
 
@@ -329,7 +352,7 @@ def repository_root(folder):
 def is_source(relative):
     name = relative.name.lower()
     folders = set(relative.parts[:-1])
-    return (name.endswith(SOURCES) and not folders & (TEST_FOLDERS | {"node_modules"})
+    return (name.endswith(SOURCES) and not folders & (TEST_FOLDERS | BUILT_FOLDERS)
             and not any(mark in name for mark in (".test.", ".spec.", ".min.")))
 
 
@@ -344,13 +367,13 @@ def files_under(path):
             return [path / name for name in names if name and not (path / name).is_symlink()]
     found = []
     for folder, folders, names in os.walk(path):
-        folders[:] = sorted(set(folders) - {"node_modules", ".git"})
+        folders[:] = sorted(set(folders) - BUILT_FOLDERS - {".git"})
         found += [Path(folder) / name for name in sorted(names)]
     return [file for file in found if not file.is_symlink()]
 
 
 def source_files(paths):
-    """The source files under the paths, without tests, minified files and node_modules."""
+    """The source files under the paths, without tests, minified files and built folders."""
     found = {}
     for path in paths:
         base = path if path.is_dir() else path.parent
@@ -455,7 +478,7 @@ def local(name):
 
 
 def declarations(css):
-    """(property, value) pairs of a style attribute or a style sheet."""
+    """(property, value) pairs of a style attribute."""
     for match in re.finditer(r"([-a-zA-Z]+)\s*:\s*([^;{}]+)", css):
         yield match.group(1).lower(), match.group(2).replace("!important", "").strip()
 
@@ -495,29 +518,24 @@ def check_icon(root, stylesheet):
         if tag in BANNED:
             found = broken if tag == "text" else unsafe  # text is off style, but safe to show
             found.append((tag, f"a {tag} element is not allowed"))
-        styles = list(declarations(element.get("style", "")))
-        css = element.get("style", "")
         if tag == "style":
-            sheet = "".join(element.itertext())
-            styles += declarations(sheet)
-            css += sheet
+            broken.append((tag, "a style element is not allowed; set attributes"))
+            if OUTSIDE_URL.search("".join(element.itertext())):
+                unsafe.append(("link", "outside link in a style element"))
         attributes = [(local(name), value) for name, value in element.attrib.items()]
         for name, value in attributes:
             if name.lower().startswith("on"):
                 unsafe.append((name, f"the event attribute {name} is not allowed"))
             if (name == "href" and not value.strip().startswith("#")) or OUTSIDE_URL.search(value):
                 unsafe.append(("link", f"outside link in {name}: {value[:80]}"))
-        if tag == "style" and OUTSIDE_URL.search(css):
-            unsafe.append(("link", "outside link in a style element"))
-        for name, value in attributes + styles:
+        for name, value in attributes + list(declarations(element.get("style", ""))):
             if name in COLOUR_PROPERTIES:
                 if not ALLOWED_COLOUR.fullmatch(value.strip()):
                     broken.append(("colour", f"{name} is {value}; only currentColor or none"))
                 stroked = stroked or (name == "stroke" and value.strip().lower() != "none")
             elif name == "stroke-width":
                 widths.add(width_of(value))
-    styled = any(local(e.tag) == "style" and "stroke-width" in "".join(e.itertext()) for e in root.iter())
-    if (stroked and not widths) or (not styled and shape_without_width(root)):
+    if (stroked and not widths) or shape_without_width(root):
         widths.add("1")  # SVG's default
     return broken + unsafe, bool(unsafe), widths
 
@@ -602,7 +620,7 @@ def command_lint(tokens):
 
 def command_drift(tokens):
     parser = parser_for("drift", "List the colours in the code that DESIGN.md does not hold, most used first.\n"
-                                 "A line with a `design-ok` comment is skipped.\n"
+                                 "A line that says `design-ok` is skipped.\n"
                                  "Exit 0 none; 1 some; 2 no DESIGN.md, no colour in it or no source file.")
     parser.add_argument("paths", nargs="*", metavar="PATH", help="files or folders (default: the repository)")
     parser.add_argument("--design", default="DESIGN.md", metavar="FILE")
@@ -612,8 +630,8 @@ def command_drift(tokens):
 
 def command_svg(tokens):
     parser = parser_for("svg", "Check SVG icons: viewBox 0 0 24 24, a fill on the root, only currentColor or none,\n"
-                               "one stroke-width, the SVG xmlns, no script, animation, text, image, event attribute,\n"
-                               "outside link or DOCTYPE.\n"
+                               "one stroke-width, the SVG xmlns, no script, animation, text, image, style element,\n"
+                               "event attribute, outside link or DOCTYPE.\n"
                                "Exit 0 all pass; 1 a rule is broken; 2 no file or an unreadable one.")
     parser.add_argument("files", nargs="+", metavar="FILE")
     parser.add_argument("--sheet", metavar="OUT.html", help="write one page with every icon at 16, 24 and 48 px")
