@@ -388,6 +388,20 @@ class PictureTest(Folder):
         for p in pictures:
             self.assertEqual(sorted(p["consoleErrors"]), ["back at the top", "image", "revealed"], p["file"])
 
+    def test_a_checkbox_with_a_large_label_is_not_a_small_target(self):
+        """The label is part of the target: tapping it ticks the box."""
+        page = self.write("labels.html", html(
+            "label{display:block;height:40px;width:200px}input{margin:0}"
+            ".sr{position:absolute;width:1px;height:1px;opacity:.01}label.low{height:12px;font-size:10px}",
+            '<label><input type="checkbox" id="wrapped">Wrapped</label>'
+            '<input type="radio" id="named"><label for="named">Named</label>'
+            '<label><input type="checkbox" class="sr" id="toggle">Toggle</label>'
+            '<label class="low"><input type="checkbox" id="low">Low</label>'
+            '<div><input type="checkbox" id="lone"></div>'))
+        _, _, pictures = self.shoot("labels", page)
+        small = [p for p in pictures if p["width"] == 390 and p["scheme"] == "light"][0]["smallTargets"]
+        self.assertEqual(sorted(re.search(r"#(\w+)", t["element"]).group(1) for t in small), ["lone", "low"])
+
     def test_a_hidden_button_is_not_a_small_target(self):
         button = '<button id="%s" style="width:10px;height:10px;padding:0;border:0;%s"></button>'
         page = self.write("hidden.html", html(
