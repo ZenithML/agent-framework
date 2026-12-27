@@ -47,12 +47,15 @@ CREDITS = " (AI credits may be spent after the quota if that is switched on in y
 # --- Starting upstream tools ------------------------------------------------------------------
 
 def child_env():
-    """The environment without provider keys or anything that switches a tool to a paid route."""
+    """The environment without provider keys or anything that switches a tool to a paid route.
+
+    Names match in any case, so `replicate_api_token` is cleared like `REPLICATE_API_TOKEN`.
+    """
     return {
         name: value for name, value in os.environ.items()
-        if not (name.endswith(("_API_KEY", "_API_KEY_ID", "_API_KEY_SECRET", "_AUTH_TOKEN"))
-                or name.startswith(("SPRITE_GEN_", "CLAUDE_CODE_USE_"))
-                or name in ("AWS_BEARER_TOKEN_BEDROCK", "AGY_ADC_AUTH"))
+        if not (name.lower().endswith(("_api_key", "_api_key_id", "_api_key_secret", "_api_token", "_auth_token"))
+                or name.lower().startswith(("sprite_gen_", "claude_code_use_"))
+                or name.lower() in ("aws_bearer_token_bedrock", "agy_adc_auth"))
     }
 
 
