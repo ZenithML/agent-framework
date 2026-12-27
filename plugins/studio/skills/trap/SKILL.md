@@ -3,8 +3,8 @@ name: trap
 description: Record a bug that threw nothing as a symptom-keyed row, in the same change that fixes it. Does not trigger for a bug that already throws or logs something greppable, and does not trigger as a follow-up task after the fix has already shipped — the row belongs in the same commit.
 ---
 
-**Usage:** `/render:trap <symptom>` — e.g. `/render:trap every frame reports 1
-draw call`, `/render:trap two captures of one state differ in every pixel`
+**Usage:** `/studio:trap <symptom>` — e.g. `/studio:trap every frame reports 1
+draw call`, `/studio:trap two captures of one state differ in every pixel`
 
 In a perceptual domain nearly every significant bug throws nothing and logs
 nothing. Without a written record each session rediscovers the same one at full

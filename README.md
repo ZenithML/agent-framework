@@ -6,7 +6,7 @@ for driving software work with an agent.
 | Plugin | For |
 |---|---|
 | **`sdd`** | The pipeline — **spec → plan → implement → QA → publish**, with embedded critic gates and a TDD implement loop |
-| **`render`** | Perceptual work — visual verification (capture, frames, tune, traps) and code-driven 3D & audio digital content generation (DCG) |
+| **`studio`** (formerly `render`) | Perceptual work — visual verification (capture, frames, tune, traps) and code-driven 3D & audio digital content generation (DCG) |
 | **`ci-runner`** | CI on your own machine — a `ci-runner` command that installs a self-hosted GitHub Actions runner and switches a repo between it and GitHub-hosted runners |
 | **`learn`** | Learning with an AI tutor — an evidence-based learner model, placement, session planning, Socratic tutoring and objective grading; first subject pack: cyber resilience (SOC, SIEM, NDR) |
 
@@ -69,7 +69,7 @@ this source checkout. Consumer plugin installations still use `/sdd:ship`.
 | [The pipeline, stage by stage](docs/pipeline-stages.md) | Each stage and gate of a `/sdd-ship` run: purpose, who does it, what it leaves, when it asks you |
 | [Reviewing the pipeline's work](docs/reviewing.md) | What to check in the spec, design, tests, QA evidence, diff review and pull request |
 | [Installation](docs/installation.md) | Flat copy, GitHub marketplace and vendored copy, and how to update each |
-| [Plugins](docs/plugins.md) | What `sdd`, `render` and `ci-runner` contain, and every skill |
+| [Plugins](docs/plugins.md) | What `sdd`, `studio` and `ci-runner` contain, and every skill |
 | [Configuration](docs/configuration.md) | What works without a config, effort levels, sensitive files, the linter |
 | [Advanced configuration](docs/advanced-configuration.md) | Every other setting, `sdd-init`, the CI ledger check, running from another host |
 | [Branching](docs/branching.md) | GitHub Flow (default), trunk-based and Gitflow |

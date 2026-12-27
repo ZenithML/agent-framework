@@ -8,7 +8,7 @@
 | The pipeline, stage by stage: each stage and gate for a new user | [`pipeline-stages.md`](pipeline-stages.md) |
 | Reviewing the pipeline's work: what to check at each stage | [`reviewing.md`](reviewing.md) |
 | Installation: flat copy, marketplace, vendored copy | [`installation.md`](installation.md) |
-| Plugins: `sdd`, `render` and `ci-runner`, and every skill | [`plugins.md`](plugins.md) |
+| Plugins: `sdd`, `studio` and `ci-runner`, and every skill | [`plugins.md`](plugins.md) |
 | Configuration: what works without a config, effort levels, sensitive files, the linter | [`configuration.md`](configuration.md) |
 | Advanced configuration: every other setting, `sdd-init`, CI ledger check, hosts | [`advanced-configuration.md`](advanced-configuration.md) |
 | Branching topologies | [`branching.md`](branching.md) |

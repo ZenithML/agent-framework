@@ -11,8 +11,8 @@ none of it.
 
 The companion standards are `verification.md` (which generalises the same method
 beyond graphics) and `digital-content-generation.md` (standards for code-driven rigged 3D models,
-animation clips, and procedural audio). The skills that operate these standards are `/render:frames`,
-`/render:tune`, `/render:trap`, `/render:render-init`, and `/render:dcg`.
+animation clips, and procedural audio). The skills that operate these standards are `/studio:frames`,
+`/studio:tune`, `/studio:trap`, `/studio:studio-init`, and `/studio:dcg`.
 
 ---
 

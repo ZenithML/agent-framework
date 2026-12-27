@@ -15,7 +15,7 @@ CI by [`tests/install-paths.sh`](../tests/install-paths.sh).
 
 > **Command names differ by method.** Flat copy installs the skills **without** the `sdd:`
 > namespace but with an `sdd-` prefix, so you invoke them as `/sdd-ship`, `/sdd-spec`, `/sdd-init`
-> (render skills get `render-`: `/render-frames`). The marketplace and vendored
+> (studio skills get `studio-`: `/studio-frames`). The marketplace and vendored
 > methods install them as a **plugin**, which keeps the namespace: `/sdd:ship`, `/sdd:spec`,
 > `/sdd:sdd-init`. (The `sdd-init` name avoids clashing with Claude Code's built-in `/init`.)
 
@@ -42,7 +42,8 @@ cd agent-framework
 ```
 
 **Step 2: install it into your project.** Point the script at your project's root (add
-`--dry-run` first if you want to preview, and `--with-render` to include the render plugin):
+`--dry-run` first if you want to preview, and `--with-studio` to include the studio plugin;
+`--with-render` still works, it is the plugin's former name):
 
 ```bash
 ./scripts/install-skills.sh /path/to/your-project
@@ -99,12 +100,12 @@ or remove, an out-of-date short-lived files block, the local edits it would keep
 MCP drift when `.codex/config.toml` exists. It exits `0` when a re-run would change nothing, `3`
 when an update is available or a merge is pending, and `2` when the project has no harness
 install, so a scheduled CI job in the consumer
-repository can flag drift. An install with the render plugin is detected automatically.
+repository can flag drift. An install with the studio plugin is detected automatically.
 
 ### Upgrading from before 0.20
 
 Flat installs before 0.20 used unprefixed skill names (`/ship`). From 0.20 every skill carries its
-plugin prefix (`/sdd-ship`, `render-frames`). Re-running the installer over a project with a
+plugin prefix (`/sdd-ship`, `studio-frames`). Re-running the installer over a project with a
 `.harness-manifest` moves the old `.claude/skills/<skill>/` directories to the prefixed names
 automatically (keeping local edits, and setting `name:` in an edited `SKILL.md`), and prints
 `Renamed skills/<skill>/ -> skills/<flat>/` for each. Without a manifest, or when an old directory
@@ -299,12 +300,12 @@ not exist), then commit it so every teammate and CI session inherits the plugin:
   },
   "enabledPlugins": {
     "sdd@sdd-harness": true,
-    "render@sdd-harness": true
+    "studio@sdd-harness": true
   }
 }
 ```
 
-Omit the `render` line for projects with no visual output. Add `"ci-runner@sdd-harness": true`
+Omit the `studio` line for projects with no visual output. Add `"ci-runner@sdd-harness": true`
 for the `/ci-runner:setup` skill; the `ci-runner` command itself is installed with
 `plugins/ci-runner/install.sh` from a checkout (see its [README](../plugins/ci-runner/README.md)).
 

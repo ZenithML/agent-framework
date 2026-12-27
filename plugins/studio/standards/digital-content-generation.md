@@ -4,7 +4,7 @@ Guidelines, architectural rules, and verification patterns for generating, riggi
 
 Derived from the transition of games and perceptual web applications from procedural mathematical CSG shapes to rigged skeletal 3D GLTF models, zero-bandwidth Web Audio synthesis, and dynamic combat juice.
 
-The companion standards are `agent-graphics.md` (the twelve practices and three-layer separation) and `verification.md` (perceptual sensors and traps). The skills that operate this standard are `/render:dcg`, `/render:frames`, `/render:tune`, `/render:trap`, and `/render:render-init`.
+The companion standards are `agent-graphics.md` (the twelve practices and three-layer separation) and `verification.md` (perceptual sensors and traps). The skills that operate this standard are `/studio:dcg`, `/studio:frames`, `/studio:tune`, `/studio:trap`, and `/studio:studio-init`.
 
 ---
 

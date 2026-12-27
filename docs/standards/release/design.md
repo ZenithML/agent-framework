@@ -24,7 +24,7 @@ sync — update the sdd plugin's pair in the same commit:
 | `plugins/sdd/.claude-plugin/plugin.json` | `"version"` |
 | `.claude-plugin/marketplace.json` | top-level `"version"` and the `sdd` entry in `plugins[]` |
 
-A second plugin (e.g. `plugins/render/`) versions independently: its own
+A second plugin (e.g. `plugins/studio/`) versions independently: its own
 `plugin.json` `"version"` must match only its own entry in `plugins[]`, never
 sdd's. A PR that changes a plugin without bumping its version, or that lets a
 `plugins[]` entry drift from its own manifest, is invalid and must not be

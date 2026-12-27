@@ -1,16 +1,16 @@
 ---
-name: render-init
+name: studio-init
 description: Give a project the sensor — capture endpoint, named observation set, determinism, budgets — before any perceptual work starts. Does not trigger on a project that already has the sensor scaffolded — use frames or tune instead.
 ---
 
-**Usage:** `/render:render-init`
+**Usage:** `/studio:studio-init`
 
 Scaffold the verification apparatus for a project whose output is judged by
 looking. **This is the first task in any perceptual plan, not a follow-up.**
 Until it exists, the human is the only sensor in the system and progress is
 bounded by how often they look.
 
-> Run once per project. Afterwards use `/render:frames` and `/render:tune`.
+> Run once per project. Afterwards use `/studio:frames` and `/studio:tune`.
 
 ---
 

@@ -10,8 +10,8 @@ the reason that project reaches a quality bar its owner could not have
 specified in advance.
 
 `agent-graphics.md` is the graphics-specific instance of this standard. The
-skills are `/render:render-init` (build the apparatus), `/render:frames`
-(operate it), `/render:tune` (change one value against it) and `/render:trap`
+skills are `/studio:studio-init` (build the apparatus), `/studio:frames`
+(operate it), `/studio:tune` (change one value against it) and `/studio:trap`
 (record what it caught).
 
 ---
@@ -202,7 +202,7 @@ Specifically for the `sdd` pipeline skills:
 - **`/sdd:lint-harness`** — add checks that every standard has a traps table,
   and that the repo's declared choke points are actually enforced by a rule.
 - **`/sdd:sdd-init`** — when it detects a rendering or UI stack, delegate to
-  `/render:render-init` so a new repo starts with the sensor already wired.
+  `/studio:studio-init` so a new repo starts with the sensor already wired.
 
 ### The part a human still supplies
 

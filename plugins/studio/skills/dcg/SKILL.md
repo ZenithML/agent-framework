@@ -1,9 +1,9 @@
 ---
 name: dcg
-description: Generate, rig, animate, or optimize digital content assets (3D GLTF models, bone armatures, animation clips, and procedural Web Audio synthesizers) for game engines with zero-bandwidth overhead. Does not trigger for visual-difference regression testing (use frames instead), does not trigger for tuning theme values (use tune instead), and does not trigger for initial scaffold setup (use render-init instead).
+description: Generate, rig, animate, or optimize digital content assets (3D GLTF models, bone armatures, animation clips, and procedural Web Audio synthesizers) for game engines with zero-bandwidth overhead. Does not trigger for visual-difference regression testing (use frames instead), does not trigger for tuning theme values (use tune instead), and does not trigger for initial scaffold setup (use studio-init instead).
 ---
 
-**Usage:** `/render:dcg {target}` — e.g. `/render:dcg models` to generate/regenerate 3D character armatures, `/render:dcg audio` to tune procedural SFX, or `/render:dcg {character-name}` to scaffold a new rigged 3D model.
+**Usage:** `/studio:dcg {target}` — e.g. `/studio:dcg models` to generate/regenerate 3D character armatures, `/studio:dcg audio` to tune procedural SFX, or `/studio:dcg {character-name}` to scaffold a new rigged 3D model.
 
 Digital Content Generation (DCG) builds game-ready 3D models and audio assets entirely in code, applying Meshopt compression and Web Audio synthesis for maximal visual and tactile quality with minimal byte budgets.
 

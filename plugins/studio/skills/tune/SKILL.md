@@ -1,15 +1,15 @@
 ---
 name: tune
-description: Change one theme value against the frame set — shoot baseline, vary, compare, keep the winner with the frames as evidence. Does not trigger without an existing frame set to compare against (run render-init and frames first), and does not trigger just to re-observe the set with nothing changed (that is frames).
+description: Change one theme value against the frame set — shoot baseline, vary, compare, keep the winner with the frames as evidence. Does not trigger without an existing frame set to compare against (run studio-init and frames first), and does not trigger just to re-observe the set with nothing changed (that is frames).
 ---
 
-**Usage:** `/render:tune <what to change>` — e.g. `/render:tune shadows are too
-dark in chapter 3`, `/render:tune ink is too heavy at distance`
+**Usage:** `/studio:tune <what to change>` — e.g. `/studio:tune shadows are too
+dark in chapter 3`, `/studio:tune ink is too heavy at distance`
 
 A perceptual value is settled by looking, not by reasoning. This is the loop for
 doing that without burning a turn per guess.
 
-> **Configuration.** Same keys as `/render:frames`. The theme is the project's
+> **Configuration.** Same keys as `/studio:frames`. The theme is the project's
 > configuration layer — conventionally `src/theme/theme.*`.
 
 ---
