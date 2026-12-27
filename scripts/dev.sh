@@ -8,7 +8,7 @@
 # Skills keep their namespace (/sdd:ship, /sdd:create-pr).
 #
 # Usage:
-#   scripts/dev.sh [--with-game-art] [--with-ci-runner] [claude args...]
+#   scripts/dev.sh [--with-game-art] [--with-ui-design] [--with-ci-runner] [claude args...]
 #
 # --with-render is the former name of --with-game-art and still works.
 
@@ -21,6 +21,7 @@ DIRS=(--plugin-dir "$ROOT/plugins/sdd")
 while [[ "${1:-}" == --with-* ]]; do
   case "$1" in
     --with-game-art|--with-render) DIRS+=(--plugin-dir "$ROOT/plugins/game-art") ;;
+    --with-ui-design) DIRS+=(--plugin-dir "$ROOT/plugins/ui-design") ;;
     --with-ci-runner) DIRS+=(--plugin-dir "$ROOT/plugins/ci-runner") ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac

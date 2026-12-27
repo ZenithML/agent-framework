@@ -15,7 +15,7 @@ CI by [`tests/install-paths.sh`](../tests/install-paths.sh).
 
 > **Command names differ by method.** Flat copy installs the skills **without** the `sdd:`
 > namespace but with an `sdd-` prefix, so you invoke them as `/sdd-ship`, `/sdd-spec`, `/sdd-init`
-> (game-art skills get `game-art-`: `/game-art-frames`). The marketplace and vendored
+> (game-art skills get `game-art-`: `/game-art-frames`; ui-design skills get `ui-design-`: `/ui-design-look`). The marketplace and vendored
 > methods install them as a **plugin**, which keeps the namespace: `/sdd:ship`, `/sdd:spec`,
 > `/sdd:sdd-init`. (The `sdd-init` name avoids clashing with Claude Code's built-in `/init`.)
 
@@ -43,7 +43,8 @@ cd agent-framework
 
 **Step 2: install it into your project.** Point the script at your project's root (add
 `--dry-run` first if you want to preview, and `--with-game-art` to include the game-art plugin;
-`--with-render` still works, it is the plugin's former name):
+`--with-render` still works, it is the plugin's former name). Add `--with-ui-design` for the
+ui-design plugin (`/ui-design-system`, `/ui-design-icons`, `/ui-design-look`); the two flags combine:
 
 ```bash
 ./scripts/install-skills.sh /path/to/your-project
@@ -83,7 +84,8 @@ files you have not edited and deletes unedited files a newer version no longer s
 skills (`--with-game-art`, formerly `--with-render`) are installed only when you pass that flag. A
 re-run without it removes the unedited game-art and `render-*` skills and keeps the ones you edited,
 so pass the flag on every run that should keep them. Only a run with the flag moves an old `render-*`
-skill to its `game-art-*` name. Files you **have**
+skill to its `game-art-*` name. The ui-design skills work the same way with `--with-ui-design`.
+Files you **have**
 edited since the last install are kept. If upstream changed one of those too, the new upstream copy
 is written to `.claude/sdd/upstream/<path>` for you to merge by hand (don't commit that directory),
 or pass `--overwrite-local` to take the upstream version. Unresolved incoming copies survive
@@ -104,7 +106,7 @@ or remove, an out-of-date short-lived files block, the local edits it would keep
 MCP drift when `.codex/config.toml` exists. It exits `0` when a re-run would change nothing, `3`
 when an update is available or a merge is pending, and `2` when the project has no harness
 install, so a scheduled CI job in the consumer
-repository can flag drift. An install with the game-art plugin is detected automatically.
+repository can flag drift. An install with the game-art or ui-design plugin is detected automatically.
 
 ### Upgrading from before 0.20
 
@@ -304,12 +306,14 @@ not exist), then commit it so every teammate and CI session inherits the plugin:
   },
   "enabledPlugins": {
     "sdd@sdd-harness": true,
-    "game-art@sdd-harness": true
+    "game-art@sdd-harness": true,
+    "ui-design@sdd-harness": true
   }
 }
 ```
 
-Omit the `game-art` line for projects with no visual output. Add `"ci-runner@sdd-harness": true`
+Omit the `game-art` line for projects with no visual output, and the `ui-design` line for projects
+with no web UI. Add `"ci-runner@sdd-harness": true`
 for the `/ci-runner:setup` skill; the `ci-runner` command itself is installed with
 `plugins/ci-runner/install.sh` from a checkout (see its [README](../plugins/ci-runner/README.md)).
 

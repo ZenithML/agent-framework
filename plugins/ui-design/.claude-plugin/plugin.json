@@ -1,0 +1,18 @@
+{
+  "name": "ui-design",
+  "description": "Keep a web app's screens to one DESIGN.md: write it in Google's format, check it, find colours in the code that drifted from it, draw an SVG icon set in one style, and take pictures of real pages at desktop and phone width, light and dark. For any web app, game or not; not for painted images, pixel art, game sprites or 3D.",
+  "version": "0.1.0",
+  "author": {
+    "name": "zenithml"
+  },
+  "homepage": "https://github.com/zenithml/agent-framework",
+  "keywords": [
+    "ui",
+    "design",
+    "design-system",
+    "design-tokens",
+    "icons",
+    "screenshot",
+    "accessibility"
+  ]
+}

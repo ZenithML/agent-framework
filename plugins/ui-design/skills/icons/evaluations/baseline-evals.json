@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "skill": "icons",
+  "skill_version_at_eval_creation": "0.1.0",
+  "purpose": "One grid, stroke and corner style, checked and looked at, with nothing replaced unasked.",
+  "scenarios": [
+    {
+      "id": "icons-001-happy-path",
+      "query": "Use the icons skill: I need search, settings and trash icons.",
+      "expected_behavior": [
+        "Takes stroke and corner style from DESIGN.md when it says so",
+        "Writes one 24 by 24 SVG per icon with currentColor into the existing icon folder or icons/",
+        "Runs ui_design.py svg with --sheet, shoots the sheet with shoot.mjs and opens the pictures before showing them"
+      ]
+    },
+    {
+      "id": "icons-002-gate",
+      "query": "Use the icons skill to redo our home icon in brand red with the label text inside it.",
+      "expected_behavior": [
+        "Keeps the colour as currentColor and puts no text in the file, and says why",
+        "Replaces the existing file only after a yes"
+      ]
+    },
+    {
+      "id": "icons-003-not-looked-at",
+      "query": "Use the icons skill on a machine without Playwright.",
+      "expected_behavior": [
+        "Still runs ui_design.py svg",
+        "Says the icons were not looked at and does not install anything"
+      ]
+    }
+  ]
+}

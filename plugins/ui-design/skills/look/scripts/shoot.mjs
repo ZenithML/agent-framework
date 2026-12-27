@@ -166,10 +166,23 @@ function measure() {
 function smallTargets() {
   const selector = 'a[href], button, input:not([type=hidden]), select, textarea, summary, [onclick], '
     + '[role=button], [role=link], [role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem]';
+  // WCAG 2.5.8 exempts a link in a line of text: inline, with words beside it that are not targets.
+  const inLine = (el) => {
+    if (!el.matches('a[href], [role=link]') || getComputedStyle(el).display !== 'inline') return false;
+    for (let at = el; at.parentElement; at = at.parentElement) {
+      const words = [...at.parentElement.childNodes].some((node) => node !== at
+        && (node.nodeType === Node.TEXT_NODE || (node.nodeType === Node.ELEMENT_NODE
+          && !node.matches(selector) && !node.querySelector(selector) && getComputedStyle(node).display === 'inline'))
+        && /[\p{L}\p{N}]/u.test(node.textContent));
+      if (words) return true;
+      if (getComputedStyle(at.parentElement).display !== 'inline') break;
+    }
+    return false;
+  };
   return [...document.querySelectorAll(selector)].flatMap((el) => {
     const { width, height } = el.getBoundingClientRect();
     if (!width || !height || (width >= 24 && height >= 24)) return [];
-    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return [];
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || inLine(el)) return [];
     const label = (el.getAttribute('aria-label') || el.textContent || el.value || '').trim().slice(0, 40);
     const element = el.tagName.toLowerCase() + (el.id ? `#${el.id}` : '') + (label ? ` "${label}"` : '');
     return [{ element, width: Math.round(width), height: Math.round(height) }];
