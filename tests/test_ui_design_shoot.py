@@ -370,6 +370,24 @@ class PictureTest(Folder):
                          {tuple(sorted(("target", "url", "status", "width", "scheme", "file", "error",
                                         "consoleErrors", "overflow", "cut")))})
 
+    def test_what_loads_or_appears_on_scroll_is_in_the_picture(self):
+        """A lazy image and a reveal far below the fold look as a person who scrolls there sees them."""
+        self.write("dot.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
+        page = self.write("scroll.html", html(
+            ".rv{opacity:0;height:50px;background:#000}.rv.in{opacity:1}",
+            '<div style="height:9000px"></div><div class="rv"></div>'
+            '<img loading="lazy" src="dot.svg" width="100" height="100">',
+            "const seen = new IntersectionObserver((all) => all.forEach((e) => {"
+            "  if (e.isIntersecting) { e.target.classList.add('in'); console.error('revealed'); "
+            "    seen.unobserve(e.target); } }));"
+            "seen.observe(document.querySelector('.rv'));"
+            "document.querySelector('img').onload = () => console.error('image');"
+            "let left = false; addEventListener('scroll', () => {"
+            "  if (scrollY) left = true; else if (left) console.error('back at the top'); });"))
+        _, _, pictures = self.shoot("scroll", page)
+        for p in pictures:
+            self.assertEqual(sorted(p["consoleErrors"]), ["back at the top", "image", "revealed"], p["file"])
+
     def test_a_hidden_button_is_not_a_small_target(self):
         button = '<button id="%s" style="width:10px;height:10px;padding:0;border:0;%s"></button>'
         page = self.write("hidden.html", html(
