@@ -6,6 +6,7 @@ every upstream tool without provider API keys, and refuses options that would st
 """
 import argparse
 import base64
+import contextlib
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 SPRITE_GEN = "git+https://github.com/aldegad/sprite-gen@927b393b3a105346d21c9feff90345974e3d4d62"
@@ -58,6 +60,74 @@ def say(message):
     print(f"studio: {message}", file=sys.stderr, flush=True)
 
 
+# How long a stopped child has to exit after the signal before its whole process group is killed.
+STOP_GRACE = 5
+
+
+class Stopped(Exception):
+    """SIGTERM or Ctrl-C reached studio while it waited for a child."""
+
+    def __init__(self, number):
+        super().__init__(number)
+        self.number = number
+
+
+def interrupted(number, frame):
+    raise Stopped(number)
+
+
+def group_alive(group):
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def send_to_group(group, number):
+    with contextlib.suppress(ProcessLookupError):  # the group has already gone
+        os.killpg(group, number)
+
+
+def stop_group(process, number):
+    """Pass the signal to the child's process group, wait STOP_GRACE seconds, then kill what is left."""
+    if process is None:  # the signal came before the child started
+        return
+    group = process.pid  # the child leads its own group (see run_child)
+    send_to_group(group, number)
+    deadline = time.monotonic() + STOP_GRACE
+    while time.monotonic() < deadline and (process.poll() is None or group_alive(group)):
+        time.sleep(0.05)
+    send_to_group(group, signal.SIGKILL)
+    process.wait()
+
+
+def run_child(argv, **options):
+    """Run one program in a session of its own and return its exit code. No shell is involved.
+
+    SIGTERM or Ctrl-C (SIGINT) stops that child and its own children, and only them: the signal goes to
+    the child's process group, and the group is killed after STOP_GRACE seconds. Then Stopped is raised,
+    and main exits 143 or 130. The child has a session of its own, so studio's group and its parent's are
+    never signalled.
+    """
+    previous = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT)}
+    for number in previous:
+        signal.signal(number, interrupted)
+    process = None
+    try:
+        process = subprocess.Popen(argv, start_new_session=True, **options)
+        code = process.wait()
+        return code if code >= 0 else 128 - code
+    except Stopped as stop:
+        for number in previous:  # a second signal must not cut the stop short
+            signal.signal(number, signal.SIG_IGN)
+        stop_group(process, stop.number)
+        raise
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler if handler is not None else signal.SIG_DFL)
+
+
 def run_tool(argv, dry_run, missing):
     """Run one tool on this terminal and return its exit code. No shell is involved."""
     if dry_run:
@@ -66,8 +136,7 @@ def run_tool(argv, dry_run, missing):
     if not shutil.which(argv[0]):
         say(missing)
         return 1
-    code = subprocess.call(argv, env=child_env())
-    return code if code >= 0 else 128 - code
+    return run_child(argv, env=child_env())
 
 
 # --- pixel, paint, edit, check, sheet ---------------------------------------------------------
@@ -375,7 +444,7 @@ def upstream(name, dry_run):
         temporary = tempfile.mkdtemp(prefix="fetch-", dir=cache)
         try:
             for argv in commands(temporary):
-                if subprocess.call(argv, env=env, stdout=sys.stderr) != 0:
+                if run_child(argv, env=env, stdout=sys.stderr) != 0:
                     say(f"could not fetch {name} (git's message is above). Check the network and run this again.")
                     return 1
             try:
@@ -760,7 +829,10 @@ def main(argv=None):
     if not tokens or tokens[0] not in COMMANDS:
         print(USAGE, file=sys.stderr)
         return 2
-    return COMMANDS[tokens[0]](tokens[1:], dry_run)
+    try:
+        return COMMANDS[tokens[0]](tokens[1:], dry_run)
+    except Stopped as stop:  # SIGTERM is 15, Ctrl-C is 2
+        return 128 + stop.number
 
 
 if __name__ == "__main__":
