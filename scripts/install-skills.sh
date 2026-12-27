@@ -13,8 +13,11 @@
 # verification: capture endpoint, named observation set, traps). Its skills also
 # install with a flat prefix, so they are invoked as /game-art-frames,
 # /game-art-tune, /game-art-trap, /game-art-init. Omit it for projects with no visual output.
-# --with-render is the former name of --with-game-art and still works. A project that
-# installed the render plugin has its render-* skills moved to game-art-* on the next run.
+# --with-render is the former name of --with-game-art and still works. The game-art skills
+# are installed only when you pass the flag. A re-run without it removes the unedited game-art
+# and render-* skills (the plugin is no longer shipped to that project) and keeps any you
+# edited. A project that installed the render plugin has its render-* skills moved to
+# game-art-* only by a run with --with-game-art or --with-render.
 #
 # --harness picks which agent CLIs the project is wired for (default: claude,agy).
 # .claude/ is always the canonical copy. agy / Antigravity and Codex both read
@@ -64,7 +67,7 @@ Usage: scripts/install-skills.sh [--dry-run] [--force] [--with-game-art] [--over
                     (exit 0 in sync, 3 update available or merge pending, 2 no install found)
   --dry-run, -d     Show actions without copying or writing files
   --force, -f       Install even if the target .claude/ has non-harness skills/agents
-  --with-game-art     Also install the game-art plugin (perceptual verification, art director)
+  --with-game-art   Also install the game-art plugin (perceptual verification, art director)
   --with-render     Same as --with-game-art (its former name)
   --overwrite-local Replace harness files edited in the target with the new release
   --local           Personal trial install: git-excluded, hook in settings.local.json, nothing to commit

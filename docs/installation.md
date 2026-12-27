@@ -79,7 +79,11 @@ start the pipeline.
 
 **To update later:** `git pull` in your harness checkout, re-run
 `./scripts/install-skills.sh /path/to/your-project`, and commit. The re-run updates harness
-files you have not edited and deletes unedited files a newer version no longer ships. Files you **have**
+files you have not edited and deletes unedited files a newer version no longer ships. The game-art
+skills (`--with-game-art`, formerly `--with-render`) are installed only when you pass that flag. A
+re-run without it removes the unedited game-art and `render-*` skills and keeps the ones you edited,
+so pass the flag on every run that should keep them. Only a run with the flag moves an old `render-*`
+skill to its `game-art-*` name. Files you **have**
 edited since the last install are kept. If upstream changed one of those too, the new upstream copy
 is written to `.claude/sdd/upstream/<path>` for you to merge by hand (don't commit that directory),
 or pass `--overwrite-local` to take the upstream version. Unresolved incoming copies survive
