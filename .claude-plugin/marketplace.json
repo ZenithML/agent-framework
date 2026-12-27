@@ -30,7 +30,7 @@
     {
       "name": "studio",
       "source": "./plugins/studio",
-      "description": "Verification and digital content generation harness for perceptual work: capture endpoint, named observation set, numeric proxies, symptom-keyed traps, and programmatic 3D/audio asset pipelines (DCG). For domains where a failure is something you see rather than something that throws.",
+      "description": "Game art and verification for perceptual work: an art workshop (art bible, asset list, 3D models in Blender, 2D and UI art, PC and VR budgets), and a verification harness with a capture endpoint, named observation set, numeric proxies, symptom-keyed traps, and programmatic 3D/audio asset pipelines (DCG). For domains where a failure is something you see rather than something that throws.",
       "version": "0.4.0",
       "author": {
         "name": "zenithml"

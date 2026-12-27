@@ -6,7 +6,7 @@ for driving software work with an agent.
 | Plugin | For |
 |---|---|
 | **`sdd`** | The pipeline — **spec → plan → implement → QA → publish**, with embedded critic gates and a TDD implement loop |
-| **`studio`** (formerly `render`) | Perceptual work — visual verification (capture, frames, tune, traps) and code-driven 3D & audio digital content generation (DCG) |
+| **`studio`** (formerly `render`) | Game art and perceptual work — an art workshop (bible, asset list, 3D models in Blender, 2D and UI art, PC and VR budgets), visual verification (capture, frames, tune, traps) and code-driven 3D & audio (DCG). The art skills need `uv`; characters need Blender 5.2+, painted images an Antigravity sign-in |
 | **`ci-runner`** | CI on your own machine — a `ci-runner` command that installs a self-hosted GitHub Actions runner and switches a repo between it and GitHub-hosted runners |
 | **`learn`** | Learning with an AI tutor — an evidence-based learner model, placement, session planning, Socratic tutoring and objective grading; first subject pack: cyber resilience (SOC, SIEM, NDR) |
 

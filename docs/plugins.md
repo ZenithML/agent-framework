@@ -121,15 +121,16 @@ How the stages hand off to each other is in
 rules for writing skills and agents are in
 [`plugins/sdd/standards/harness.md`](../plugins/sdd/standards/harness.md).
 
-## studio: verification for perceptual work (formerly render)
+## studio: game art and verification for perceptual work (formerly render)
 
 For domains where a failure is something you *see* rather than something that throws.
 
 ```
 plugins/studio/
   .claude-plugin/plugin.json   — plugin manifest
-  skills/<name>/SKILL.md        — 5 slash commands (invoked as /studio:<name>)
-  standards/                    — agent-graphics, digital-content-generation, verification
+  skills/<name>/SKILL.md        — 8 slash commands (invoked as /studio:<name>)
+  skills/workshop/scripts/      — studio.py, the one command the art skills run
+  standards/                    — agent-graphics, art, digital-content-generation, verification
 ```
 
 An agent working on a visual domain with no way to see its output is guessing, and the human
@@ -140,6 +141,9 @@ code-driven rigged 3D models and procedural audio.
 
 | Skill | Does |
 |---|---|
+| `/studio:workshop` | Turn a game idea into an art bible and an asset list, make one finished asset of each kind first, then the rest; PC and VR |
+| `/studio:model` | Build a rigged, textured GLB in Blender with pinned upstream skills, with LODs, a VR version and a triangle budget check |
+| `/studio:art` | Sprites, icons, textures, concept images and UI art as SVG, a pixel grid or a painted image, checked before use |
 | `/studio:studio-init` | Build the apparatus: determinism, capture, the named set, budgets. Run once, **before** any perceptual work |
 | `/studio:frames` | Re-shoot the set, read every image, report against the look contract |
 | `/studio:tune` | Change one theme value against the set: baseline, vary, compare, keep the winner with the frames as evidence |
@@ -151,9 +155,18 @@ boundary tests (swap, transplant, and a grep for colour literals in the engine),
 [`plugins/studio/standards/agent-graphics.md`](../plugins/studio/standards/agent-graphics.md) and
 [`plugins/studio/standards/digital-content-generation.md`](../plugins/studio/standards/digital-content-generation.md).
 
-> The plugin ships no rendering code. It is prose: the method, not the engine. An engine is a
-> per-project or per-org package, because it has a different consumer and a different release
-> cadence. A plugin that pulled in a 3D library would be a plugin nobody can install.
+**What the three art skills need.** macOS or Linux and Python 3.9 or newer. `uv` runs the pinned
+2D tools; `git` fetches the Blender skill sets; characters and creatures need Blender 5.2 or
+newer (simple props can be made with the `bpy` package through `uv`); painted images need your
+own Antigravity (`agy`) sign-in, and `pixel --subject` a Claude sign-in. No provider API key is
+used and no paid route is started. `studio.py doctor` says which of these work. Upstream projects,
+licences and pinned commits are in
+[`plugins/studio/standards/art.md`](../plugins/studio/standards/art.md).
+
+> The plugin ships no engine and no rendering library. It ships skills, standards and one
+> standard-library script that checks GLB files and starts upstream tools at pinned commits; their
+> code is fetched on your machine, not copied here. An engine is a per-project or per-org package,
+> because it has a different consumer and a different release cadence.
 
 ## ci-runner: GitHub Actions on your own machine
 
