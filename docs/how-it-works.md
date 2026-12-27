@@ -123,23 +123,23 @@ The authoritative version, including the `fast` shortcuts, is the
 
 ## Profiles: scaling the pipeline to the risk
 
-`--profile` (or `pipeline.profile` in `config.json`) picks how much of the pipeline runs:
+`--effort light|standard|thorough` is the one dial: a small fix, an ordinary feature or a risky change. With no
+flag the session picks a level and says why. A file in `review.sensitivePaths` raises it to `thorough`, and a
+`light` run that grows past 200 changed lines asks whether to go on at `standard`.
+[Effort in `/sdd:ship`](configuration.md#effort-in-sddship) has the table.
+
+![Effort levels: light implies the fast profile with a 60 minute limit and no critique, QA or exploration; standard has a 180 minute limit, critique and QA once for three tasks or fewer, and exploration only when a UI or command changed; thorough has 360 minutes, critique and QA per task, exploration and a second-opinion review](assets/how-it-works/14-effort.excalidraw.svg)
+
+The profile, which risk controls run, follows from the effort. `--profile` (or `pipeline.profile` in
+`config.json`) names one directly:
 `fast` for small bugfixes, UI tweaks and docs; `standard` (the default) for ordinary features and
 fixes; `strict` for payments, auth, data loss and concurrency.
 
 ![Three profiles: fast runs readiness, one executor, the existing tests, diff review and publish; standard adds spec and plan, the design gate, per-task tests, critique and QA, exploratory QA and the proof gate; strict adds full failure modes, Prosecutor and Defender, the mutation gate and a second-opinion review](assets/how-it-works/06-profiles.excalidraw.svg)
 
-`--effort light|standard|thorough` (or `pipeline.effort`) sets how much a run does within that: how many fix
-rounds, whether critique and QA run per task or once, and a time limit. With neither set, the session picks a
-level and says why.
-
-![Effort levels: light implies the fast profile with a 60 minute limit and no critique, QA or exploration; standard has a 180 minute limit, critique and QA once for three tasks or fewer, and exploration only when a UI or command changed; thorough has 360 minutes, critique and QA per task, exploration and a second-opinion review](assets/how-it-works/14-effort.excalidraw.svg)
-
-[Effort in `/sdd:ship`](configuration.md#effort-in-sddship) has the details.
-
 Flags beat the profile for one run: `--explore` / `--no-explore` and `--mutate`. If a `fast`
-change turns out to need a design decision, the run stops and asks whether to rerun with
-`--profile standard`. The per-stage table is in the
+change turns out to need a design decision, the run pauses and asks whether to go on at
+`standard`. The per-stage table is in the
 [runbook](../plugins/sdd/standards/ship-runbook.md#profiles).
 
 ---

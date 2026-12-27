@@ -55,6 +55,14 @@ class ShipOrchestrationTests(unittest.TestCase):
         for profile in ["`fast`", "`standard`", "`strict`"]:
             self.assertIn(profile, ship)
 
+    def test_the_runbook_checks_the_level_again_and_says_what_a_raise_needs(self):
+        book = flat(read("standards/ship-runbook.md"))
+        for text in ("--paths <file>", "effort.py fit` after the last implement task",
+                     "again at the start of every Ledger refresh", "effort.py fit --raise", "effort.py fit --keep",
+                     "record `readiness` again", "A missing design is never a reason to skip one of them",
+                     "new audit pass and `--second-opinion`"):
+            self.assertIn(text, book)
+
     def test_planning_and_publishing_are_done_by_the_session(self):
         ship = flat(read("skills/ship/SKILL.md"))
         self.assertIn("Do the planning stages (spec, plan, tasks) and publishing yourself", ship)

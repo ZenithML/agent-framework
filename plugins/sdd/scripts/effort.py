@@ -5,7 +5,10 @@ Harness-agnostic (python3 standard library only). The state is `.review/effort.j
 
 Usage:
   effort.py start [--effort E] [--profile P] [--pick E --reason R] [--config PATH]
+                  [--paths P ...]      the files the change will touch: a sensitive one raises the level
                   [--change | --new]   change the level and keep what was used | drop an open run
+  effort.py fit [--base REF] [--raise | --keep] [--config PATH]
+                                  does the change still fit the level? raise the run, or keep it as the user said
   effort.py stage NAME            close the open stage and open NAME
   effort.py spend LOOP [--key K]  ask for one more fix round of LOOP (K: the task number)
   effort.py pause | resume        stop the clock while the run waits for the user (each pause is a stop)
@@ -19,14 +22,18 @@ Usage:
 
   found: S is spec, plan, critique, qa, explore or review (default: the open stage). --fix needs --fixed.
 
-  --effort and --profile are the user's flags. --pick is the session's own choice; it stays
-  within pipeline.profile in the config, and a flag or pipeline.effort wins over it.
+  --effort and --profile are the user's flags. --pick is the session's own choice: a flag or
+  pipeline.effort wins over it, and pipeline.profile fast or strict fixes it. A file that matches
+  review.sensitivePaths raises every level that no flag set to thorough. A light run is for up to
+  pipeline.lightMaxLines changed lines (default 200, added plus removed).
 
-Exit:  0 ok, 1 the loop's rounds are used up, 2 usage or setup problem, 3 the time limit is reached.
+Exit:  0 ok, 1 the loop's rounds are used up, 2 usage or setup problem, 3 the time limit is reached,
+       4 the change needs a higher level.
        `stage` still opens the stage on exit 3; `spend` counts nothing on exit 1 or 3.
 """
 import argparse
 import base64
+import fnmatch
 import json
 import os
 import subprocess
@@ -62,6 +69,7 @@ FOUND_COUNTS = (("fixed", "fixed", "fixed"), ("open", "open", "open"), ("test_ga
                 ("doc_points", "doc point", "doc points"), ("false_alarms", "false alarm", "false alarms"))
 STATE = ".review/effort.json"
 DEFAULT_CONFIG = ".claude/sdd/config.json"
+LIGHT_MAX_LINES = 200  # of 702 merged pull requests, larger ones needed a later fix about twice as often
 
 
 class UsageError(Exception):
@@ -84,23 +92,42 @@ def branch():
 
 # ---- resolving the level ----------------------------------------------------
 
-def load_pipeline(path):
-    """(pipeline.effort or None for auto, pipeline.profile or None) from the config."""
+def read_config(path):
     path = Path(path)
     if not path.exists():
-        return None, None
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise UsageError(f"config is not valid JSON: {path}")
-    pipeline = data.get("pipeline") if isinstance(data, dict) else None
-    pipeline = pipeline if isinstance(pipeline, dict) else {}
+    return data if isinstance(data, dict) else {}
+
+
+def section(config, name):
+    value = config.get(name)
+    return value if isinstance(value, dict) else {}
+
+
+def pipeline_choice(config):
+    """(pipeline.effort or None for auto, pipeline.profile or None) from the config."""
+    pipeline = section(config, "pipeline")
     effort, profile = pipeline.get("effort", "auto"), pipeline.get("profile")
     if effort != "auto" and effort not in tuple(LEVELS):
         raise UsageError(f"pipeline.effort must be auto, light, standard or thorough, not {effort!r}")
     if profile is not None and profile not in tuple(FITS):
         raise UsageError(f"pipeline.profile must be fast, standard or strict, not {profile!r}")
     return (None if effort == "auto" else effort), profile
+
+
+def risk_settings(config):
+    """(review.sensitivePaths, pipeline.lightMaxLines) from the config."""
+    globs = section(config, "review").get("sensitivePaths", [])
+    if not isinstance(globs, list) or not all(isinstance(g, str) for g in globs):
+        raise UsageError("review.sensitivePaths must be a list of glob strings")
+    limit = section(config, "pipeline").get("lightMaxLines", LIGHT_MAX_LINES)
+    if not is_count(limit) or limit == 0:
+        raise UsageError(f"pipeline.lightMaxLines must be a whole number above 0, not {limit!r}")
+    return globs, limit
 
 
 def resolve(effort, profile, pick, cfg_effort, cfg_profile):
@@ -115,7 +142,7 @@ def resolve(effort, profile, pick, cfg_effort, cfg_profile):
     chosen, source = (effort, "flag") if effort else (cfg_effort, "config")
     if chosen:
         if chosen == "light" and cfg_profile == "strict":
-            raise UsageError("effort light does not fit pipeline.profile strict; "
+            raise UsageError("effort light does not fit profile strict; "
                              "pass --profile fast to lower the risk profile for this run")
         if chosen == "light":
             return chosen, "fast", source, None
@@ -123,14 +150,118 @@ def resolve(effort, profile, pick, cfg_effort, cfg_profile):
     if not pick:
         profile = cfg_profile or "standard"
         return FITS[profile][0], profile, "config" if cfg_profile else "default", None
-    if not cfg_profile:
+    if cfg_profile not in ("fast", "strict"):  # standard is the default, so writing it down fixes nothing
         return pick, "fast" if pick == "light" else "standard", "picked", None
-    level = pick
-    order = list(LEVELS)
-    if pick not in FITS[cfg_profile] or order.index(pick) < order.index(FITS[cfg_profile][0]):
-        level = FITS[cfg_profile][0]
+    level = FITS[cfg_profile][0]
     note = None if level == pick else f"changed from {pick} by pipeline.profile {cfg_profile}"
     return level, cfg_profile, "picked", note
+
+
+def rank(level):
+    return tuple(LEVELS).index(level)
+
+
+def raised_profile(profile):
+    return "standard" if profile == "fast" else profile
+
+
+# ---- risk and size ----------------------------------------------------------
+
+def matches_glob(path, glob):
+    """The rule of gate-tests.py: `*` crosses `/`, a leading `**/` also matches at the root, and a
+    glob without `/` also matches the file name."""
+    return (fnmatch.fnmatchcase(path, glob)
+            or (glob.startswith("**/") and fnmatch.fnmatchcase(path, glob[3:]))
+            or ("/" not in glob and fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], glob)))
+
+
+def sensitive(files, globs):
+    """[(file, the first glob it matches)], in file order."""
+    found = ((f, next((g for g in globs if matches_glob(f, g)), None)) for f in files)
+    return [(f, g) for f, g in found if g is not None]
+
+
+def shown(path):
+    """A file name for one line of output: newlines and bytes that are not UTF-8 are escaped."""
+    return path.replace("\n", "\\n").encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def sensitive_reason(hits):
+    return "; ".join(f"{shown(path)} matches review.sensitivePaths {glob}" for path, glob in hits)
+
+
+def expected_paths(paths, root):
+    """Paths as typed, from the repository root. Each is also tried as a folder."""
+    out = []
+    for path in paths:
+        path = os.path.relpath(path, root) if os.path.isabs(path) else os.path.normpath(path)
+        path = path.replace(os.sep, "/")
+        out += [path, path + "/"]
+    return out
+
+
+def git(*args, cwd=None):
+    """The output of a git command, or None when it failed."""
+    try:
+        r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8",
+                           errors="surrogateescape")
+    except OSError:
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def repo_root():
+    return (git("rev-parse", "--show-toplevel") or "").rstrip("\n") or None
+
+
+def merge_base(base, config):
+    """The commit where this work left the branch it will merge into."""
+    if base:
+        refs = [base]
+    else:
+        branching = section(config, "branching")
+        names = [branching.get("devBranch"), branching.get("mainBranch") or "main"]
+        refs = [ref for name in names if isinstance(name, str) and name for ref in (f"origin/{name}", name)]
+    ref = next((r for r in refs if commit_sha(r)), None)
+    if ref is None:
+        raise UsageError(f"no branch to compare with (tried {', '.join(refs)}): pass --base REF")
+    found = git("merge-base", ref, "HEAD")
+    if not found:
+        raise UsageError(f"no common commit with {ref}: pass --base REF")
+    return found.strip()
+
+
+def count_lines(path):
+    """The lines of a new file as git counts them: 0 for a binary file, 1 for a link."""
+    try:
+        if path.is_symlink():
+            return 1
+        data = path.read_bytes()
+    except OSError:
+        return 0
+    if b"\0" in data[:8000]:
+        return 0
+    return data.count(b"\n") + (bool(data) and not data.endswith(b"\n"))
+
+
+def changed(base, root):
+    """(files, changed lines) since base, with uncommitted edits and new files. A moved file is listed under
+    both names and counts only its edits, as on a pull request."""
+    diff = git("diff", "--numstat", "-z", "--find-renames", "--no-ext-diff", "--no-textconv", "--no-relative",
+               base, "--", cwd=root)
+    new = git("ls-files", "--others", "--exclude-standard", "-z", cwd=root)
+    if diff is None or new is None:
+        raise UsageError("git could not list the change")
+    files, lines = [], 0
+    rows = iter(diff.split("\0")[:-1])
+    for row in rows:
+        added, removed, name = row.split("\t", 2)
+        lines += sum(int(n) for n in (added, removed) if n != "-")
+        files += [name] if name else [next(rows), next(rows)]  # a move has its two names in the next fields
+    for name in new.split("\0")[:-1]:
+        files.append(name)
+        lines += count_lines(Path(root, name))
+    return files, lines
 
 
 # ---- state ------------------------------------------------------------------
@@ -151,6 +282,11 @@ def found_ok(found):
         for k, v in found.items())
 
 
+def kept_ok(kept):
+    return (isinstance(kept, dict) and isinstance(kept.get("size"), bool) and isinstance(kept.get("paths"), list)
+            and all(isinstance(p, str) for p in kept["paths"]))
+
+
 def well_formed(s):
     return (isinstance(s, dict) and s.get("version") == 1
             and s.get("effort") in tuple(LEVELS) and s.get("profile") in tuple(FITS)
@@ -166,7 +302,8 @@ def well_formed(s):
                     and (v.get("tokens") is None or is_number(v["tokens"]))
                     for k, v in s["stages"].items())
             and ("stops" not in s or is_count(s["stops"]))
-            and ("found" not in s or found_ok(s["found"])))
+            and ("found" not in s or found_ok(s["found"]))
+            and ("kept" not in s or kept_ok(s["kept"])))
 
 
 def load(path):
@@ -180,6 +317,7 @@ def load(path):
         raise UsageError(f"not a version 1 effort state: {path}")
     state.setdefault("stops", 0)  # states written before 0.31.0 have neither key
     state.setdefault("found", {})
+    state.setdefault("kept", {"size": False, "paths": []})  # since 0.33.0
     return state
 
 
@@ -282,21 +420,84 @@ def cmd_start(args):
         if not found["finished"]:
             raise UsageError(f"a run is already open on branch {found['branch']}: carry on with it, "
                              "or pass --new to drop it")
-    effort, profile, source, note = resolve(args.effort, args.profile, args.pick,
-                                            *load_pipeline(args.config))
+    config, warnings = read_config(args.config), []
+    cfg_effort, cfg_profile = pipeline_choice(config)
+    if old and old["profile"] == "strict":  # only --profile takes strict away from an open run
+        cfg_profile = "strict"
+    effort, profile, source, note = resolve(args.effort, args.profile, args.pick, cfg_effort, cfg_profile)
+    if args.paths:
+        globs, _ = risk_settings(config)
+        hits = sensitive(expected_paths(args.paths, repo_root() or os.getcwd()), globs)
+        if hits and effort != "thorough":
+            if source == "flag":
+                warnings.append(f"{sensitive_reason(hits[:1])}, and the level stays {effort} because a flag set it")
+            else:
+                note = "; ".join(filter(None, (note, f"raised from {effort}: {sensitive_reason(hits[:1])}")))
+                effort, profile = "thorough", raised_profile(profile)
+    if old and rank(effort) < rank(old["effort"]):
+        if source == "flag":
+            warnings.append(f"lowered from {old['effort']} to {effort} by a flag")
+        else:
+            effort, profile, source = old["effort"], old["profile"], old["source"]
+            args.reason, note = old["reason"], None
     reason = "; ".join(r for r in ((args.reason or "").strip(), note) if r) or None
     current = now()
     state = {"version": 1, "effort": effort, "profile": profile, "source": source, "reason": reason,
              "minutes": LEVELS[effort]["minutes"], "active": 0.0, "waited": 0.0, "ticked_at": current,
              "paused": False, "finished": False, "stage": None, "stages": {}, "rounds": {},
-             "branch": branch(), "stops": 0, "found": {}}
+             "branch": branch(), "stops": 0, "found": {},
+             "kept": {"size": False, "paths": []}}
     if old:  # a new level gives a new limit, never the used time, rounds, stops or findings back
-        state.update({k: old[k] for k in ("active", "waited", "stage", "stages", "rounds", "stops", "found")})
+        state.update({k: old[k] for k in ("active", "waited", "stage", "stages", "rounds", "stops", "found", "kept")})
+        if rank(effort) >= rank(old["effort"]):
+            state["minutes"] = max(state["minutes"], old["minutes"])  # time the user granted stays
     save(path, state)
-    because = f": {reason}" if reason else ""
-    print(f"[Ship] Effort: {effort}, profile {profile} ({source}){because}")
-    print(json.dumps(settings(state), indent=2))
+    announce(state)
+    for warning in warnings:
+        print(f"NOTE: {warning}")
     return 0
+
+
+def announce(state):
+    because = f": {state['reason']}" if state["reason"] else ""
+    print(f"[Ship] Effort: {state['effort']}, profile {state['profile']} ({state['source']}){because}")
+    print(json.dumps(settings(state), indent=2))
+
+
+def cmd_fit(args):
+    path = Path(args.state)
+    state = open_run(path)
+    config = read_config(args.config)
+    globs, limit = risk_settings(config)
+    root = repo_root()
+    if root is None:
+        raise UsageError("not inside a git repository")
+    files, lines = changed(merge_base(args.base, config), root)
+    kept = state["kept"]
+    hits = [h for h in sensitive(files, globs) if h[0] not in kept["paths"]] if state["effort"] != "thorough" else []
+    too_big = state["effort"] == "light" and lines > limit and not kept["size"]
+    if not hits and not too_big:
+        print(f"FITS {state['effort']}: {lines} changed lines")
+        return 0
+    level = "thorough" if hits else "standard"
+    why = "; ".join(filter(None, (sensitive_reason(hits),  # everything --keep would cover
+                                  f"{lines} changed lines, and light is for up to {limit}" if too_big else "")))
+    if state["source"] == "flag":
+        print(f"NOTE: {why}; the level stays {state['effort']} because a flag set it")
+        return 0
+    if args.keep:
+        state["kept"] = {"size": kept["size"] or too_big, "paths": kept["paths"] + [f for f, _ in hits]}
+        save(path, state)
+        print(f"KEPT {state['effort']}: {why}")
+        return 0
+    if args.up:
+        state.update(effort=level, profile=raised_profile(state["profile"]), source="raised", reason=why,
+                     minutes=max(state["minutes"], LEVELS[level]["minutes"]))
+        save(path, state)
+        announce(state)
+        return 0
+    print(f"RAISE to {level}: {why}")
+    return 4
 
 
 def cmd_stage(args):
@@ -490,10 +691,18 @@ def build_parser():
     p.add_argument("--pick", choices=tuple(LEVELS))
     p.add_argument("--reason")
     p.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG)
+    p.add_argument("--paths", nargs="+", metavar="PATH", help="files the change is expected to touch")
     again = p.add_mutually_exclusive_group()
     again.add_argument("--change", action="store_true", help="change the level of the open run")
     again.add_argument("--new", action="store_true", help="drop a run that is still open")
     p.set_defaults(func=cmd_start)
+    p = sub.add_parser("fit", help="does the change still fit the level?")
+    p.add_argument("--base", help="the branch it will merge into (default: devBranch, else mainBranch)")
+    p.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG)
+    answer = p.add_mutually_exclusive_group()
+    answer.add_argument("--raise", dest="up", action="store_true", help="raise the open run when it does not fit")
+    answer.add_argument("--keep", action="store_true", help="the user said to stay at this level")
+    p.set_defaults(func=cmd_fit)
     p = sub.add_parser("stage", help="open a stage")
     p.add_argument("name", choices=STAGES)
     p.set_defaults(func=cmd_stage)

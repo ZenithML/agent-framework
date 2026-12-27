@@ -18,7 +18,7 @@ class ShipExploreTests(unittest.TestCase):
 
     def test_ship_skill_offers_the_flag_and_defaults_to_on(self):
         ship = (PLUGIN / "skills/ship/SKILL.md").read_text()
-        self.assertIn("/sdd:ship <feature-description> [--profile fast|standard|strict] [--autonomous] [--explore | --no-explore]", ship)
+        self.assertIn("/sdd:ship <feature-description> [--effort light|standard|thorough] [--autonomous] [--explore | --no-explore]", ship)
         self.assertIn("pipeline.explore", ship)
         self.assertIn("on in `standard` and `strict`, off in `fast`", ship)
         self.assertIn("--no-explore", ship)

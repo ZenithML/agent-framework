@@ -4,7 +4,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -92,7 +94,9 @@ class ResolveTests(EffortCase):
             ([E, "light"], {"profile": "standard"}, ("light", "fast")),
             ([K, "light"], None, ("light", "fast")),
             ([K, "thorough"], {"profile": "fast"}, ("light", "fast")),
-            ([K, "light"], {"profile": "standard"}, ("standard", "standard")),
+            ([K, "light"], {"profile": "standard"}, ("light", "fast")),
+            ([K, "thorough"], {"profile": "standard"}, ("thorough", "standard")),
+            ([K, "standard"], {"profile": "standard"}, ("standard", "standard")),
             ([K, "standard"], {"profile": "strict"}, ("thorough", "strict")),
             ([K, "light"], {"effort": "thorough"}, ("thorough", "standard")),
             ([K, "light", E, "thorough"], None, ("thorough", "standard")),
@@ -105,9 +109,9 @@ class ResolveTests(EffortCase):
                 self.check(args, pipeline, want)
 
     def test_a_raised_pick_says_so_and_keeps_the_reason(self):
-        out = self.check(["--pick", "light", "--reason", "one file"], {"profile": "standard"},
-                         ("standard", "standard"))
-        self.assertIn("(picked): one file; changed from light by pipeline.profile standard", out)
+        out = self.check(["--pick", "light", "--reason", "one file"], {"profile": "strict"},
+                         ("thorough", "strict"))
+        self.assertIn("(picked): one file; changed from light by pipeline.profile strict", out)
 
     def test_broken_config_is_a_setup_problem(self):
         self.config.write_text("{")
@@ -117,6 +121,336 @@ class ResolveTests(EffortCase):
         self.start("--profile", "strict", "--effort", "standard")
         s = json.loads(self.run_cli("show")[1])
         self.assertEqual((s["critique_scope"], s["second_opinion"], s["minutes"]), ("per task", True, 180))
+
+
+class RiskCase(EffortCase):
+    """A scratch repository: main has one commit, the run works on feat/a."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.dir)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "T")
+        (self.dir / ".gitignore").write_text(".review/\nconfig.json\nignored/\n")
+        self.commit("old.txt", 1)
+        self.git("checkout", "-q", "-b", "feat/a")
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.dir, check=True, capture_output=True, text=True).stdout
+
+    def write(self, name, lines):
+        path = self.dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(f"line {i}\n" for i in range(lines)))
+
+    def commit(self, name, lines):
+        self.write(name, lines)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", name)
+
+    def configure(self, sensitive=("src/auth/**",), pipeline=None, **more):
+        self.config.write_text(json.dumps({"pipeline": pipeline or {}, "review": {"sensitivePaths": sensitive},
+                                           **more}))
+
+    def fit(self, *args):
+        return self.run_cli("fit", "--config", self.config, *args)
+
+
+class SensitiveStartTests(RiskCase):
+    def test_a_sensitive_file_raises_a_level_no_flag_set(self):
+        path = ["--paths", "README.md", "src/auth/a.ts"]
+        for args, pipeline, want in [
+            (["--pick", "light"], {}, ("thorough", "standard")),
+            ([], {}, ("thorough", "standard")),
+            ([], {"effort": "light"}, ("thorough", "standard")),
+            (["--pick", "light"], {"profile": "fast"}, ("thorough", "standard")),
+            (["--pick", "light"], {"profile": "strict"}, ("thorough", "strict")),
+            ([], {"effort": "standard", "profile": "strict"}, ("thorough", "strict")),
+        ]:
+            with self.subTest(args=args, pipeline=pipeline):
+                self.configure(pipeline=pipeline)
+                code, out = self.start("--new", *args, *path)
+                self.assertEqual((code, self.level()), (0, want))
+                if want[1] != "strict":
+                    self.assertIn("src/auth/a.ts matches review.sensitivePaths src/auth/**", out)
+
+    def test_a_flag_stays_and_the_output_names_the_file(self):
+        self.configure()
+        for flag, want in [(["--effort", "light"], ("light", "fast")), (["--profile", "fast"], ("light", "fast")),
+                           (["--effort", "standard"], ("standard", "standard"))]:
+            code, out = self.start("--new", *flag, "--paths", "src/auth/a.ts")
+            self.assertEqual((code, self.level()), (0, want))
+            self.assertEqual(len([x for x in out.splitlines() if x.startswith("NOTE:")]), 1)
+            self.assertIn("src/auth/a.ts", out)
+
+    def test_other_files_and_no_setting_change_nothing(self):
+        self.configure()
+        self.start("--pick", "light", "--paths", "src/authors.ts")
+        self.assertEqual(self.level(), ("light", "fast"))
+        self.config.unlink()
+        self.start("--new", "--pick", "light", "--paths", "src/auth/a.ts")
+        self.assertEqual(self.level(), ("light", "fast"))
+
+    def test_how_a_path_is_written_does_not_matter(self):
+        self.configure(sensitive=["src/auth/**", "**/secrets.*", "Dockerfile"])
+        for path in ("./src/auth/a.ts", "src/x/../auth/a.ts", str(Path.cwd() / "src/auth/a.ts"), "src/auth", "src/auth/",
+                     "secrets.json", "a/secrets.json", "deploy/Dockerfile"):
+            with self.subTest(path=path):
+                self.start("--new", "--pick", "light", "--paths", path)
+                self.assertEqual(self.level(), ("thorough", "standard"))
+
+    def test_bad_risk_settings_are_refused(self):
+        self.start("--pick", "light")
+        for sensitive, pipeline, key in [("src/**", {}, "review.sensitivePaths"), ([1], {}, "review.sensitivePaths"),
+                                         ([], {"lightMaxLines": 0}, "pipeline.lightMaxLines"),
+                                         ([], {"lightMaxLines": True}, "pipeline.lightMaxLines"),
+                                         ([], {"lightMaxLines": "200"}, "pipeline.lightMaxLines")]:
+            with self.subTest(sensitive=sensitive, pipeline=pipeline):
+                self.configure(sensitive=sensitive, pipeline=pipeline)
+                before = self.state.read_text()
+                self.assertEqual(self.fit()[0], 2)
+                self.assertIn(key, self.err)
+                self.assertEqual(self.start("--new", "--paths", "a")[0], 2)
+                self.assertIn(key, self.err)
+                self.assertEqual(self.state.read_text(), before)
+
+
+class FitTests(RiskCase):
+    def light(self, **config):
+        self.configure(**config)
+        self.start("--pick", "light")
+
+    def test_the_size_limit_is_200_changed_lines(self):
+        self.light()
+        self.commit("a.txt", 200)
+        self.assertEqual(self.fit(), (0, "FITS light: 200 changed lines\n"))
+        self.commit("b.txt", 1)
+        code, out = self.fit()
+        self.assertEqual(code, 4)
+        self.assertRegex(out, r"\ARAISE to standard: 201 changed lines.*200.*\n\Z")
+
+    def test_the_limit_is_a_setting_and_only_light_has_one(self):
+        self.light(pipeline={"lightMaxLines": 10})
+        self.commit("a.txt", 11)
+        self.assertEqual(self.fit()[0], 4)
+        self.start("--new", "--pick", "standard")
+        self.assertEqual(self.fit()[0], 0)
+
+    def test_uncommitted_and_new_files_count_and_ignored_ones_do_not(self):
+        self.light()
+        self.write("old.txt", 101)
+        self.write("new.txt", 100)
+        self.write("ignored/big.txt", 999)
+        (self.dir / "bin.dat").write_bytes(b"\0\n" * 500)
+        self.assertEqual(self.fit()[1], "FITS light: 200 changed lines\n")
+        self.write("new.txt", 101)
+        self.assertEqual(self.fit()[0], 4)
+
+    def test_a_moved_file_counts_only_its_edits(self):
+        self.git("checkout", "-q", "main")
+        self.commit("long.txt", 150)
+        self.git("checkout", "-q", "-B", "feat/a")
+        self.light()
+        self.git("mv", "long.txt", "moved.txt")
+        (self.dir / "moved.txt").write_text((self.dir / "moved.txt").read_text() + "more\n")
+        self.assertEqual(self.fit()[1], "FITS light: 1 changed lines\n")
+
+    def test_keep_covers_nothing_the_user_was_not_shown(self):
+        self.light(sensitive=["src/auth/**", "db/**"])
+        self.write("src/auth/a.ts", 300)
+        self.write("db/1.sql", 1)
+        for out in (self.fit()[1], self.fit("--keep")[1]):
+            for shown in ("src/auth/a.ts", "db/1.sql", "301 changed lines"):
+                self.assertIn(shown, out)
+        self.assertEqual(self.fit()[0], 0)
+
+    def test_a_strict_run_stays_strict_when_raised(self):
+        self.light(pipeline={"effort": "standard", "profile": "strict"})
+        self.assertEqual(self.level(), ("standard", "strict"))
+        self.write("src/auth/a.ts", 1)
+        self.fit("--raise")
+        self.assertEqual(self.level(), ("thorough", "strict"))
+
+    def test_a_change_keeps_what_the_user_chose_to_keep(self):
+        self.light()
+        self.commit("a.txt", 201)
+        self.fit("--keep")
+        self.start("--change", "--pick", "light")
+        self.assertEqual(self.fit()[0], 0)
+
+    def test_the_remote_branch_wins_over_a_stale_local_one(self):
+        self.commit("merged.txt", 300)
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.commit("mine.txt", 5)
+        self.light()
+        self.assertEqual(self.fit()[1], "FITS light: 5 changed lines\n")
+
+    def test_an_odd_file_name_is_printed_on_one_line_as_plain_text(self):
+        self.light()
+        folder = self.dir / "src/auth"
+        folder.mkdir(parents=True)
+        for name in (b"a\nb.ts", b"caf\xe9.ts"):
+            with open(os.path.join(os.fsencode(folder), name), "wb"):
+                pass
+        code, out = self.fit()
+        self.assertEqual((code, out.count("\n")), (4, 1))
+        out.encode("utf-8")
+        self.assertIn("a\\nb.ts", out)
+        self.assertIn("caf\\udce9.ts", out)
+        self.fit("--keep")
+        self.assertEqual(self.fit()[0], 0)
+
+    def test_works_from_a_subfolder(self):
+        self.light()
+        self.write("src/auth/a.ts", 3)
+        os.chdir(self.dir / "src")
+        self.assertIn("src/auth/a.ts", self.fit()[1])
+
+    def test_a_sensitive_file_raises_to_thorough_and_wins_over_size(self):
+        self.light()
+        self.write("src/auth/new.ts", 300)
+        code, out = self.fit()
+        self.assertEqual(code, 4)
+        self.assertTrue(out.startswith("RAISE to thorough: src/auth/new.ts matches"), out)
+        self.start("--new", "--pick", "standard")
+        self.assertEqual(self.fit()[0], 4)
+        self.start("--new", "--pick", "thorough")
+        self.assertEqual(self.fit()[0], 0)
+
+    def test_a_deleted_or_moved_sensitive_file_counts(self):
+        self.git("checkout", "-q", "main")
+        self.commit("src/auth/a.ts", 5)
+        self.git("checkout", "-q", "-B", "feat/a")
+        self.light()
+        self.git("mv", "src/auth/a.ts", "a.ts")
+        self.assertEqual(self.fit()[0], 4)
+
+    def test_a_flag_is_the_users_choice(self):
+        self.configure()
+        self.start("--effort", "light")
+        self.write("src/auth/a.ts", 300)
+        code, out = self.fit()
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("NOTE:"), out)
+        self.assertIn("src/auth/a.ts", out)
+        self.assertEqual(self.fit("--raise")[0], 0)
+        self.assertEqual(self.level(), ("light", "fast"))
+
+    def test_raise_keeps_what_was_used_and_a_granted_limit(self):
+        self.light()
+        self.run_cli("stage", "implement")
+        self.wait(30)
+        self.run_cli("found", "--stage", "review", "--none")
+        self.run_cli("spend", "review")
+        self.run_cli("extend", "--minutes", 200)
+        self.commit("a.txt", 201)
+        code, out = self.fit("--raise")
+        self.assertEqual(code, 0)
+        self.assertIn("[Ship] Effort: standard, profile standard (raised): 201 changed lines", out)
+        s = json.loads(self.state.read_text())
+        self.assertEqual((s["minutes"], s["active"], s["rounds"], s["stage"]),
+                         (260, 1800, {"review": 1}, "implement"))
+        self.assertIn("review", s["found"])
+        self.assertEqual(self.fit()[0], 0)
+        self.write("src/auth/a.ts", 1)
+        self.assertEqual(self.fit()[0], 4)
+
+    def test_raise_gives_the_higher_limit_and_does_nothing_when_it_fits(self):
+        self.light()
+        self.assertEqual(self.fit("--raise")[1], "FITS light: 0 changed lines\n")
+        self.assertEqual(self.level(), ("light", "fast"))
+        self.commit("a.txt", 201)
+        self.fit("--raise")
+        self.assertEqual(json.loads(self.state.read_text())["minutes"], 180)
+
+    def test_keep_covers_only_what_held(self):
+        self.light()
+        self.commit("a.txt", 201)
+        self.assertEqual(self.fit("--keep")[0], 0)
+        self.assertEqual(self.level(), ("light", "fast"))
+        self.commit("b.txt", 50)
+        self.assertEqual(self.fit()[0], 0)
+        self.write("src/auth/a.ts", 1)
+        self.assertEqual(self.fit()[0], 4)
+        self.assertEqual(self.fit("--keep")[0], 0)
+        self.assertEqual(self.fit()[0], 0)
+        self.write("src/auth/b.ts", 1)
+        code, out = self.fit()
+        self.assertEqual(code, 4)
+        self.assertIn("src/auth/b.ts", out)
+
+    def test_keep_of_a_sensitive_file_does_not_cover_a_later_size(self):
+        self.light()
+        self.write("src/auth/a.ts", 1)
+        self.fit("--keep")
+        self.commit("a.txt", 201)
+        self.assertIn("RAISE to standard", self.fit()[1])
+
+    def test_a_run_from_before_this_version_still_loads(self):
+        self.light()
+        s = json.loads(self.state.read_text())
+        s.pop("kept", None)
+        self.state.write_text(json.dumps(s))
+        self.assertEqual(self.fit()[0], 0)
+
+    def test_the_branch_it_merges_into(self):
+        self.git("branch", "develop", "main")
+        self.git("checkout", "-q", "develop")
+        self.commit("others.txt", 500)
+        self.git("checkout", "-q", "-B", "feat/a")
+        self.commit("mine.txt", 5)
+        self.light(branching={"mainBranch": "main", "devBranch": "develop"})
+        self.assertEqual(self.fit()[1], "FITS light: 5 changed lines\n")
+        self.assertEqual(self.fit("--base", "main")[0], 4)
+
+    def test_no_base_to_compare_with(self):
+        self.light(branching={"mainBranch": "trunk"})
+        self.assertEqual(self.fit()[0], 2)
+        self.assertIn("--base", self.err)
+        self.git("checkout", "-q", "--orphan", "other")
+        self.git("commit", "-q", "-m", "other")
+        self.assertEqual(self.fit("--base", "main")[0], 2)
+        self.assertIn("--base", self.err)
+        self.assertEqual(self.fit("--base", "--output=x")[0], 2)
+
+    def test_needs_an_open_run(self):
+        self.configure()
+        self.assertEqual(self.fit()[0], 2)
+
+
+class ChangeTests(EffortCase):
+    def test_a_change_without_a_flag_does_not_lower(self):
+        self.start("--pick", "thorough", "--reason", "risky")
+        for args in (["--pick", "light", "--reason", "small"], []):
+            self.assertIn("(picked): risky\n", self.start("--change", *args)[1])
+            self.assertEqual(self.level(), ("thorough", "standard"))
+        self.assertNotIn("NOTE:", self.start("--change", "--pick", "standard")[1])
+
+    def test_a_change_never_drops_strict_without_a_profile_flag(self):
+        for first in (["--profile", "strict"], ["--profile", "strict", "--effort", "standard"]):
+            for args in (["--pick", "thorough"], ["--pick", "light"], ["--effort", "thorough"], []):
+                with self.subTest(first=first, args=args):
+                    self.start("--new", *first)
+                    self.assertEqual(self.start("--change", *args)[0], 0)
+                    self.assertEqual(self.level()[1], "strict")
+        self.assertEqual(self.start("--change", "--effort", "light")[0], 2)
+        out = self.start("--change", "--profile", "standard")[1]
+        self.assertEqual(self.level(), ("standard", "standard"))
+        self.assertIn("NOTE:", out)
+
+    def test_a_flag_that_lowers_says_so(self):
+        self.start("--pick", "thorough")
+        out = self.start("--change", "--effort", "light")[1]
+        self.assertEqual(self.level(), ("light", "fast"))
+        self.assertIn("NOTE: lowered from thorough to light", out)
+
+    def test_a_change_keeps_granted_time_unless_it_lowers(self):
+        self.start("--pick", "light")
+        self.run_cli("extend", "--minutes", 200)
+        self.start("--change", "--pick", "standard")
+        self.assertEqual(json.loads(self.state.read_text())["minutes"], 260)
 
 
 class BudgetTests(EffortCase):
