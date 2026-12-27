@@ -8,7 +8,7 @@ from bench import clock
 
 SKILLS_SCHEMA = "sdd-bench/skills@1"
 COMMAND_RE = re.compile(r"<command-name>([^<>\s]+)</command-name>")
-FLAT_PREFIXES = ("sdd-", "studio-", "render-")
+FLAT_PREFIXES = ("sdd-", "game-art-", "render-")
 _FRACTION = re.compile(r"(?<=:\d\d)\.\d+")
 
 

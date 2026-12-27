@@ -6,7 +6,7 @@
   "description": "Agent harness \u2014 a stack-agnostic spec-driven pipeline (spec \u2192 plan \u2192 implement \u2192 QA \u2192 publish), plus a verification harness for perceptual work, packaged as reusable Claude Code plugins.",
   "version": "0.36.0",
   "renames": {
-    "render": "studio"
+    "render": "game-art"
   },
   "plugins": [
     {
@@ -28,9 +28,9 @@
       ]
     },
     {
-      "name": "studio",
-      "source": "./plugins/studio",
-      "description": "Game art and verification for perceptual work: an art workshop (art bible, asset list, 3D models in Blender, 2D and UI art, PC and VR budgets), and a verification harness with a capture endpoint, named observation set, numeric proxies, symptom-keyed traps, and programmatic 3D/audio asset pipelines (DCG). For domains where a failure is something you see rather than something that throws.",
+      "name": "game-art",
+      "source": "./plugins/game-art",
+      "description": "Game art package: game art and verification for perceptual work: an art director (art bible, asset list, 3D models in Blender, 2D and UI art, PC and VR budgets), and a verification harness with a capture endpoint, named observation set, numeric proxies, symptom-keyed traps, and programmatic 3D/audio asset pipelines (DCG). For domains where a failure is something you see rather than something that throws.",
       "version": "0.4.0",
       "author": {
         "name": "zenithml"

@@ -31,7 +31,7 @@ plugins/sdd/
 | `publish` · `prepare-docs` | `branching-model` | `test` |
 
 > A flat install (`scripts/install-skills.sh`) prefixes every skill with its plugin name, so
-> `ship` is `/sdd-ship` there (`/sdd:ship` as a plugin) and studio's `frames` is `/studio-frames`.
+> `ship` is `/sdd-ship` there (`/sdd:ship` as a plugin) and game-art's `frames` is `/game-art-frames`.
 
 > Repository-specific release skills and release/CI-automation layers (tag-release,
 > prepare-release, back-merge, version bumping) are **intentionally excluded**. They are too
@@ -121,15 +121,15 @@ How the stages hand off to each other is in
 rules for writing skills and agents are in
 [`plugins/sdd/standards/harness.md`](../plugins/sdd/standards/harness.md).
 
-## studio: game art and verification for perceptual work (formerly render)
+## game-art: game art and verification for perceptual work (formerly render)
 
 For domains where a failure is something you *see* rather than something that throws.
 
 ```
-plugins/studio/
+plugins/game-art/
   .claude-plugin/plugin.json   — plugin manifest
-  skills/<name>/SKILL.md        — 8 slash commands (invoked as /studio:<name>)
-  skills/workshop/scripts/      — studio.py, the one command the art skills run
+  skills/<name>/SKILL.md        — 8 slash commands (invoked as /game-art:<name>)
+  skills/director/scripts/      — game_art.py, the one command the art skills run
   standards/                    — agent-graphics, art, digital-content-generation, verification
 ```
 
@@ -141,27 +141,27 @@ code-driven rigged 3D models and procedural audio.
 
 | Skill | Does |
 |---|---|
-| `/studio:workshop` | Turn a game idea into an art bible and an asset list, make one finished asset of each kind first, then the rest; PC and VR |
-| `/studio:model` | Build a rigged, textured GLB in Blender with pinned upstream skills, with LODs, a VR version and a triangle budget check |
-| `/studio:art` | Sprites, icons, textures, concept images and UI art as SVG, a pixel grid or a painted image, checked before use |
-| `/studio:studio-init` | Build the apparatus: determinism, capture, the named set, budgets. Run once, **before** any perceptual work |
-| `/studio:frames` | Re-shoot the set, read every image, report against the look contract |
-| `/studio:tune` | Change one theme value against the set: baseline, vary, compare, keep the winner with the frames as evidence |
-| `/studio:trap` | Record a bug that threw nothing, keyed by its symptom, in the same change that fixes it |
-| `/studio:dcg` | Generate, rig, animate, or optimize code-driven 3D assets (GLTF, skeletal armatures, animation tracks) and procedural Web Audio |
+| `/game-art:director` | Turn a game idea into an art bible and an asset list, make one finished asset of each kind first, then the rest; PC and VR |
+| `/game-art:model-3d` | Build a rigged, textured GLB in Blender with pinned upstream skills, with LODs, a VR version and a triangle budget check |
+| `/game-art:draw-2d` | Sprites, icons, textures, concept images and UI art as SVG, a pixel grid or a painted image, checked before use |
+| `/game-art:game-art-init` | Build the apparatus: determinism, capture, the named set, budgets. Run once, **before** any perceptual work |
+| `/game-art:frames` | Re-shoot the set, read every image, report against the look contract |
+| `/game-art:tune` | Change one theme value against the set: baseline, vary, compare, keep the winner with the frames as evidence |
+| `/game-art:trap` | Record a bug that threw nothing, keyed by its symptom, in the same change that fixes it |
+| `/game-art:dcg` | Generate, rig, animate, or optimize code-driven 3D assets (GLTF, skeletal armatures, animation tracks) and procedural Web Audio |
 
 It also carries the **harness / engine / theme** layering rule and its three falsifiable
 boundary tests (swap, transplant, and a grep for colour literals in the engine), plus code-driven 3D asset generation rules. See
-[`plugins/studio/standards/agent-graphics.md`](../plugins/studio/standards/agent-graphics.md) and
-[`plugins/studio/standards/digital-content-generation.md`](../plugins/studio/standards/digital-content-generation.md).
+[`plugins/game-art/standards/agent-graphics.md`](../plugins/game-art/standards/agent-graphics.md) and
+[`plugins/game-art/standards/digital-content-generation.md`](../plugins/game-art/standards/digital-content-generation.md).
 
 **What the three art skills need.** macOS or Linux and Python 3.9 or newer. `uv` runs the pinned
 2D tools; `git` fetches the Blender skill sets; characters and creatures need Blender 5.2 or
 newer (simple props can be made with the `bpy` package through `uv`); painted images need your
 own Antigravity (`agy`) sign-in, and `pixel --subject` a Claude sign-in. No provider API key is
-used and no paid route is started. `studio.py doctor` says which of these work. Upstream projects,
+used and no paid route is started. `game_art.py doctor` says which of these work. Upstream projects,
 licences and pinned commits are in
-[`plugins/studio/standards/art.md`](../plugins/studio/standards/art.md).
+[`plugins/game-art/standards/art.md`](../plugins/game-art/standards/art.md).
 
 > The plugin ships no engine and no rendering library. It ships skills, standards and one
 > standard-library script that checks GLB files and starts upstream tools at pinned commits; their

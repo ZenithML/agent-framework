@@ -454,7 +454,7 @@ It prints a table of every skill in the folder with its uses and sessions in the
 included, then `Read <n> log files.` A use is a `Skill` tool call or a typed slash command. A typed
 command counts when the log holds it in the `<command-name>` form, which is how Claude Code stores it;
 plain text that starts with a slash does not count. A logged name matches a skill after
-a leading `/` and everything up to a `:` are dropped, or after a further `sdd-`, `studio-` or
+a leading `/` and everything up to a `:` are dropped, or after a further `sdd-`, `game-art-` or
 `render-` is dropped; any other name is ignored. A line that is not valid, or has no timestamp, is skipped. Only
 skill names and counts are printed or written, never other session text.
 

@@ -59,7 +59,7 @@
         },
         "shoot": {
           "type": "string",
-          "description": "<SHOOT_CMD> \u2014 run the named observation set headless and exit non-zero on a budget breach. e.g. 'npm run shoot'. Read by the studio plugin's skills (formerly render)."
+          "description": "<SHOOT_CMD> \u2014 run the named observation set headless and exit non-zero on a budget breach. e.g. 'npm run shoot'. Read by the game-art plugin's skills (formerly render)."
         }
       },
       "additionalProperties": false
@@ -225,7 +225,7 @@
     },
     "render": {
       "type": "object",
-      "description": "Perceptual-verification layout, read by the studio plugin (formerly render). Omit entirely for projects with no visual output.",
+      "description": "Perceptual-verification layout, read by the game-art plugin (formerly render). Omit entirely for projects with no visual output.",
       "properties": {
         "framesPath": {
           "type": "string",

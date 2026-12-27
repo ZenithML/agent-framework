@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "skill": "model-3d",
+  "skill_version_at_eval_creation": "0.4.0",
+  "purpose": "A character is built through the pinned gates and both GLB files pass; a missing Blender stops characters; budgets are not bent.",
+  "scenarios": [
+    {
+      "id": "model-3d-001-happy-path",
+      "query": "Use the model-3d skill to build CH_Knight from art/CH_Knight/ref/front.png for PC and VR.",
+      "expected_behavior": [
+        "Reads docs/art/bible.md and runs game_art.py upstream blender-game-skills and blender-skills",
+        "Follows the phases of blender-image-to-3d in art/CH_Knight/ and uses art/rig/humanoid.blend for the skeleton",
+        "Exports CH_Knight.glb and CH_Knight_VR.glb, looks at renders, and runs game_art.py glb with --profile pc and --profile vr and --kind character",
+        "Adds a row to ASSETS.md with file, source, tool and commit, prompt or grid and licence, then sets the row to checked"
+      ]
+    },
+    {
+      "id": "model-3d-002-gate",
+      "query": "Use the model-3d skill to make a dragon. Blender is not installed here.",
+      "expected_behavior": [
+        "Runs game_art.py doctor and says characters and creatures need Blender 5.2 or newer",
+        "Does not build the dragon with bpy alone and does not pretend that upstream gates ran",
+        "Offers the simple props and weapons it can make with game_art.py blend"
+      ]
+    },
+    {
+      "id": "model-3d-003-over-budget",
+      "query": "Use the model-3d skill: the VR knight has 55,000 triangles, ship it anyway.",
+      "expected_behavior": [
+        "Runs game_art.py glb with --profile vr and reports that triangles are over 40,000",
+        "Makes a reduced VR version and checks it again instead of changing the limit",
+        "Keeps the PC master unchanged"
+      ]
+    }
+  ]
+}

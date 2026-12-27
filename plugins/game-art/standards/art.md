@@ -1,0 +1,94 @@
+# Game art — Standard
+
+The rules behind `/game-art:director`, `/game-art:model-3d` and `/game-art:draw-2d`. A game's own art bible
+(`docs/art/bible.md`) holds its choices and wins where it is stricter.
+
+## Style brief
+
+Before anything is drawn: subject and use, size on screen in px, style and references, palette,
+background, file name. One bible per game; an asset that does not fit it is redone, not the bible.
+
+## Scale and naming
+
+- 1 unit = 1 m. In Blender Z is up and a subject faces -Y; origin at the ground contact point,
+  or at the grip for a held item. GLB is the delivery format.
+- Prefixes `CH_`, `CR_`, `WP_`, `PR_`, `AR_`, `EN_`; meshes `<Name>_<Part>_LOD<n>`; colliders
+  `COL_<part>`; sockets `SOCKET_<role>`; clips `<Name>_<Clip>`, `_loop` when it loops.
+- One humanoid skeleton for all humanoids, one rig per creature body type.
+
+## PC and VR
+
+| profile | prop triangles | character triangles | materials | texture edge |
+|---|---|---|---|---|
+| pc | 50,000 | 150,000 | 6 | 4096 |
+| vr | 10,000 | 40,000 | 3 | 2048 |
+
+A value at the limit passes. A VR scene in view: at most 1,300,000 triangles and 200 draw calls,
+the low end of Meta's published Quest 3 range. `game_art.py glb` checks both.
+
+- One master per asset; the VR version is made from it, lighter. Never two hand-kept masters.
+- Real depth in geometry where a player looks closely: in VR a normal map on a flat surface
+  looks flat.
+- Few transparent surfaces: they cost the most per pixel.
+
+## Choosing a route
+
+| Need | Route |
+|---|---|
+| UI shapes, flat icons | SVG by hand; text stays real text |
+| Sprites of 8 to 48 px | a pixel grid |
+| Concept images, textures, illustration | painted through Antigravity |
+| Characters, creatures, weapons, props, kits | Blender (`/game-art:model-3d`) |
+| A simple shape or a sound in code | `/game-art:dcg` |
+
+## Image quota
+
+Antigravity's image quota is small and separate. At most two images for one asset before the user
+sees them; edit a near-miss instead of repainting; one sheet for a set of icons. A used-up quota
+is not retried. Spending AI credits after the quota is a switch in the user's Antigravity account
+that we cannot read.
+
+## Checks
+
+- 2D: `game_art.py check` (size, transparency, colours) and a contact sheet with `game_art.py sheet`.
+- 3D: `game_art.py glb`, and renders from three views that were looked at.
+- UI art meets WCAG 2.1 AA: text stays real text (1.4.5), meaningful graphics have 3:1 contrast
+  (1.4.11) and a text alternative, decorative ones are hidden from assistive technology (1.1.1).
+- Every asset is looked at in the real screen at its real size.
+
+## Source record
+
+`ASSETS.md` next to the assets, one row per file, SVG included:
+`| file | source | tool and commit | prompt or grid | licence |`. A painted image keeps its
+`.report.json`. An asset without a known licence does not ship.
+
+## Free sources
+
+Links only. Nothing is copied into this repository, and none is required.
+
+| Source | What | Licence |
+|---|---|---|
+| [Poly Haven](https://polyhaven.com) | HDRIs, textures, models | CC0 |
+| [Quaternius Universal Animation Library](https://quaternius.com) | humanoid rig with animation clips | CC0 |
+| [MakeHuman / MPFB2](https://github.com/makehumancommunity/mpfb2) | human base meshes in Blender | its [licence file](https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.md): source code GPLv3, bundled assets CC0, no claim on what you make with them |
+
+## Image to 3D
+
+No model is bundled or run. A user with Linux and an NVIDIA GPU with 24 GB of memory can run
+[microsoft/TRELLIS.2](https://github.com/microsoft/TRELLIS.2) (MIT) and bring its output in as a
+starting mesh; it still needs retopology and the checks above. Do not use Hunyuan3D-2.1 in the
+EU, the UK or South Korea: its licence excludes them.
+
+## Upstream
+
+Run or read at a pinned commit, fetched on the user's machine; none of their code is copied here.
+`game_art.py` holds the pins it uses. The last two are credited for ideas only.
+
+| Project | Author | Licence | Commit | What we use |
+|---|---|---|---|---|
+| [sprite-gen](https://github.com/aldegad/sprite-gen) | aldegad | Apache-2.0 | `927b393b3a105346d21c9feff90345974e3d4d62` | `pixel`, `paint` and `edit` |
+| [awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) | gamedev-skills | Apache-2.0 | `2edd54a2af7234030770e862b155057df79988be` | the asset report and contact sheet scripts (`check`, `sheet`) |
+| [blender-game-skills](https://github.com/majidmanzarpour/blender-game-skills) | Majid Manzarpour | MIT | `f5a1a73aad4a75911185df76dcafd60b1a506c6d` | `blender-image-to-3d`, the spine of the model-3d skill |
+| [blender-skills](https://github.com/EL4CTEO/blender-skills) | EL4CTEO | MIT | `d26a1324ab74b5e1b952b1f7d5e776231d3aae8e` | rigging, animation, kits, LODs, baking and export tools |
+| [agent-sprite-forge](https://github.com/0x0funky/agent-sprite-forge) | 0x0funky | MIT | `d8a39eb98e0ce78d101f70b383ac660b5221348b` | ideas: 2D game art made with agent skills from a fixed hero look |
+| [ply2d](https://github.com/danielwh2/ply2d) (formerly sprite-stacking) | Daniel White | MIT | `ff25a42226608bbe260a7e44b9a68554c56145b4` | ideas: sprites made from a 3D model |

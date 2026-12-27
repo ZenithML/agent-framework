@@ -39,7 +39,7 @@ To exercise the namespaced plugin route separately, run the existing live launch
 empty test repository:
 
 ```bash
-/path/to/agent-framework/scripts/dev.sh  # add --with-studio / --with-ci-runner as needed
+/path/to/agent-framework/scripts/dev.sh  # add --with-game-art / --with-ci-runner as needed
 ```
 
 It runs `claude --plugin-dir /path/to/agent-framework/plugins/sdd` without installing a
