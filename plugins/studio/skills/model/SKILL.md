@@ -374,8 +374,13 @@ lower_lod = re.compile(r"_LOD[1-9]\d*(\.\d+)?$")
 for obj in list(bpy.data.objects):
     if obj.type == "MESH" and lower_lod.search(obj.name):
         bpy.data.objects.remove(obj)
-for obj in list(bpy.context.scene.objects):  # visible meshes only; the GLB keeps what is visible
-    if obj.type != "MESH" or not obj.visible_get() or obj.name.startswith(("COL_", "UCX_")) or float(ratio) >= 1:
+low = bpy.data.collections.get("LOW")  # upstream master files: the export uses LOW, HIGH is the sculpt
+meshes = low.all_objects if low else bpy.context.scene.objects
+for obj in [obj for obj in meshes if obj.type == "MESH" and not obj.name.startswith(("COL_", "UCX_"))]:
+    obj.hide_set(False)  # a hidden mesh is still exported, so unhide it before it is reduced
+    obj.hide_viewport = False
+    obj.hide_render = False
+    if float(ratio) >= 1:
         continue
     if obj.data.shape_keys:
         raise SystemExit(f"{obj.name} has shape keys: reduce a copy by hand")
@@ -392,7 +397,16 @@ for image in bpy.data.images:
         image.scale(round(width * shrink), round(height * shrink))
         image.pack()
 bpy.ops.wm.save_as_mainfile(filepath=out)
-if glb:  # our own glTF export: animations, and only the visible objects (armatures too)
+if glb:  # our own glTF export: animations, and only the visible objects
+    if low:  # with LOW, the GLB holds its meshes and the armatures; the rest is hidden for the export only
+        names = {obj.name for obj in low.all_objects}
+        for obj in bpy.context.scene.objects:
+            if obj.type == "ARMATURE" or (obj.type == "MESH" and obj.name in names):
+                obj.hide_set(False)
+                obj.hide_viewport = False
+                obj.hide_render = False
+            else:
+                obj.hide_set(True)
     bpy.ops.export_scene.gltf(filepath=glb[0], export_format="GLB", export_animations=True, use_visible=True)
 ```
 
