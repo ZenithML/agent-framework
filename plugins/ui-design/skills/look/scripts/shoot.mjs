@@ -185,6 +185,24 @@ function setDark({ className, attribute }) {
   if (attribute) document.documentElement.setAttribute(...attribute);
 }
 
+// Runs in the page. Lazy images and reveal-on-scroll content appear only once the page has been there.
+async function scrollThrough(limit) {
+  const pause = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 100)));
+  const height = () => Math.min(document.documentElement.scrollHeight, limit);
+  for (let top = innerHeight; top < height(); top += innerHeight) {
+    scrollTo({ top, behavior: 'instant' });
+    await pause();
+  }
+  scrollTo({ top: 0, behavior: 'instant' });
+  await pause();
+}
+
+// Runs in the page.
+function imagesLoaded(limit) {
+  return [...document.images].every((image) => image.complete || !image.getClientRects().length
+    || image.getBoundingClientRect().top + scrollY >= limit);
+}
+
 // Runs in the page.
 function measure() {
   const root = document.documentElement;
@@ -240,6 +258,9 @@ async function picture(browser, page, viewport, scheme, options, path, sheets) {
     if (response && /^https?:/.test(response.url())) result.status = response.status();
     await tab.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     if (scheme === 'dark') await ask(tab.evaluate(setDark, options.dark));
+    await ask(tab.evaluate(scrollThrough, MAX_HEIGHT));
+    // An image that never arrives is pictured as it is.
+    await tab.waitForFunction(imagesLoaded, MAX_HEIGHT, { timeout: 5000 }).catch(() => {});
     await tab.waitForTimeout(options.wait);
     result.url = tab.url();
     const size = await ask(tab.evaluate(measure));

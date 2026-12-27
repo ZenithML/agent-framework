@@ -42,7 +42,8 @@
 3. **`skills/look/scripts/shoot.mjs`** (Node 18 or later): `shoot.mjs TARGET... [--out DIR] [--dark-class NAME | --dark-attr NAME=VALUE] [--wait MS] [--timeout MS]`.
    - Finds Playwright from the project (`playwright`, `@playwright/test`, `playwright-core`), then the global folder (`npm root -g`), then
      `require` as Node resolves it. Browser: Playwright's own Chromium, else installed Chrome. Neither: exit 3 with `npm i -D playwright && npx playwright install chromium`.
-   - Each picture has a fresh context (so no sign-in or storage), `reducedMotion: reduce`, load limit 30 s (`--timeout`), then up to 5 s for the network to go quiet, then `--wait`.
+   - Each picture has a fresh context (so no sign-in or storage), `reducedMotion: reduce`, load limit 30 s (`--timeout`), then up to 5 s for the network to go quiet. The page is then scrolled down screen by screen and back to the top, so
+     lazy images and reveal-on-scroll content are in the picture, with up to 5 s for the images, then `--wait`.
      Reading and picturing the page have the same limit, so a page that blocks its main thread fails its pictures; a browser that
      does not close is killed.
    - A reused `--out` first loses the PNGs named in its `report.json`, and that report; nothing else is deleted.
