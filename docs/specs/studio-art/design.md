@@ -68,8 +68,8 @@
    (`make_lods --rename` gives `_LOD0`...), `blender-texture-baking`, `blender-export-pipelines`. The humanoid skeleton is the Quaternius Universal Animation
    Library rig (CC0, 120+ clips) saved once as `art/rig/humanoid.blend`; when the user has not downloaded it, a Rigify rig from
    `blender-character-rigging` takes its place, and the bible says which. With only the `bpy` package: simple props and weapons by `blend`, no
-   upstream gates, and the skill says to install Blender before characters and creatures. That script saves a `.blend` beside the
-   GLB so that the VR step works, and `skills/model/scripts/render_views.py` (ours, run by `blend`) renders a GLB from front, side and three-quarter
+   upstream gates, and the skill says to install Blender before characters and creatures. That script saves a `.blend` in
+   `art/<Name>/` so that the VR step works, and exports with our own glTF call; upstream scripts are only ever run by an installed Blender, and `skills/model/scripts/render_views.py` (ours, run by `blend`) renders a GLB from front, side and three-quarter
    with Cycles on the CPU, so the look step works without Blender too. In `workshop`, rows a missing tool blocks are marked `blocked` and the rest go on.
    Each `baseline-evals.json` has three scenarios (happy path, refusal, signature failure) that name the files, columns and order to observe;
    for `workshop`: an ARPG with VR gives both files, a stop after the first of each kind, and a VR version of every 3D row.
