@@ -67,7 +67,7 @@ the compare sheet. The spine's `scripts/...` commands run like this:
 ```bash
 . art/build/env.sh
 "$BLENDER_BIN" --background --python "$I3D"/scripts/init_master.py -- --help
-uv run --with pillow "$I3D"/scripts/compose_review.py --help
+uv run --no-project --with pillow "$I3D"/scripts/compose_review.py --help
 ```
 
 | Phase | Script in `$I3D/scripts` | Also open |

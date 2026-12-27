@@ -121,7 +121,7 @@ python3 "$S" edit cutout art/concept/shield.png --out assets/shield.png
 S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
 python3 "$S" edit background-tile --source art/concept/floor.png --out art/concept/floor-x.png --period 896 --overlap 128 --axis x
 python3 "$S" edit background-tile --source art/concept/floor-x.png --out art/concept/floor-xy.png --period 896 --overlap 128 --axis y
-uv run --with pillow python -c "from PIL import Image; Image.open('art/concept/floor-xy.png').resize((1024, 1024), Image.LANCZOS).save('assets/stone-floor.png')"
+uv run --no-project --with pillow python -c "from PIL import Image; Image.open('art/concept/floor-xy.png').resize((1024, 1024), Image.LANCZOS).save('assets/stone-floor.png')"
 ```
 
 Look at it tiled 2 x 2 before using it. Other local tools of `edit`: `recolor-palette` (list the

@@ -21,7 +21,7 @@
    | `glb FILE... --profile pc\|vr --kind prop\|character [--json]` | our own reader | nothing |
    | `glb --scene FILE[:COUNT]... --profile vr [--json]` | our own reader | nothing |
    | `upstream NAME` | `git fetch` of one commit into the user cache, prints the skills folder | git |
-   | `blend SCRIPT [-- args]` | `blender -b --factory-startup --python-exit-code 1 -P SCRIPT -- args`, or `uv run --python 3.13 --with bpy==5.3.1 SCRIPT -- args` | Blender or uv |
+   | `blend SCRIPT [-- args]` | `blender -b --factory-startup --python-exit-code 1 -P SCRIPT -- args`, or `uv run --no-project --python 3.13 --with bpy==5.3.1 SCRIPT -- args` | Blender or uv |
    | `pixel --grid FILE --out-dir DIR [args]` | `sprite-gen pixel-draw` | uv |
    | `pixel --subject TEXT --out-dir DIR [args]` | the same, drawn by Claude in a run of its own | uv, Claude sign-in |
    | `paint --prompt TEXT --out FILE.png [args]` | `sprite-gen gen --provider antigravity --report FILE.report.json` | uv, agy sign-in |

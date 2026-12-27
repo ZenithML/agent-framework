@@ -420,7 +420,7 @@ def blend(script, script_args, dry_run):
         argv = [path, "-b", "--factory-startup", "--python-exit-code", "1", "-P", script, "--", *script_args]
     else:
         say(f"no Blender found; running {script} with the {BPY} package through uv")
-        argv = ["uv", "run", "--python", BPY_PYTHON, "--with", BPY, script, "--", *script_args]
+        argv = ["uv", "run", "--no-project", "--python", BPY_PYTHON, "--with", BPY, script, "--", *script_args]
     return run_tool(argv, dry_run, GET_UV)
 
 
