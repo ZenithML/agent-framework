@@ -52,7 +52,7 @@
    | pc | 50,000 | 150,000 | 6 | 4096 |
 
    A value at the limit passes. Triangles count primitives of modes 4 (also when no mode is given), 5 and 6 per mesh node of the default scene (all
-   root nodes when none is named), instances included. When a file has nodes named `*_LOD<n>`, only `_LOD0`
+   root nodes when none is named), instances included. When a file has nodes named `*_LOD<n>`, only the lowest number in the file (normally `_LOD0`)
    and nodes without the suffix count; a Blender copy suffix such as `.001` is ignored in names; nodes named `COL_*`, `UCX_*` or `*-colonly` never do; a left-out node leaves out its children too. Draw calls are the counted primitives. Materials
    and textures are those the counted primitives use. Bones are the distinct joints of all skins; clips are the named animations. A scene is compared
    with the low end of Meta's Quest 3 range: 1,300,000 triangles and 200 draw calls: over either exits 1 and names it; material and texture limits do not apply. `--scene` with `pc` exits 2. Texture size is read from PNG,
