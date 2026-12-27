@@ -96,7 +96,7 @@ class NoOldNameTests(unittest.TestCase):
 
     def test_studio_skills_are_invoked_under_studio(self):
         names = sorted(p.parent.name for p in (STUDIO / "skills").glob("*/SKILL.md"))
-        self.assertEqual(names, ["dcg", "frames", "studio-init", "trap", "tune"])
+        self.assertEqual(names, ["art", "dcg", "frames", "model", "studio-init", "trap", "tune", "workshop"])
         init = (STUDIO / "skills/studio-init/SKILL.md").read_text(encoding="utf-8")
         self.assertRegex(init, r"(?m)^name: studio-init$")
         self.assertIn("/studio:frames", (STUDIO / "skills/frames/SKILL.md").read_text(encoding="utf-8"))
@@ -393,6 +393,22 @@ class NoPaidRouteTests(ScriptCase):
                 with self.subTest(command=command[0], form=form):
                     self.assert_refused(self.run_studio(*command, *form), form[0].split("=")[0])
 
+    def test_a_short_prefix_of_only_a_refused_option_is_refused(self):
+        cases = ((["pixel", "--grid", "p.txt", "--out-dir", "o"], "--r"),
+                 (["pixel", "--grid", "p.txt", "--out-dir", "o"], "--y"),
+                 (["paint", "--prompt", "x", "--out", "a.png"], "--y"),
+                 (["edit", "cutout", "a.png"], "--r"), (["edit", "cutout", "a.png"], "--y"),
+                 (["edit", "cutout", "a.png"], "--b"))
+        for command, option in cases:
+            with self.subTest(command=command[0], option=option):
+                self.assert_refused(self.run_studio(*command, option), option)
+                self.assert_refused(self.run_studio(*command, f"{option}=v"), option)
+
+    def test_a_short_prefix_that_an_allowed_option_shares_is_left_to_upstream(self):
+        run = self.run_studio("paint", "--prompt", "x", "--out", "a.png", "--r", "ref.png")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("--r", self.only_call()["argv"])
+
     def test_a_refused_option_is_refused_in_a_dry_run_too(self):
         self.assert_refused(self.run_studio("--dry-run", "paint", "--out", "a.png", "--provider", "x"), "--provider")
 
@@ -623,7 +639,6 @@ class PinTests(unittest.TestCase):
             "blender-skills": ("https://github.com/EL4CTEO/blender-skills",
                                "d26a1324ab74b5e1b952b1f7d5e776231d3aae8e")})
 
-    @unittest.skipUnless(ART.exists(), "standards/art.md is not written yet")
     def test_every_pin_in_the_script_is_cited_in_the_art_standard(self):
         section = ART.read_text(encoding="utf-8").split("Upstream", 1)[-1]
         pins = set(re.findall(r"\b[0-9a-f]{40}\b", SCRIPT.read_text(encoding="utf-8")))
@@ -730,6 +745,13 @@ class GlbTests(ScriptCase):
         doc["nodes"][1]["children"] = [7]
         doc["scenes"] = [{"nodes": [0, 1, 2, 3, 4, 5, 6]}]
         self.assertEqual(self.glb(doc)[1]["triangles"], 1 + 64)
+
+    def test_a_blender_copy_suffix_is_ignored_in_names(self):
+        doc = model(1, 2, 4, 8, 16, 32)
+        for node, name in zip(doc["nodes"], ["Sword_LOD0.001", "Sword_LOD1.001", "sword-colonly.001",
+                                             "COL_box.002", "Guard.001", "Sword_LOD2.012"]):
+            node["name"] = name
+        self.assertEqual(self.glb(doc)[1]["triangles"], 1 + 16)
 
     def test_triangle_limits_at_the_edge_and_past_it(self):
         for profile, kind, limit in (("vr", "prop", 10000), ("vr", "character", 40000), ("pc", "prop", 50000),
@@ -845,6 +867,142 @@ class GlbTests(ScriptCase):
         run = self.run_studio("glb", "gone.glb", "--profile", "vr", "--kind", "prop")
         self.assertEqual(run.returncode, 2)
         self.assertIn("gone.glb", run.stderr)
+
+
+# --- the workshop, model and art skills, and the art standard ---------------------------------
+
+SKILLS = STUDIO / "skills"
+NEW_SKILLS = ("workshop", "model", "art")
+STUDIO_PY = "${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
+KINDS = ("hero character", "creature", "weapon", "prop", "environment kit", "animation set", "texture",
+         "icon", "UI frame")
+ASSET_HEADER = ["name", "kind", "route", "platform", "status"]
+
+
+def skill_text(name):
+    return (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+
+
+def table_rows(text, header):
+    """The cells of each row of the markdown tables whose header is `header`."""
+    rows, inside = [], False
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if not line.strip().startswith("|"):
+            inside = False
+        elif [cell.lower() for cell in cells] == header:
+            inside = True
+        elif inside and not set(line) <= set("|-: "):
+            rows.append(cells)
+    return rows
+
+
+class SkillTests(unittest.TestCase):
+    def assert_says(self, text, *phrases):
+        plain = " ".join(text.split()).lower()
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase.lower(), plain)
+
+    def test_each_new_skill_runs_the_script_from_the_plugin_root(self):
+        for name in NEW_SKILLS:
+            with self.subTest(name):
+                self.assertRegex(skill_text(name), rf"(?m)^name: {name}$")
+                self.assertIn(STUDIO_PY, skill_text(name))
+
+    def test_each_new_skill_has_three_scenarios(self):
+        for name in NEW_SKILLS:
+            with self.subTest(name):
+                data = json.loads((SKILLS / name / "evaluations/baseline-evals.json").read_text(encoding="utf-8"))
+                self.assertEqual(data["skill"], name)
+                ids = [scenario["id"] for scenario in data["scenarios"]]
+                self.assertEqual(len(ids), 3)
+                for scenario, suffix in zip(ids, ("-001-happy-path", "-002-gate", "-003-")):
+                    self.assertIn(name + suffix, scenario)
+                for scenario in data["scenarios"]:
+                    self.assertTrue(scenario["query"] and scenario["expected_behavior"])
+
+    def test_the_workshop_skill_covers_its_steps(self):
+        text = skill_text("workshop")
+        self.assert_says(text, "docs/art/bible.md", "docs/art/assets.md", "one finished asset of each kind",
+                         "stop", "`planned`", "`concept`", "`built`", "`checked`", "`approved`", "VR version",
+                         "/studio:model", "/studio:art", "/studio:dcg", "scale", "camera", "budget", "skeleton",
+                         "naming", "palette", "defaults", "doctor")
+
+    def test_the_asset_list_has_an_example_row_for_every_kind(self):
+        rows = table_rows(skill_text("workshop"), ASSET_HEADER)
+        self.assertEqual([kind for kind in KINDS if kind not in {row[1] for row in rows}], [])
+
+    def test_every_3d_example_row_has_a_vr_version(self):
+        rows = table_rows(skill_text("workshop"), ASSET_HEADER)
+        solid = [row for row in rows if row[2] in ("model", "dcg")]
+        self.assertGreaterEqual(len(solid), 5)
+        self.assertEqual([row for row in solid if "VR" not in row[3]], [])
+
+    def test_the_model_skill_covers_its_steps(self):
+        self.assert_says(skill_text("model"), "concept", "bible", "blender-game-skills", "blender-skills",
+                         "blender-image-to-3d", "blender-character-rigging", "blender-animation",
+                         "blender-environment-kits", "blender-game-optimization", "blender-texture-baking",
+                         "blender-export-pipelines", "retarget", "kit_check", "make_lods",
+                         "art/rig/humanoid.blend", "Rigify", "_LOD0", "GLB", "render", "glb", "--profile vr",
+                         "ASSETS.md", "install Blender")
+
+    def test_the_art_skill_covers_its_steps(self):
+        self.assert_says(skill_text("art"), "style brief", "SVG", "pixel", "paint", "at most two images",
+                         "edit", "check", "sheet", "1.1.1", "1.4.5", "1.4.11", "real screen", "ASSETS.md",
+                         "Antigravity is the agent", "PALETTE", "FRAME", "END", "seamless", "icon", "sprite")
+
+
+class UpstreamTableTests(unittest.TestCase):
+    IDEAS = {"d8a39eb98e0ce78d101f70b383ac660b5221348b": "agent-sprite-forge",
+             "ff25a42226608bbe260a7e44b9a68554c56145b4": "ply2d"}
+
+    def setUp(self):
+        text = ART.read_text(encoding="utf-8")
+        self.rows = table_rows(text, ["project", "author", "licence", "commit", "what we use"])
+
+    def commit_of(self, row):
+        found = re.findall(r"\b[0-9a-f]{40}\b", row[3])
+        self.assertEqual(len(found), 1, row)
+        return found[0]
+
+    def test_each_row_has_author_licence_commit_and_use(self):
+        self.assertEqual(len(self.rows), 6)
+        for row in self.rows:
+            self.assertEqual(len(row), 5, row)
+            self.assertTrue(all(row), row)
+            self.commit_of(row)
+
+    def test_the_rows_and_the_script_pin_the_same_commits(self):
+        script = set(re.findall(r"\b[0-9a-f]{40}\b", SCRIPT.read_text(encoding="utf-8")))
+        cited = {self.commit_of(row): row[0] for row in self.rows}
+        self.assertEqual(set(cited), script | set(self.IDEAS))
+        for commit, project in self.IDEAS.items():
+            self.assertIn(project, cited[commit])
+
+
+class StudioDocsTests(unittest.TestCase):
+    def test_plugins_page_lists_the_new_skills(self):
+        text = (ROOT / "docs/plugins.md").read_text(encoding="utf-8")
+        for name in NEW_SKILLS:
+            self.assertIn(f"`/studio:{name}`", text)
+        self.assertNotIn("ships no rendering code", text)
+
+
+class FlatInstallTests(unittest.TestCase):
+    def test_the_installed_skills_name_a_script_that_is_there(self):
+        with tempfile.TemporaryDirectory() as target:
+            subprocess.run(["git", "init", "-q", target], check=True)
+            run = subprocess.run(["bash", str(ROOT / "scripts/install-skills.sh"), "--with-studio", target],
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            for name in NEW_SKILLS:
+                with self.subTest(name):
+                    skill = Path(target) / f".claude/skills/studio-{name}/SKILL.md"
+                    text = skill.read_text(encoding="utf-8")
+                    paths = set(re.findall(r"[\w./-]*studio\.py", text)) - {"studio.py"}
+                    self.assertEqual(paths, {".claude/skills/studio-workshop/scripts/studio.py"})
+                    self.assertTrue((Path(target) / paths.pop()).is_file())
 
 
 if __name__ == "__main__":

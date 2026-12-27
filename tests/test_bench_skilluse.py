@@ -82,11 +82,11 @@ class SkillUseTests(SkillUseCase):
         self.log("a.jsonl", [
             call("/bench:ship"), call("render-code-map"), typed("/render:code-map", as_blocks=True),
             typed("/code-review"), call("sdd-review-diff"), call("sdd:sdd-render-code-map"),
-            call("other")])
+            call("other"), call("studio-review-diff")])
         counts, _ = self.counts()
         self.assertEqual(counts["ship"], (1, 1))
         self.assertEqual(counts["code-map"], (2, 2))
-        self.assertEqual(counts["review-diff"], (1, 1))
+        self.assertEqual(counts["review-diff"], (2, 1))
 
     def test_bad_lines_and_quoted_text_are_ignored(self):
         quoted = {"type": "user", "timestamp": "2026-03-20T10:00:00Z", "sessionId": "s1",
