@@ -6,6 +6,7 @@ the reason, when Playwright or its browser is missing.
 
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -236,6 +237,21 @@ class PictureTest(Folder):
                 self.assertEqual(p["overflow"], 0)
         self.assertNotEqual((out / "02-themed-390-light.png").read_bytes(),
                             (out / "02-themed-390-dark.png").read_bytes())
+
+    def test_a_link_inside_a_line_of_text_is_not_a_small_target(self):
+        """WCAG 2.5.8 exempts a target in a line of text; buttons and standalone links are not exempt."""
+        page = self.write("links.html", html(
+            "a,button{font-size:10px;line-height:12px}button{padding:0;border:0;height:12px}",
+            '<p>Read <a href="#a" id="inline">the terms</a> first.</p>'
+            '<p>Or <strong><a href="#b" id="nested">the rules</a></strong> instead.</p>'
+            '<p><a href="#c" id="alone">alone</a></p>'
+            '<nav><a href="#d" id="first">one</a> | <a href="#e" id="second">two</a></nav>'
+            '<div>Label <a href="#f" id="boxed" style="display:inline-block">boxed</a></div>'
+            '<p>Press <button id="button" style="display:inline">go</button> now.</p>'))
+        _, _, pictures = self.shoot("links", page)
+        small = [p for p in pictures if p["width"] == 390 and p["scheme"] == "light"][0]["smallTargets"]
+        found = sorted(re.search(r"#(\w+)", t["element"]).group(1) for t in small)
+        self.assertEqual(found, ["alone", "boxed", "button", "first", "second"])
 
     def check_set_theme(self, selector, *option):
         page = self.write("set.html", html(
