@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1194,6 +1195,35 @@ class RenderViewsTests(unittest.TestCase):
         # points are (right, up, away from the camera) from the centre of the bounds
         self.assertAlmostEqual(views.camera_distance([(1, 0, 0), (0, -2, 0)], 0.5), 4.0)
         self.assertAlmostEqual(views.camera_distance([(1, 0, -3), (0, 0, 3)], 0.5), 5.0)
+
+    def test_the_pictures_of_two_assets_have_different_names(self):
+        # a contact sheet labels each picture with its file name only
+        views = load_render_views()
+
+        class Vec(list):
+            z = 0.0
+            def __add__(self, other): return self
+            def __sub__(self, other): return Vec([1.0, 1.0, 1.0])
+            def __truediv__(self, other): return self
+            def dot(self, other): return 0.0
+
+        bpy, mathutils = mock.MagicMock(), mock.MagicMock()
+        mathutils.Vector = Vec
+        names = []
+        with mock.patch.dict(sys.modules, {"bpy": bpy, "mathutils": mathutils}), \
+                mock.patch.multiple(views, load=mock.DEFAULT, direction=mock.DEFAULT,
+                                    camera_distance=mock.Mock(return_value=1.0),
+                                    world_points=mock.Mock(return_value=[Vec([0.0, 0.0, 0.0])]),
+                                    studio_scene=mock.Mock(return_value=(mock.MagicMock(), mock.MagicMock()))), \
+                tempfile.TemporaryDirectory() as folder:
+            for glb in ("assets/PR_Chest.glb", "assets/WP_Sword_VR.glb"):
+                printed = io.StringIO()
+                with contextlib.redirect_stdout(printed):
+                    views.render(glb, folder, 64)
+                names += [os.path.basename(line) for line in printed.getvalue().splitlines()]
+        self.assertEqual(len(set(names)), 6, names)
+        self.assertIn("PR_Chest-front.png", names)
+        self.assertIn("WP_Sword_VR-three_quarter.png", names)
 
     def test_the_three_views(self):
         self.assertEqual(list(load_render_views().VIEWS), ["front", "side", "three_quarter"])
