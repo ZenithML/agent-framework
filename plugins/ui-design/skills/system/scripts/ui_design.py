@@ -223,6 +223,7 @@ TEMPLATE_MARKER = re.compile(r"(?<![^\s{(;,])/\*(?:(?!\*/)[^\n])*design-ok")
 AT_RULE_VALUE = re.compile(r"\s*@(?!(?:at-root|scope|supports|nest)\b)")
 STYLE_BLOCK = re.compile(r"<style\b[^>]*>(.*?)</style>", re.DOTALL | re.IGNORECASE)
 LINK_BEFORE = re.compile(r"""(?:\b(?:href|to)\s*=\s*\{?\s*["'`]?|\burl\(\s*["']?)$""", re.IGNORECASE)
+SELECTOR_BEFORE = re.compile(r"""(?:\b(?:querySelector(?:All)?|closest|matches)|(?<![\w$])\$\$?)\(\s*["'`]$""")
 WORD_BEFORE = re.compile(r"(?<![\w.#-])([A-Za-z]+)[ \t]+$")
 BORDER_STYLES = {"solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "none", "hidden"}
 
@@ -271,11 +272,11 @@ def without_comments(text, suffix):
 
 
 def counts_in_code(text, match, in_style):
-    """False for a hex that is a selector, a link or a number in prose."""
+    """False for a hex that is a selector (in CSS or given to the DOM), a link or a number in prose."""
     if not match.group("hex"):
         return True
     before = text[max(0, match.start() - 80):match.start()]
-    if LINK_BEFORE.search(before):
+    if LINK_BEFORE.search(before) or SELECTOR_BEFORE.search(before):
         return False
     if in_style:  # a selector is followed by `{` before the next `;` or `}`
         end = re.compile(r"[{;}]").search(text, match.end())

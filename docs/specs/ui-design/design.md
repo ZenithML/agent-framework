@@ -31,7 +31,7 @@
      (`#fade {`) is not a value; a hex in the prelude of an at-rule
      (`@include button(#f00) {`) is one, except after `@at-root`, `@scope`, `@supports` and `@nest`. Symlinks are not followed
      unless given by hand. Elsewhere a hex counts after a space, quote, backtick, `[`, `(`, `,` or `:`, so `"1px solid #ccc"` is found. It does not count
-     after `href=`, `to=` or `url(`, nor when it is 3 or 4 digits without a letter after an ordinary word and a space (`issue #123`); after a size, a comma, a colon or a border style (`1px solid #333`) it does. Files over 1 MB are skipped and named. Test files are paths with a
+     after `href=`, `to=` or `url(`, as the quoted selector of `querySelector(`, `querySelectorAll(`, `closest(`, `matches(` or `$(`, nor when it is 3 or 4 digits without a letter after an ordinary word and a space (`issue #123`); after a size, a comma, a colon or a border style (`1px solid #333`) it does. Files over 1 MB are skipped and named. Test files are paths with a
      `test`, `tests`, `__tests__`, `spec` or `e2e` folder, or `.test.` / `.spec.` in the name; minified is `.min.`. Output per colour: hex, count and every place,
      then the line `not checked: named colours, oklch(), Tailwind classes`. A path given by hand is read even when git ignores it.
    - **svg.** Rules: well-formed XML, `viewBox="0 0 24 24"`, no `script`, `foreignObject`, `text`, `image`, `on*` attribute or outside link,
