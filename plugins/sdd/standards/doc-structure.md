@@ -30,7 +30,7 @@ The standards directory is configurable the same way: `docs.standardsDir` (writt
 
 A host can run the pipeline on a repository without writing its config or specs there. Read the two variables (`echo "$SDD_CONFIG" "$SDD_SPECS_DIR"`) before resolving configuration or touching specs. An agent with no shell takes the resolved paths from its caller, so a caller passes them to every agent it spawns. Unset or empty changes nothing.
 
-- **`SDD_CONFIG`** is the config file, for reading and writing, wherever skills, agents and standards name `.claude/sdd/config.json`. An explicit `--config` still wins. `gate-boundaries.py` keeps `boundaries-baseline.json` beside it.
+- **`SDD_CONFIG`** is the config file, for reading and writing, wherever skills, agents and standards name `.claude/sdd/config.json`. An explicit `--config` still wins.
 - **`SDD_SPECS_DIR`** is the specs folder in place of `<docs.root>/specs`: `docs/specs/<domain>/` anywhere means `$SDD_SPECS_DIR/<domain>/`. A relative value starts at the repository root.
 
 When `SDD_SPECS_DIR` is outside the repository:

@@ -28,12 +28,10 @@ FINDINGS = {"version": 1, "pass_mode": "audit", "verdict": "pass", "head": "h", 
 # script -> arguments that make it read its config. All of these take --config.
 WITH_FLAG = {
     "gate-readiness.py": [],
-    "gate-tests.py": ["listed"],
+    "gate-tests.py": ["readonly", "--tests-commit", "HEAD"],
     "ledger.py": ["check"],
     "evidence.py": ["snapshot", "--label", "t"],
-    "second-opinion.py": ["run", "--base", "HEAD"],
     "escapes.py": [],
-    "gate-boundaries.py": [],
 }
 
 
@@ -124,7 +122,7 @@ class ScriptsReadSddConfig(RepoCase):
 
     def test_root_relative_scripts_resolve_against_root(self):
         self.write("alt/relative.json", "{rel")
-        for name, args in (("gate-boundaries.py", []), ("evidence.py", ["snapshot", "--label", "t"])):
+        for name, args in (("evidence.py", ["snapshot", "--label", "t"]),):
             for value in ("alt/relative.json", str(self.env_config)):
                 with self.subTest(name, value=value):
                     r = self.script(name, *args, "--root", str(self.root), cwd=self.outside,
@@ -170,44 +168,6 @@ class ScriptBehaviour(RepoCase):
         self.assertEqual(self.script("ledger.py", *check).returncode, 1)
         r = self.script("ledger.py", *check, env=environ(SDD_CONFIG=str(config)))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-
-class BoundariesBaseline(RepoCase):
-    RULES = {"boundaries": [{"name": "ui-no-store", "from": ["src/ui/**"],
-                             "deny": ["src/store/**"], "message": "no"}]}
-
-    def setUp(self):
-        super().setUp()
-        self.write("src/ui/a.ts", "import x from '../store/x';\n")
-        self.write("src/store/x.ts", "export default 1;\n")
-        self.config = self.write(self.outside / "c.json", json.dumps(self.RULES))
-        self.env = environ(SDD_CONFIG=str(self.config))
-        self.beside = self.outside / "boundaries-baseline.json"
-        self.in_repo = self.root / ".claude/sdd/boundaries-baseline.json"
-
-    def run_gate(self, *args, env=None):
-        return self.script("gate-boundaries.py", *args, env=env or self.env)
-
-    def test_baseline_sits_beside_the_env_config(self):
-        self.assertEqual(self.run_gate().returncode, 1)
-        self.assertEqual(self.run_gate("--write-baseline").returncode, 0)
-        self.assertTrue(self.beside.is_file())
-        self.assertFalse((self.root / ".claude").exists())
-        r = self.run_gate()
-        self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn("ALLOWED", r.stdout)
-
-    def test_baseline_flag_wins(self):
-        other = self.outside / "mine.json"
-        self.assertEqual(self.run_gate("--write-baseline", "--baseline", str(other)).returncode, 0)
-        self.assertTrue(other.is_file())
-        self.assertFalse(self.beside.exists())
-
-    def test_baseline_stays_in_the_repo_when_config_flag_is_used(self):
-        r = self.run_gate("--config", str(self.config), "--write-baseline")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(self.in_repo.is_file())
-        self.assertFalse(self.beside.exists())
 
 
 @unittest.skipUnless(shutil.which("node") and shutil.which("bash"), "needs node and bash")

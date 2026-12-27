@@ -28,7 +28,6 @@ SCRIPT = ROOT / "plugins/sdd/scripts/ledger.py"
 sys.dont_write_bytecode = True  # keep __pycache__ out of the plugin directory
 
 STANDARD_EXTRA = ["design", "tests-ran", "tests-readonly", "critique", "qa", "explore", "proof"]
-STRICT_EXTRA = ["mutation"]
 EMBED = re.compile(r"<!-- sdd-ledger:v1:([A-Za-z0-9+/=]+) -->")
 FAKE_SHA = "0123456789abcdef0123456789abcdef01234567"
 
@@ -166,7 +165,7 @@ class RecordTests(RepoCase):
             self.assertFalse((Path(plain) / ".review/ledger.json").exists())
 
     def test_concurrent_writers_keep_both_entries(self):
-        stages = ["test", "lint", "design", "boundaries", "mutation", "qa"]
+        stages = ["test", "lint", "design", "critique", "proof", "qa"]
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), "record", "--stage", s,
                                    "--status", "ran", "--exit", "0"], cwd=self.root,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -218,7 +217,7 @@ class RenderTests(RepoCase):
     def test_summary_does_not_mention_optional_checks_that_are_off(self):
         self.record_ok("readiness", profile="fast")
         self.record_ok("review", "test", "pre-pr")
-        self.record("boundaries", "skipped", None, "--reason", "no rules")
+        self.record("known-failures", "skipped", None, "--reason", "none")
         self.assertEqual(self.summary(), ["Checked: tests, code review, pre-PR checks."])
 
     def test_summary_names_failed_missing_and_skipped_required_stages(self):
@@ -279,14 +278,6 @@ class CheckRequiredTests(RepoCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertTrue(r.stdout.startswith("OK: 3 stages at " + self.head()[:7]), r.stdout)
 
-    def test_strict_requires_mutation_and_readonly(self):
-        self.record_ok("test", "review", *[s for s in STANDARD_EXTRA if s != "tests-readonly"])
-        r = self.check("--profile", "strict")
-        self.assertEqual(r.returncode, 1, r.stdout)
-        fails = self.fail_lines(r)
-        self.assertTrue(any(line.startswith("FAIL: mutation:") for line in fails), fails)
-        self.assertTrue(any(line.startswith("FAIL: tests-readonly:") for line in fails), fails)
-
     def test_failed_and_nonzero_stages_fail(self):
         self.record("test", "ran", "1")
         self.record("review", "failed", None)
@@ -297,7 +288,7 @@ class CheckRequiredTests(RepoCase):
         self.assertTrue(any(line.startswith("FAIL: review:") for line in fails), fails)
 
     def test_refused_readiness_can_never_pass(self):
-        self.record("readiness", "ran", "1", "--profile", "strict")
+        self.record("readiness", "ran", "1", "--profile", "standard")
         self.record_ok("test", "review")
         r = self.check()
         self.assertEqual(r.returncode, 1, r.stdout)
@@ -625,27 +616,33 @@ class EffectiveProfileTests(RepoCase):
 
     def test_explicit_fast_does_not_weaken_a_recorded_standard_run(self):
         self.record_readiness("standard")
-        self.record_ok("test", "review")
+        self.record_ok("test", "review", *STANDARD_EXTRA[1:])
         r = self.check("--profile", "fast")
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertTrue(any(line.startswith("FAIL: design:") for line in self.fail_lines(r)),
                         r.stdout)
 
-    def test_explicit_fast_does_not_weaken_a_recorded_strict_run(self):
-        self.record_readiness("strict")
-        self.record_ok("test", "review", *STANDARD_EXTRA)
-        r = self.check("--profile", "fast")
+    def test_recorded_fast_does_not_weaken_an_explicit_standard_check(self):
+        self.record_readiness("fast")
+        self.record_ok("test", "review", *STANDARD_EXTRA[1:])
+        r = self.check("--profile", "standard")
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertTrue(any(line.startswith("FAIL: mutation:") for line in self.fail_lines(r)),
+        self.assertTrue(any(line.startswith("FAIL: design:") for line in self.fail_lines(r)),
                         r.stdout)
 
-    def test_recorded_fast_does_not_weaken_an_explicit_strict_check(self):
-        self.record_readiness("fast")
+    def test_a_strict_body_from_before_0_35_0_is_checked_as_standard(self):
+        self.record_readiness("standard")
         self.record_ok("test", "review", *STANDARD_EXTRA)
-        r = self.check("--profile", "strict")
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertTrue(any(line.startswith("FAIL: mutation:") for line in self.fail_lines(r)),
-                        r.stdout)
+        payload = json.loads(base64.b64decode(EMBED.findall(self.render())[-1]))
+        for row in payload["e"]:
+            row["p"] = "strict" if row["s"] == "readiness" else None
+        payload["e"].append(dict(payload["e"][1], s="mutation"))
+        for rows, code in ((payload["e"], 0), ([r for r in payload["e"] if r["s"] != "design"], 1)):
+            line = base64.b64encode(json.dumps({"v": 1, "e": rows}).encode()).decode()
+            body = self.root / ".review/body.md"
+            body.write_text(f"<!-- sdd-ledger:v1:{line} -->")
+            r = self.check("--from-body", str(body), "--profile", "fast")
+            self.assertEqual(r.returncode, code, r.stdout + r.stderr)
 
     def test_recorded_standard_with_explicit_standard_passes_when_complete(self):
         self.record_readiness("standard")

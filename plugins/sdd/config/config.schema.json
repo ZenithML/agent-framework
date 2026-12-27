@@ -45,10 +45,6 @@
           "type": "string",
           "description": "<DEV_HOST_CMD> \u2014 start the dev server bound to all interfaces. e.g. 'npm run dev -- --host'"
         },
-        "mutate": {
-          "type": "string",
-          "description": "<MUTATE_CMD> \u2014 run mutation testing on changed files or the test suite. Use {changed_files} as the placeholder for the diff-scoped file list. e.g. 'npx stryker run --mutate {changed_files}', 'cargo mutants --diff', 'mutmut run'"
-        },
         "coverage": {
           "type": "string",
           "description": "<COVERAGE_CMD> \u2014 run the tests with line coverage and print or write a summary (istanbul json-summary, coverage.py json, Cobertura XML, or a 'METRIC coverage=<pct>' line). e.g. 'vitest run --coverage --coverage.reporter=json-summary', 'pytest --cov --cov-report=json'. Read by evidence.py."
@@ -91,17 +87,6 @@
         "configFile": {
           "type": "string",
           "description": "The test runner's config file, used by /test to detect whether tests are configured. e.g. 'vitest.config.ts', 'pyproject.toml'"
-        },
-        "suiteList": {
-          "type": "string",
-          "description": "Repo-relative path to the file that lists the suites the test command runs, checked by scripts/gate-tests.py listed. The file is a JSON array of paths, or one path per line (blank lines and lines starting with # are ignored). Every tracked test file not in the list fails the gate unless test.suiteExclude matches it. Leave unset to skip the check, e.g. 'tests/suites.txt'."
-        },
-        "suiteExclude": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Glob patterns (fnmatch, same rules as test.filePattern) for test files that the test command deliberately does not run and that need not be in test.suiteList, e.g. 'e2e/**', '**/*.integration.test.ts'."
         }
       },
       "additionalProperties": false
@@ -113,12 +98,7 @@
         "explore": {
           "type": "boolean",
           "default": true,
-          "description": "Run Stage 4b (exploratory QA by the qa-engineer) once before publish on ship runs. On by default (standard and strict profiles; the fast profile turns it off unless this is set explicitly); the ship flags --explore and --no-explore override it for one run."
-        },
-        "mutate": {
-          "type": "boolean",
-          "default": false,
-          "description": "Run the Stage 3 Mutation Testing Gate (commands.mutate on the files changed since the base branch) after unit tests pass, on ship runs. Off by default except under the strict profile, which turns it on; the ship flag --mutate enables it for one run. The gate is skipped, with a warning, when commands.mutate is not configured."
+          "description": "Run Stage 4b (exploratory QA by the qa-engineer) once before publish on ship runs. On by default (standard profile; the fast profile turns it off unless this is set explicitly); the ship flags --explore and --no-explore override it for one run."
         },
         "effort": {
           "type": "string",
@@ -129,23 +109,13 @@
             "thorough"
           ],
           "default": "auto",
-          "description": "How much a ship run does: number of critic, QA and fix rounds, exploratory QA, second-opinion review and a limit on active minutes (light 60, standard 180, thorough 360). auto (default): the session picks a level for each change, says why; a change that touches a sensitive file runs at thorough. light runs the fast profile. The profile follows from the level, so most repositories need only this setting. The ship flag --effort overrides it for one run."
+          "description": "How much a ship run does: number of critic, QA and fix rounds, exploratory QA and a limit on active minutes (light 60, standard 180, thorough 360). auto (default): the session picks a level for each change, says why; a change that touches a sensitive file runs at thorough. light runs the fast profile. The profile follows from the level, so most repositories need only this setting. The ship flag --effort overrides it for one run."
         },
         "lightMaxLines": {
           "type": "integer",
           "minimum": 1,
           "default": 200,
           "description": "Changed lines (added plus removed, every text file) up to which a run stays light. A light run that grows past it asks to go on at standard; an autonomous run goes on at standard."
-        },
-        "profile": {
-          "type": "string",
-          "enum": [
-            "fast",
-            "standard",
-            "strict"
-          ],
-          "default": "standard",
-          "description": "Which risk controls every ship run has. Set it only for strict (or fast) in the whole repository: standard is the default and does not limit pipeline.effort. fast: existing tests, review-diff and CI, for small bugfixes, UI tweaks and docs. standard (default): spec and design with critic, tests, exploratory QA and review-diff. strict: the full Failure Modes & Degradation Matrix, critic, Prosecutor/Defender tests, mutation gate, exploratory QA and review-diff. The ship flag --profile overrides it for one run."
         }
       },
       "additionalProperties": false
@@ -233,60 +203,9 @@
             "type": "string"
           },
           "description": "Glob patterns (fnmatch; ** crosses directories) for files whose change is always Risk tier high in a PR body and runs at thorough effort, e.g. 'src/auth/**', 'db/migrations/**'. Not set: the built-in list of scripts/detect.py (sign-in, payments, secrets, migrations, release and deploy workflows). An empty list turns it off."
-        },
-        "secondOpinion": {
-          "type": "object",
-          "description": "A second reviewer from another model family, run by scripts/second-opinion.py after review-diff's own pass. Its findings are merged into .review/findings.json.",
-          "properties": {
-            "command": {
-              "type": "string",
-              "description": "Shell command that reads the review prompt on stdin and prints one JSON object with a `findings` list on stdout. Unset means no second opinion."
-            },
-            "name": {
-              "type": "string",
-              "default": "second-opinion",
-              "description": "Reviewer name written to each merged finding."
-            },
-            "timeout": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 600,
-              "description": "Seconds before the command's process group is killed; the second opinion is then skipped."
-            }
-          },
-          "additionalProperties": false
         }
       },
       "additionalProperties": false
-    },
-    "boundaries": {
-      "type": "array",
-      "description": "Import rules checked by scripts/gate-boundaries.py in Stage 3. Omit or leave empty for no rules. Each rule stops files matching `from` from importing files matching `deny`.",
-      "items": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "Short rule name, shown in FAIL lines, e.g. 'ui-no-store'."
-          },
-          "from": {
-            "type": "array",
-            "items": { "type": "string" },
-            "description": "Glob patterns for the importing files, relative to the repo root, e.g. 'src/ui/**'."
-          },
-          "deny": {
-            "type": "array",
-            "items": { "type": "string" },
-            "description": "Glob patterns for the forbidden import targets, e.g. 'src/store/**'."
-          },
-          "message": {
-            "type": "string",
-            "description": "Text printed with each violation, saying what to do instead."
-          }
-        },
-        "required": ["name", "from", "deny", "message"],
-        "additionalProperties": false
-      }
     },
     "verify": {
       "type": "object",

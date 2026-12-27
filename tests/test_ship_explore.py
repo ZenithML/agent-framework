@@ -20,7 +20,7 @@ class ShipExploreTests(unittest.TestCase):
         ship = (PLUGIN / "skills/ship/SKILL.md").read_text()
         self.assertIn("/sdd:ship <feature-description> [--effort light|standard|thorough] [--autonomous] [--explore | --no-explore]", ship)
         self.assertIn("pipeline.explore", ship)
-        self.assertIn("on in `standard` and `strict`, off in `fast`", ship)
+        self.assertIn("on in `standard`, off in `fast`", ship)
         self.assertIn("--no-explore", ship)
 
     def test_failure_modes_and_degradation_matrix_in_doc_structure_planner_and_critic(self):

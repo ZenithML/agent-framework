@@ -23,15 +23,14 @@ SHARED_VERIFICATION_RULE = (
     "says in one line what was checked and names only what a reader should know; the full table is folded."
 )
 
-STAGES = ["readiness", "design", "boundaries", "tests-ran", "tests-listed", "tests-readonly", "mutation",
-          "critique", "qa", "explore", "proof", "test", "lint", "review", "review-second",
+STAGES = ["readiness", "design", "tests-ran", "tests-readonly",
+          "critique", "qa", "explore", "proof", "test", "lint", "review",
           "known-failures", "pre-pr"]
 
 VI_SCRIPTS = {
     "gate-readiness": set(),
-    "gate-tests": {"ran", "listed", "known", "readonly"},
+    "gate-tests": {"ran", "known", "readonly"},
     "ledger": {"record", "render", "check"},
-    "second-opinion": {"run"},
     "escapes": set(),
     "evidence": {"snapshot", "compare", "lint"},
     "detect": {"show", "sensitive"},
@@ -92,8 +91,6 @@ class RunbookStageZeroAndLedgerTests(unittest.TestCase):
         for needle in [
             "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-readiness.py --profile <profile>",
             "ledger.py record --stage readiness --status ran --exit <code> --profile <profile>",
-            "On exit 1, strict refuses a required gate that is inert (`test` or `mutation`): stop and tell the user "
-            "which key to set",
             "Exit 2 is a setup problem (unreadable config, unknown profile): stop and escalate",
             "`--status failed --exit 2 --reason \"<message>\"`",
             "a WARN is something to tell the user now, a SKIP needs nothing. It does not go into the PR.",
@@ -103,17 +100,17 @@ class RunbookStageZeroAndLedgerTests(unittest.TestCase):
 
     def test_pipeline_diagram_names_readiness_test_gates_and_refresh(self):
         pipeline = flat(section(self.raw, "## Pipeline", "## Profiles"))
-        for needle in ["Stage 0: Readiness → gate-readiness.py", "Test Gates → gate-tests.py ran, listed",
+        for needle in ["Stage 0: Readiness → gate-readiness.py", "Test Gates → gate-tests.py ran; gate-tests.py readonly",
                        "Ledger Refresh → re-run at the final HEAD; ledger.py check"]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, pipeline)
 
     def test_profiles_table_has_readiness_test_gate_readonly_and_refresh_rows(self):
         profiles = section(self.raw, "## Profiles", "## Stage 1: Spec")
-        for row in ["| 0 Readiness | yes | yes | yes, refuses an inert test or mutation gate |",
-                    "| Test gates (`ran`, `listed`) | after the executor | after each executor task | after each executor task |",
-                    "| Readonly gate | - | after each code commit of a task | after each Defender and kill-mutant commit |",
-                    "| Ledger refresh and check | yes | yes | yes |"]:
+        for row in ["| 0 Readiness | yes | yes |",
+                    "| Test gate (`ran`) | after the executor | after each executor task |",
+                    "| Readonly gate | - | after each code commit of a task |",
+                    "| Ledger refresh and check | yes | yes |"]:
             with self.subTest(row=row):
                 self.assertIn(row, profiles)
 
@@ -157,13 +154,12 @@ class RunbookStageZeroAndLedgerTests(unittest.TestCase):
         machine = flat(section(self.raw, "## State Machine", "## Context Engineering Rules"))
         for needle in [
             "READINESS → exit 0 → SPEC (fast: IMPLEMENTATION)",
-            "READINESS → exit 1 → ESCALATION (strict refusal; no Stage 1)",
             "READINESS → exit 2 → ESCALATION (setup problem)",
-            "TEST_GATES → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)",
-            "TEST_GATES → exit 1 (cycle == 2) → ESCALATION",
-            "TEST_GATES → exit 2 → ESCALATION (setup problem)",
-            "READONLY (standard, strict) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)",
-            "READONLY (standard, strict) → exit 2 → ESCALATION (setup problem)",
+            "TEST_GATE → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)",
+            "TEST_GATE → exit 1 (cycle == 2) → ESCALATION",
+            "TEST_GATE → exit 2 → ESCALATION (setup problem)",
+            "READONLY (standard) → exit 1 (cycle < 2) → IMPLEMENTATION(task N, retry)",
+            "READONLY (standard) → exit 2 → ESCALATION (setup problem)",
             "LEDGER_REFRESH → check exit 0 → PUBLISHING",
             "→ CI_FAIL (code, round < 3) fix committed → LEDGER_REFRESH → PUBLISHING",
             "LEDGER_REFRESH → check exit 1 or 2 → ESCALATION (do not publish)",
@@ -177,7 +173,7 @@ class RunbookTestGateTests(unittest.TestCase):
         self.raw = read(RUNBOOK)
 
     def test_test_gates_run_on_every_task_and_record_tests_ran(self):
-        gates = flat(section(self.raw, "**Test gates (after each executor task).**", "**Boundary gate (when"))
+        gates = flat(section(self.raw, "**Test gate (after each executor task).**", "**Readonly gate"))
         for needle in [
             "evidence.py snapshot --label after-<task> --test-files <test files>",
             "gate-tests.py ran --files .review/evidence/after-<task>.json --added <test files>",
@@ -188,15 +184,12 @@ class RunbookTestGateTests(unittest.TestCase):
             "ledger.py record --stage tests-ran --status ran --exit 0",
             "Send it back to the executor like a red test (max 2 cycles)",
             "Exit 2 is a setup problem: escalate",
-            "gate-tests.py listed",
-            "ledger.py record --stage tests-listed --status ran --exit <code>",
-            "When it is not set, record nothing.",
         ]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, gates)
 
     def test_a_suite_left_to_ci_is_recorded_as_such_and_waits_for_ci(self):
-        rule = flat(section(self.raw, "**CI decides.**", "### 3a. Prosecutor"))
+        rule = flat(section(self.raw, "**CI decides.**", "### Executor handoff"))
         create_pr = flat((ROOT / "plugins/sdd/skills/create-pr/SKILL.md").read_text(encoding="utf-8"))
         record = ('ledger.py record --stage test --status skipped --reason '
                   '"CI decides: <why>; passed here: <what ran>"')
@@ -207,11 +200,10 @@ class RunbookTestGateTests(unittest.TestCase):
 
     def test_optional_checks_that_are_off_get_no_ledger_entry(self):
         ledger = flat(section(self.raw, "## Ledger\n", "| Step | Record |"))
-        self.assertIn("gets no entry: `lint`, `boundaries`, `tests-listed`, `mutation` (except under `strict`) "
-                      "and `review-second`", ledger)
+        self.assertIn("gets no entry, such as `lint`", ledger)
 
     def test_known_failures_rule_records_test_skipped_and_known_failures_ran(self):
-        known = flat(section(self.raw, "**Known failures.**", "### 3a. Prosecutor"))
+        known = flat(section(self.raw, "**Known failures.**", "### Executor handoff"))
         for needle in [
             "A red `<TEST_CMD>` (in Stage 3, Stage 4c, the Ledger refresh or `create-pr`) lets the run continue "
             "only when every failing test is known.",
@@ -227,16 +219,16 @@ class RunbookTestGateTests(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, known)
 
-    def test_readonly_gate_under_standard_and_strict(self):
-        readonly = flat(section(self.raw, "**Readonly gate (`standard` and `strict`).**", "**Boundary gate (when"))
+    def test_readonly_gate_under_standard(self):
+        readonly = flat(section(self.raw, "**Readonly gate (`standard`).**", "Under `fast`, after"))
         for needle in [
-            "Under `standard` one executor writes the tests and the code, so take it from git, not from the handoff",
+            "One executor writes the tests and the code, so take the task's **tests commit** from git, not from the handoff",
             "use `START` itself: the tests that existed before the task are still protected",
-            "after each executor commit that follows the tests commit (code, Defender, kill-mutant and fix-cycle commits)",
+            "after each executor commit that follows the tests commit (code and fix-cycle commits)",
             "gate-tests.py readonly --tests-commit <tests commit of this task> --all-tests",
             "Never add a commit the implementing executor made to get past the gate.",
             "pass them to the Code Critique",
-            "A modification that only adds lines passes, so a kill-mutant test or a regression test appended later passes",
+            "A modification that only adds lines passes, so a regression test appended later passes",
             "Record it as `ledger.py record --stage tests-readonly --status ran --exit 0` on exit 0",
             "send the `FAIL:` lines back to the executor once, to restore the tests and fix the code, then escalate",
             "Exit 2 means a commit is not an ancestor of HEAD or git failed: stop and escalate",
@@ -250,21 +242,17 @@ class RunbookTestGateTests(unittest.TestCase):
                       "Then record the design gate at that commit with "
                       "`ledger.py record --stage design --status ran --exit 0`", design)
 
-    def test_stage_4c_second_opinion_and_review_records(self):
+    def test_stage_4c_review_records(self):
         stage4c = flat(section(self.raw, "## Stage 4c: Review", "## Ledger refresh"))
         for needle in [
-            "Under `strict`, run `/sdd:review-diff --second-opinion` instead",
-            "records `review-second` (`ledger.py record --stage review-second`) as ran or skipped with the printed reason, or as failed on exit 2",
             "`ledger.py record --stage review --status ran --exit <code>` on exit 0",
             "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-review.py .review/findings.json --previous .review/pass1.json --final",
             "Record `review` again with this gate's exit code, so the latest `review` entry is the final verdict.",
             "go to the Ledger refresh, then Stage 5",
-            "The second opinion runs on the audit pass only, never on pass 2.",
-            "Run `/sdd:review-diff --verify` (no `--second-opinion`: the second opinion runs on the audit pass only)",
+            "Run `/sdd:review-diff --verify`, then:",
         ]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, stage4c)
-        self.assertLess(stage4c.index("--second-opinion"), stage4c.index("gate-review.py .review/findings.json"))
 
     def test_ledger_refresh_runs_before_publish(self):
         refresh = flat(section(self.raw, "## Ledger refresh", "## Stage 5: Publish"))
@@ -274,14 +262,14 @@ class RunbookTestGateTests(unittest.TestCase):
             "The per-task stages (`tests-ran`, `critique`, `qa`, `explore`) stay as recorded",
             "1. `readiness`: run `gate-readiness.py --profile <profile>` and record it.",
             "2. `lint`: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py lint`",
-            "`design`, `boundaries`, `mutation` and `proof`",
-            "3. `tests-listed` and `tests-readonly` (standard, strict)",
+            "`design` and `proof`",
+            "3. `tests-readonly` (standard)",
             "`gate-tests.py readonly --tests-commit C1 --tests-commit C2 ... --all-tests` with the first task's `START` and every tests commit of the run",
             "Appended regression tests pass this check.",
             "4. `test`: run `<TEST_CMD>` at HEAD and record it",
             "5. `review`: if a code commit came after the last `review` record, the review is stale.",
             "`gate-review.py` accepts only an audit pass as `--previous`",
-            "Run `/sdd:review-diff --verify` (no `--second-opinion`)",
+            "Run `/sdd:review-diff --verify`, then",
             "and record `review` at the new HEAD with that gate's exit code",
             "6. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py check --profile <profile>` from the repo root.",
             "Any other exit stops the run",
@@ -291,16 +279,8 @@ class RunbookTestGateTests(unittest.TestCase):
                 self.assertIn(needle, refresh)
 
     def test_existing_stage_three_text_is_kept(self):
-        stage3 = flat(section(self.raw, "## Stage 3: Implement", "### 3a. Prosecutor"))
-        self.assertIn("**Boundary gate (when `boundaries` is set).** After each task's tests pass, run", stage3)
+        stage3 = flat(section(self.raw, "## Stage 3: Implement", "### Executor handoff"))
         self.assertIn("Under `fast`, after the executor commits, run `<TEST_CMD>` yourself.", stage3)
-
-
-class ShipSkillTests(unittest.TestCase):
-    def test_strict_stops_before_stage_one_on_readiness_refusal(self):
-        text = flat(skill("ship"))
-        self.assertIn("Under `strict`, a `gate-readiness.py` exit 1 (an inert test or mutation gate) stops the run "
-                      "before Stage 1", text)
 
 
 class CreatePrVerificationTests(unittest.TestCase):
@@ -350,31 +330,6 @@ class PublisherVerificationTests(unittest.TestCase):
     def test_fill_table_names_the_render_output(self):
         self.assertIn("| Verification | the `ledger.py render` output; "
                       "the rule is below |", self.raw)
-
-
-class ReviewDiffSecondOpinionTests(unittest.TestCase):
-    def setUp(self):
-        self.raw = skill("review-diff")
-        self.text = flat(self.raw)
-
-    def test_usage_has_second_opinion_flag(self):
-        self.assertIn("**Usage:** `/sdd:review-diff [--base <ref>] [--verify] [--second-opinion]`", self.text)
-        self.assertIn("The second opinion runs under `strict` or with `--second-opinion`", self.text)
-
-    def test_step4b_second_opinion_records_each_outcome(self):
-        step = flat(section(self.raw, "## Step 4b: Second opinion", "## Step 5: Report"))
-        for needle in [
-            "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/second-opinion.py run --base <base>",
-            "Record `review-second` as ran or skipped with the printed reason:",
-            "ledger.py record --stage review-second --status ran --exit 0",
-            "ledger.py record --stage review-second --status skipped --reason \"<reason>\"",
-            "`SKIPPED: review.secondOpinion.command is not set` is the exception: record nothing.",
-            "Exit 2 is any usage or setup error (a missing or invalid findings file, bad config, a git failure): "
-            "stop and report it, record `--status failed --exit 2 --reason \"<message>\"`, and do not go on to Step 5.",
-            "`gate-review.py` runs as before.",
-        ]:
-            with self.subTest(needle=needle):
-                self.assertIn(needle, step)
 
 
 class CodifyEscapesTests(unittest.TestCase):
@@ -485,16 +440,6 @@ class StageFiveCiFailTests(unittest.TestCase):
         ]:
             with self.subTest(needle=needle):
                 self.assertIn(needle, publish)
-
-
-class ReviewDiffAuditOnlyTests(unittest.TestCase):
-    def test_second_opinion_is_audit_pass_only(self):
-        raw = skill("review-diff")
-        text = flat(raw)
-        self.assertIn("It runs on the audit pass only: a `--verify` pass does not run it, and the script prints "
-                      "`SKIPPED: second opinion runs on the audit pass only` for a verification file.", text)
-        step = flat(section(raw, "## Step 4b: Second opinion", "## Step 5: Report"))
-        self.assertIn("when the second opinion is on and the pass is `audit`. A `--verify` pass skips it", step)
 
 
 class CreatePrPushAndFixTests(unittest.TestCase):

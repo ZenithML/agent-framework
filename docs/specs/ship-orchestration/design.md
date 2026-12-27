@@ -3,6 +3,8 @@
 **Status:** Approved
 **Last Updated:** 2026-10-29
 
+> **Removed in 0.35.0:** the `strict` profile and the mutation gate. See [fewer-checks](../fewer-checks/requirements.md).
+
 Source: [requirements.md](requirements.md).
 
 ## Decisions

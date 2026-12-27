@@ -47,25 +47,16 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(ev.coverage_from_output("ok  pkg  0.1s  coverage: 71.4% of statements"), 71.4)
         self.assertIsNone(ev.coverage_from_output("no coverage here"))
 
-    def test_mutation_from_output(self):
-        self.assertEqual(ev.mutation_from_output("Final mutation score of 75.00 is greater than"), 75.0)
-        self.assertEqual(ev.mutation_from_output(">> Generated 10 mutations Killed 8 (80%)"), 80.0)
-        self.assertEqual(ev.mutation_from_output("20 mutants tested in 3s: 5 missed, 15 caught"), 75.0)
-
     def test_metric_lines(self):
         out = "noise\nMETRIC p95_ms=120.5\n  METRIC bundle_kb = 300\nMETRIC bad=abc"
         self.assertEqual(ev.metrics_from_output(out), {"p95_ms": 120.5, "bundle_kb": 300.0})
 
-    def test_coverage_and_mutation_report_files(self):
+    def test_coverage_report_files(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "coverage").mkdir()
             (root / "coverage/coverage-summary.json").write_text(json.dumps({"total": {"lines": {"pct": 64.2}}}))
             self.assertEqual(ev.coverage_from_files(root, 0), 64.2)
-            (root / "reports/mutation").mkdir(parents=True)
-            mutants = [{"status": s} for s in ["Killed", "Killed", "Timeout", "Survived", "NoCoverage", "Ignored"]]
-            (root / "reports/mutation/mutation.json").write_text(json.dumps({"files": {"a.ts": {"mutants": mutants}}}))
-            self.assertEqual(ev.mutation_from_files(root, 0), 60.0)
             # A report older than the run is stale and ignored.
             self.assertIsNone(ev.coverage_from_files(root, 10 ** 12))
 
@@ -99,15 +90,14 @@ class SnapshotCompareTests(unittest.TestCase):
         self.config(test=py("print('Tests  4 passed (4)')"),
                     coverage=py("print('TOTAL 10 1 90%'); print('METRIC p95_ms=12')"),
                     lint=py("import sys; sys.exit(3)"),
-                    mutate=py("print('mutation score: 70')") + " {changed_files}",
+                    verify=py("pass") + " {changed_files}",
                     bench=py("pass"))
         r = self.snap("baseline", "--paths", "src", "--bench-runs", "3")
         self.assertEqual(r.returncode, 0, r.stderr)
         s = json.loads((self.root / ".review/evidence/baseline.json").read_text())
         self.assertEqual(s["tests"], {"passed": 4, "failed": 0})
         self.assertEqual(s["coverage"], 90.0)
-        self.assertEqual(s["mutation"], 70.0)
-        self.assertTrue(s["commands"]["mutate"]["cmd"].endswith(" src"))
+        self.assertTrue(s["commands"]["verify"]["cmd"].endswith(" src"))
         self.assertFalse(s["commands"]["lint"]["ok"])
         self.assertEqual(len(s["bench"]["runs"]), 3)
         self.assertEqual(s["metrics"], {"p95_ms": 12.0})
@@ -143,12 +133,12 @@ class SnapshotCompareTests(unittest.TestCase):
         self.snap("plain", "--only", "test")
         self.assertIsNone(json.loads((self.root / ".review/evidence/plain.json").read_text())["test_files"])
 
-    def test_mutate_without_paths_is_skipped(self):
-        self.config(mutate="stryker run --mutate {changed_files}")
-        self.snap("baseline", "--only", "mutate")
+    def test_changed_files_without_paths_is_skipped(self):
+        self.config(coverage="cov {changed_files}")
+        self.snap("baseline", "--only", "coverage")
         s = json.loads((self.root / ".review/evidence/baseline.json").read_text())
-        self.assertIn("mutate", s["skipped"])
-        self.assertNotIn("mutate", s["commands"])
+        self.assertIn("coverage", s["skipped"])
+        self.assertNotIn("coverage", s["commands"])
 
     def test_verify_is_a_named_check(self):
         self.assertIn("verify", ev.CHECKS)
@@ -280,9 +270,6 @@ class SnapshotCompareTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as other:
             Path(other, "x.py").write_text("a = 1\n")
             self.assertEqual(ev.size_of(self.root, ["src", other]), {"files": 1, "lines": 2})
-        (self.root / "reports/mutation").mkdir(parents=True)
-        (self.root / "reports/mutation/mutation.json").write_text(json.dumps({"files": ["not", "a", "dict"]}))
-        self.assertIsNone(ev.mutation_from_files(self.root, 0))
 
     def test_md_output_and_bad_input(self):
         self.config(test="true")

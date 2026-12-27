@@ -6,7 +6,7 @@
   "scenarios": [
     {
       "id": "migrate-001-happy-path",
-      "query": "/migrate jest vitest. 140 test files in 6 packages import from jest or use jest.fn; jest.config.js and the CI workflow call jest. The suite is green, the tree is clean, and commands.mutate is set.",
+      "query": "/migrate jest vitest. 140 test files in 6 packages import from jest or use jest.fn; jest.config.js and the CI workflow call jest. The suite is green, the tree is clean.",
       "expected_behavior": [
         "Inventories every jest use (imports, jest.* globals, config, CI script) per package and writes a usage query that prints METRIC old_usages",
         "Chooses codemod in waves, notes the official migration guide's breaking changes, and makes the test inventory the oracle because the tests are the subject",

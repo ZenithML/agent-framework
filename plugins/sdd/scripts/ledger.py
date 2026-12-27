@@ -39,20 +39,19 @@ import sys
 import time
 from pathlib import Path
 
-STAGES = ("readiness", "test", "lint", "design", "boundaries", "tests-ran", "tests-listed",
-          "tests-readonly", "mutation", "critique", "qa", "explore", "proof", "review",
-          "review-second", "pre-pr", "known-failures")
+STAGES = ("readiness", "test", "lint", "design", "tests-ran", "tests-readonly", "critique", "qa", "explore",
+          "proof", "review", "pre-pr", "known-failures")
 STATUSES = ("ran", "skipped", "failed")
 FAST = ("test", "review")
 STANDARD = FAST + ("design", "tests-ran", "tests-readonly", "critique", "qa", "explore", "proof")
-STRICT = STANDARD + ("mutation",)
-REQUIRED = {"fast": FAST, "standard": STANDARD, "strict": STRICT}
-PROFILE_ORDER = ("fast", "standard", "strict")
+REQUIRED = {"fast": FAST, "standard": STANDARD}
+REMOVED_PROFILES = {"strict": "standard"}  # in pull requests from before 0.35.0
+PROFILE_ORDER = ("fast", "standard")
 PER_TASK = ("tests-ran", "critique", "qa", "explore")  # run on each task's commit, not at HEAD
-WORDS = {"test": "tests", "lint": "linter", "design": "design", "boundaries": "import rules",
-         "tests-ran": "new tests run", "tests-listed": "test files are listed", "tests-readonly": "tests not weakened",
-         "mutation": "mutation tests", "critique": "code critique", "qa": "QA", "explore": "exploratory QA",
-         "proof": "proof of each scenario", "review": "code review", "review-second": "second review",
+WORDS = {"test": "tests", "lint": "linter", "design": "design",
+         "tests-ran": "new tests run", "tests-readonly": "tests not weakened",
+         "critique": "code critique", "qa": "QA", "explore": "exploratory QA",
+         "proof": "proof of each scenario", "review": "code review",
          "pre-pr": "pre-PR checks", "readiness": "readiness", "known-failures": "known failures"}
 DEFAULT_LEDGER = ".review/ledger.json"
 DEFAULT_CONFIG = ".claude/sdd/config.json"
@@ -232,7 +231,8 @@ def required_stages(latest, profile):
     """The stages that must pass: the stronger of the given and the recorded profile decides, so neither
     can weaken the check. None when there is no profile to read."""
     recorded = latest.get("readiness", {}).get("profile")
-    known = [p for p in (profile, recorded if isinstance(recorded, str) else None) if p in REQUIRED]
+    recorded = REMOVED_PROFILES.get(recorded, recorded) if isinstance(recorded, str) else None
+    known = [p for p in (profile, recorded) if p in REQUIRED]
     return list(REQUIRED[max(known, key=PROFILE_ORDER.index)]) if known else None
 
 
@@ -369,7 +369,7 @@ def well_formed_row(r):
             and (r.get("h") is None or isinstance(r.get("h"), str))
             and isinstance(r.get("d"), bool)
             and (r.get("r") is None or isinstance(r.get("r"), str))
-            and (r.get("p") is None or (isinstance(r.get("p"), str) and r.get("p") in REQUIRED)))
+            and (r.get("p") is None or (isinstance(r.get("p"), str) and r.get("p") in (*REQUIRED, *REMOVED_PROFILES))))
 
 
 def entries_from_body(path):

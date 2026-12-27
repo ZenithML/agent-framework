@@ -3,6 +3,8 @@
 **Status:** Approved
 **Last Updated:** 2026-12-26
 
+> **Removed in 0.35.0:** the `strict` profile and the settings for mutation, import rules, the second reviewer and the test list. See [fewer-checks](../fewer-checks/requirements.md).
+
 ## Overview
 
 One new script, `plugins/sdd/scripts/detect.py`, answers "which command does this repository use for X". The

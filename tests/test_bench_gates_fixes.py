@@ -171,7 +171,10 @@ class LedgerStageTests(GatesCase):
         spec = importlib.util.spec_from_file_location("ledger", ROOT / "plugins/sdd/scripts/ledger.py")
         ledger = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ledger)
-        self.assertEqual(gates.LEDGER_STAGES, ledger.STAGES)
+        # Pull requests from before sdd 0.35.0 still carry the four stages that were removed there.
+        removed = ("boundaries", "tests-listed", "mutation", "review-second")
+        self.assertEqual(tuple(s for s in gates.LEDGER_STAGES if s not in removed), ledger.STAGES)
+        self.assertLessEqual(set(removed), set(gates.LEDGER_STAGES))
 
     def test_readiness_has_ledger_counts_reasons_a_fix_signal_and_cost_minutes(self):
         def run(number, row):

@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""gate-tests: checks that the tests an agent adds are run, listed and known.
+"""gate-tests: checks that the tests an agent adds are run and known.
 
 Harness-agnostic (python3 standard library only). Subcommands:
 
   ran     when test files were added, each one ran and passed on its own (--files, an evidence.py
           snapshot taken with --test-files), or the test count rose from the before snapshot to
           the after snapshot (passed + failed). Unparsed counts are UNKNOWN there.
-  listed  every tracked test file is in test.suiteList (a file holding a JSON array of paths,
-          or one path per line) unless a test.suiteExclude glob matches it.
   known   every failing test named with --failing has a valid entry in
           .claude/sdd/known-failures.json, and every entry is well formed and not expired
           (an entry is still valid on its `expires` day, in UTC).
@@ -29,10 +27,10 @@ basename. Run from the repository root. A non-empty SDD_CONFIG replaces the defa
 
 Usage: gate-tests.py ran --files SNAPSHOT.json [--added FILE ...]
        gate-tests.py ran --before B.json --after A.json [--added FILE ...]
-       gate-tests.py listed [--config PATH]        (default config: $SDD_CONFIG, else .claude/sdd/config.json)
        gate-tests.py known [--failing NAME ...] [--file PATH]
                                                    (default file: .claude/sdd/known-failures.json)
        gate-tests.py readonly --tests-commit C [--tests-commit C2 ...] [--all-tests] [--config PATH]
+                                                   (default config: $SDD_CONFIG, else .claude/sdd/config.json)
 Exit:  0 pass, skipped or unknown; 1 gate failed; 2 usage or unreadable input.
 """
 import argparse
@@ -92,17 +90,7 @@ def test_settings(config):
     pattern = section.get("filePattern") or DEFAULT_FILE_PATTERN
     if not isinstance(pattern, str):
         raise UsageError("test.filePattern must be a string")
-    exclude = section.get("suiteExclude") or []
-    if not isinstance(exclude, list) or not all(isinstance(g, str) for g in exclude):
-        raise UsageError("test.suiteExclude must be an array of strings")
-    suite = section.get("suiteList")
-    if suite is not None and (not isinstance(suite, str) or not suite.strip()):
-        raise UsageError("test.suiteList must be a non-empty string")
-    return {
-        "pattern": [g.strip() for g in pattern.split(",") if g.strip()],
-        "exclude": [g.strip() for g in exclude if g.strip()],
-        "suite_list": suite.strip() if suite else None,
-    }
+    return {"pattern": [g.strip() for g in pattern.split(",") if g.strip()]}
 
 
 def matches_glob(path, glob):
@@ -181,8 +169,8 @@ def files_result(args):
             problems.append(f"FAIL: {path} passed but no tests ran in it")
         elif total_tests(entry) is None:
             notes.append(f"NOTE: {path} passed, but its test count could not be read")
-    if test_settings(config_for(args))["suite_list"] is None:
-        notes.append("NOTE: test.suiteList is not set, so nothing shows that commands.test runs these files")
+    if args.added:
+        notes.append("NOTE: this does not show that the full test command runs these files")
     for line in problems + notes:
         print(line)
     if problems:
@@ -218,46 +206,6 @@ def cmd_ran(args):
               f"({b} -> {a}); is the new file run by commands.test?")
         return 1
     print(f"OK: test count rose ({b} -> {a}) with {len(args.added)} test file(s) added")
-    return 0
-
-
-# ---------------------------------------------------------------- listed
-
-def read_suite_list(path):
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError as e:
-        raise UsageError(f"cannot read test.suiteList {path}: {e.strerror}")
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        data = None
-    if isinstance(data, list) and all(isinstance(p, str) for p in data):
-        entries = data
-    else:
-        entries = [line for line in text.splitlines()
-                   if line.strip() and not line.lstrip().startswith("#")]
-    return {norm(p) for p in entries if norm(p)}
-
-
-def cmd_listed(args):
-    settings = test_settings(config_for(args))
-    suite = settings["suite_list"]
-    if suite is None:
-        print("SKIP: test.suiteList is not set")
-        return 0
-    listed = read_suite_list(suite)
-    tracked = [norm(p) for p in git("ls-files", "-z").split("\0") if p]
-    unlisted = [p for p in tracked
-                if is_test_file(p, settings["pattern"])
-                and not matches_any(p, settings["exclude"])
-                and p not in listed]
-    for p in unlisted:
-        print(f"FAIL: {p} is a test file that is not in test.suiteList ({suite}); "
-              "list it there or match it with test.suiteExclude")
-    if unlisted:
-        return 1
-    print("OK: every test file is in test.suiteList")
     return 0
 
 
@@ -608,7 +556,7 @@ def cmd_readonly(args):
 # ---------------------------------------------------------------- entry point
 
 def build_parser():
-    ap = argparse.ArgumentParser(description="Check that added tests run, are listed and known.")
+    ap = argparse.ArgumentParser(description="Check that added tests run and that failing ones are known.")
     sub = ap.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("ran", help="the test count rose when test files were added")
@@ -618,10 +566,6 @@ def build_parser():
     p.add_argument("--added", nargs="*", help="test files the change added")
     p.add_argument("--config", help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json; the default may be absent)")
     p.set_defaults(func=cmd_ran)
-
-    p = sub.add_parser("listed", help="every test file is in test.suiteList")
-    p.add_argument("--config", help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json; the default may be absent)")
-    p.set_defaults(func=cmd_listed)
 
     p = sub.add_parser("known", help="failing tests have valid known-failure entries")
     p.add_argument("--failing", nargs="*", default=[], help="names of the failing tests")

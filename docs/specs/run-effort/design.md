@@ -3,6 +3,8 @@
 **Status:** Approved
 **Last Updated:** 2026-12-25
 
+> **Removed in 0.35.0:** the second-opinion review and the `strict` profile. See [fewer-checks](../fewer-checks/requirements.md).
+
 ## Architecture
 
 `plugins/sdd/scripts/effort.py` holds the levels, counts rounds and time, and renders the cost. The

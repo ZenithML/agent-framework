@@ -607,5 +607,5 @@ Print the readiness for the default profile at the end, so the person sees which
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-readiness.py --profile <default>
 ```
 
-`<default>` is `pipeline.profile` from the confirmed config, else `standard`. Show the output as it is.
+`<default>` is `standard`. Show the output as it is.
 A WARN line is something the person must act on and names the key; a SKIP line needs nothing. Do not change the config to clear a WARN here.

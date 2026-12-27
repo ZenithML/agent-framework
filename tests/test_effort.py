@@ -76,52 +76,45 @@ class ResolveTests(EffortCase):
             ([E, "thorough"], None, ("thorough", "standard")),
             ([P, "fast"], None, ("light", "fast")),
             ([P, "standard"], None, ("standard", "standard")),
-            ([P, "strict"], None, ("thorough", "strict")),
-            ([P, "strict", E, "standard"], None, ("standard", "strict")),
-            ([P, "strict", E, "light"], None, None),
+            ([P, "strict"], None, None),
             ([P, "fast", E, "thorough"], None, None),
             ([P, "standard", E, "light"], None, None),
             ([P, "standard"], {"effort": "thorough"}, ("thorough", "standard")),
             ([P, "fast"], {"effort": "thorough"}, ("light", "fast")),
             ([], {"effort": "thorough"}, ("thorough", "standard")),
             ([], {"effort": "auto"}, ("standard", "standard")),
-            ([], {"profile": "fast"}, ("light", "fast")),
-            ([], {"profile": "strict"}, ("thorough", "strict")),
-            ([E, "standard"], {"profile": "strict"}, ("standard", "strict")),
-            ([E, "light"], {"profile": "strict"}, None),
-            ([], {"effort": "light", "profile": "strict"}, None),
-            ([P, "fast"], {"profile": "strict"}, ("light", "fast")),
-            ([E, "light"], {"profile": "standard"}, ("light", "fast")),
             ([K, "light"], None, ("light", "fast")),
-            ([K, "thorough"], {"profile": "fast"}, ("light", "fast")),
-            ([K, "light"], {"profile": "standard"}, ("light", "fast")),
-            ([K, "thorough"], {"profile": "standard"}, ("thorough", "standard")),
-            ([K, "standard"], {"profile": "standard"}, ("standard", "standard")),
-            ([K, "standard"], {"profile": "strict"}, ("thorough", "strict")),
             ([K, "light"], {"effort": "thorough"}, ("thorough", "standard")),
             ([K, "light", E, "thorough"], None, ("thorough", "standard")),
             ([], {"effort": "max"}, None),
             ([], {"effort": ["light"]}, None),
-            ([], {"profile": "slow"}, None),
+            ([], {"profile": "strict"}, ("standard", "standard")),
+            ([K, "light"], {"profile": "standard"}, ("light", "fast")),
+            ([K, "thorough"], {"profile": "fast"}, ("thorough", "standard")),
         ]:
             with self.subTest(args=args, pipeline=pipeline):
                 self.config.unlink(missing_ok=True)
                 self.check(args, pipeline, want)
 
-    def test_a_raised_pick_says_so_and_keeps_the_reason(self):
-        out = self.check(["--pick", "light", "--reason", "one file"], {"profile": "strict"},
-                         ("thorough", "strict"))
-        self.assertIn("(picked): one file; changed from light by pipeline.profile strict", out)
+    def test_a_strict_run_left_by_an_older_version_can_be_read(self):
+        self.check(["--effort", "thorough"], None, ("thorough", "standard"))
+        state = json.loads(self.state.read_text(encoding="utf-8"))
+        state.update(profile="strict", rounds={"mutation-gate": 1, "boundary-gate:2": 1})
+        self.state.write_text(json.dumps(state), encoding="utf-8")
+        for command in ("show", "render"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_cli(command)[0], 0)
+
+    def test_a_profile_setting_from_an_older_version_is_named_once(self):
+        for old, level in (("fast", "light"), ("strict", "thorough")):
+            out = self.check([], {"profile": old}, ("standard", "standard"))
+            self.assertIn(f"NOTE: pipeline.profile is no longer read; set pipeline.effort to {level} to keep {old}", out)
+            self.assertNotIn("NOTE", self.check([], {"profile": old, "effort": level}, (level, "fast" if level == "light" else "standard")))
+        self.assertNotIn("NOTE", self.check([], {"profile": "standard"}, ("standard", "standard")))
 
     def test_broken_config_is_a_setup_problem(self):
         self.config.write_text("{")
         self.assertEqual(self.start()[0], 2)
-
-    def test_strict_keeps_its_controls_at_standard_effort(self):
-        self.start("--profile", "strict", "--effort", "standard")
-        s = json.loads(self.run_cli("show")[1])
-        self.assertEqual((s["critique_scope"], s["second_opinion"], s["minutes"]), ("per task", True, 180))
-
 
 class RiskCase(EffortCase):
     """A scratch repository: main has one commit, the run works on feat/a."""
@@ -165,16 +158,12 @@ class SensitiveStartTests(RiskCase):
             (["--pick", "light"], {}, ("thorough", "standard")),
             ([], {}, ("thorough", "standard")),
             ([], {"effort": "light"}, ("thorough", "standard")),
-            (["--pick", "light"], {"profile": "fast"}, ("thorough", "standard")),
-            (["--pick", "light"], {"profile": "strict"}, ("thorough", "strict")),
-            ([], {"effort": "standard", "profile": "strict"}, ("thorough", "strict")),
         ]:
             with self.subTest(args=args, pipeline=pipeline):
                 self.configure(pipeline=pipeline)
                 code, out = self.start("--new", *args, *path)
                 self.assertEqual((code, self.level()), (0, want))
-                if want[1] != "strict":
-                    self.assertIn("src/auth/a.ts matches review.sensitivePaths src/auth/**", out)
+                self.assertIn("src/auth/a.ts matches review.sensitivePaths src/auth/**", out)
 
     def test_a_flag_stays_and_the_output_names_the_file(self):
         self.configure()
@@ -274,13 +263,6 @@ class FitTests(RiskCase):
             for shown in ("src/auth/a.ts", "db/1.sql", "301 changed lines"):
                 self.assertIn(shown, out)
         self.assertEqual(self.fit()[0], 0)
-
-    def test_a_strict_run_stays_strict_when_raised(self):
-        self.light(pipeline={"effort": "standard", "profile": "strict"})
-        self.assertEqual(self.level(), ("standard", "strict"))
-        self.write("src/auth/a.ts", 1)
-        self.fit("--raise")
-        self.assertEqual(self.level(), ("thorough", "strict"))
 
     def test_a_change_keeps_what_the_user_chose_to_keep(self):
         self.light()
@@ -436,18 +418,6 @@ class ChangeTests(EffortCase):
             self.assertIn("(picked): risky\n", self.start("--change", *args)[1])
             self.assertEqual(self.level(), ("thorough", "standard"))
         self.assertNotIn("NOTE:", self.start("--change", "--pick", "standard")[1])
-
-    def test_a_change_never_drops_strict_without_a_profile_flag(self):
-        for first in (["--profile", "strict"], ["--profile", "strict", "--effort", "standard"]):
-            for args in (["--pick", "thorough"], ["--pick", "light"], ["--effort", "thorough"], []):
-                with self.subTest(first=first, args=args):
-                    self.start("--new", *first)
-                    self.assertEqual(self.start("--change", *args)[0], 0)
-                    self.assertEqual(self.level()[1], "strict")
-        self.assertEqual(self.start("--change", "--effort", "light")[0], 2)
-        out = self.start("--change", "--profile", "standard")[1]
-        self.assertEqual(self.level(), ("standard", "standard"))
-        self.assertIn("NOTE:", out)
 
     def test_a_flag_that_lowers_says_so(self):
         self.start("--pick", "thorough")
@@ -627,12 +597,12 @@ class WiringTests(unittest.TestCase):
         self.assertIn("UI or a command", level["explore"])
         runbook = self.read("standards/ship-runbook.md")
         critique = runbook.split("## Code Critique", 1)[1].split("## Stage 4: QA", 1)[0]
-        self.assertIn("with 3 tasks or fewer (never under `strict`), run this once", critique)
+        self.assertIn("with 3 tasks or fewer, run this once", critique)
         qa = runbook.split("## Stage 4: QA", 1)[1].split("## Stage 4b", 1)[0]
         self.assertIn("spawn one tester with every QA scenario", qa)
         explore = runbook.split("## Stage 4b", 1)[1].split("## Stage 4c", 1)[0]
         self.assertIn("at `standard` on only when the change affects a UI or a command", explore)
-        self.assertIn("effort.py start --profile", self.read("skills/productionize/SKILL.md"))
+        self.assertIn("effort.py start --effort", self.read("skills/productionize/SKILL.md"))
         self.assertIn("effort.py spend pre-pr", self.read("skills/create-pr/SKILL.md"))
 
     def test_runbook_says_when_to_record_findings(self):

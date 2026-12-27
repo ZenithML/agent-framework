@@ -18,8 +18,8 @@ plugins/sdd/
   templates/docs/               — canonical requirements/design/tasks/ADR templates
   standards/                    — harness, doc-structure, branching-model, agent-pipeline,
                                   ship-runbook, refactoring
-  scripts/                      — gate-design, gate-review, gate-readiness, gate-tests, gate-boundaries,
-                                  evidence, proof, ledger, second-opinion, escapes (python3 stdlib)
+  scripts/                      — gate-design, gate-review, gate-readiness, gate-tests,
+                                  evidence, proof, ledger, escapes (python3 stdlib)
   config/                       — config.schema.json + example configs (npm, python)
 ```
 
@@ -73,7 +73,7 @@ strangler fig, expand and contract, parallel run), pins behaviour, pilots one sl
 migrates in waves that are each one revertable commit, checked against the baseline. Both
 skills follow [`plugins/sdd/standards/refactoring.md`](../plugins/sdd/standards/refactoring.md),
 and their PRs carry a before/after evidence table. `evidence.py` reads the optional
-`commands.typecheck`, `commands.coverage` and `commands.bench` keys as well as `commands.mutate`.
+`commands.typecheck`, `commands.coverage` and `commands.bench` keys.
 
 `/sdd:codify "<correction>"` turns a correction into the strongest check the project can run. It
 states the rule, counts the current violations, walks the layers from `structure` to `prose` and
@@ -88,9 +88,8 @@ Feature, Reach, Drive and Code) and a verify command (`.claude/verify/verify`) t
 the running app with `up`, `down`, `open`, `shot` and `run`. `shot` records each capture with
 `proof.py add`. `--refresh` updates only the rows the branch changed.
 
-`proof.py` records the proof each QA scenario needs under `.review/proof/` and checks it;
-`gate-boundaries.py` enforces the `boundaries` rules in `.claude/sdd/config.json`, with a baseline
-for violations that already exist. Both run on python3 with the standard library only.
+`proof.py` records the proof each QA scenario needs under `.review/proof/` and checks it. It
+runs on python3 with the standard library only.
 
 The verification-integrity scripts make a run's gates visible and checkable, and all of them are
 single standard-library files:
@@ -98,10 +97,9 @@ single standard-library files:
 - `detect.py` finds the repository's commands, its linter and the sensitive files in a change; `evidence.py lint`
   runs the linter on the parts the change touches and counts only new problems.
 - `gate-readiness.py` reports which gates run, skip or warn for the config and the profile
-  (`--md` prints the table). It runs first, as Stage 0 of the ship runbook and in `sdd-init`; under
-  `strict` it stops on a required gate that is not configured.
-- `gate-tests.py` has four checks on the test gates. `ran` fails when a new test file did not run
-  and pass on its own (or, without `commands.testOne`, did not raise the test count). `listed` fails for a test file missing from `test.suiteList`. `known` validates
+  (`--md` prints the table). It runs first, as Stage 0 of the ship runbook and in `sdd-init`.
+- `gate-tests.py` has three checks on the test gates. `ran` fails when a new test file did not run
+  and pass on its own (or, without `commands.testOne`, did not raise the test count). `known` validates
   `.claude/sdd/known-failures.json` and tolerates only named, unexpired failures. `readonly` fails
   when committed tests lost or changed lines, or were deleted, renamed or skipped, after the task's tests
   commit; `--all-tests` covers the tests that were there before the task too. Changes merged in from
@@ -111,9 +109,6 @@ single standard-library files:
 - `ledger.py` records each stage's result with the commit it ran on (`record`), renders the
   Verification section of the PR body (`render`), and checks the latest result per stage against
   the profile in CI (`check`). The record lives in `.review/ledger.json`, which is not committed.
-- `second-opinion.py run` runs the reviewer in `review.secondOpinion` on the diff and merges its
-  findings into `.review/findings.json`. `/sdd:review-diff --second-opinion` calls it, and strict
-  runs it.
 - `escapes.py` traces each fix commit to the commits whose lines it changed, and reports each
   origin's PR, age and whether it touched a spec. `/sdd:codify --escapes [--since N]` reads that
   report.

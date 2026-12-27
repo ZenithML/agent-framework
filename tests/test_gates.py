@@ -65,8 +65,8 @@ class GateDesignTests(Base):
     def design(self, text):
         return self.write("design.md", text)
 
-    def test_complete_matrix_passes_strict(self):
-        code, out = self.run_script("gate-design.py", self.design(DESIGN), "--profile", "strict")
+    def test_complete_matrix_passes(self):
+        code, out = self.run_script("gate-design.py", self.design(DESIGN), "--profile", "standard")
         self.assertEqual(code, 0, out)
 
     def test_fast_profile_skips(self):
@@ -74,11 +74,8 @@ class GateDesignTests(Base):
         self.assertEqual(code, 0, out)
         self.assertIn("SKIP", out)
 
-    def test_strict_requires_the_matrix_but_standard_does_not(self):
+    def test_the_matrix_is_optional(self):
         text = DESIGN.split("## Failure Modes")[0] + "## Test Scenarios\n\n- **Scenario:** Upload works\n"
-        code, out = self.run_script("gate-design.py", self.design(text), "--profile", "strict")
-        self.assertEqual(code, 1)
-        self.assertIn("missing '## Failure Modes & Degradation Matrix'", out)
         code, out = self.run_script("gate-design.py", self.design(text), "--profile", "standard")
         self.assertEqual(code, 0, out)
 
@@ -91,14 +88,6 @@ class GateDesignTests(Base):
         text = "## Test Scenarios\n\n- **Scenario:** Given ... When ... Then ...\n"
         code, _ = self.run_script("gate-design.py", self.design(text))
         self.assertEqual(code, 1)
-
-    def test_missing_category_fails_strict(self):
-        text = DESIGN.replace("| Concurrency/State | two uploads race | one wins, no duplicate | Concurrent uploads store once |\n", "")
-        code, out = self.run_script("gate-design.py", self.design(text), "--profile", "strict")
-        self.assertEqual(code, 1)
-        self.assertIn("concurrency/state", out)
-        code, out = self.run_script("gate-design.py", self.design(text), "--profile", "standard")
-        self.assertEqual(code, 0, out)
 
     def test_placeholder_cell_fails_even_in_standard(self):
         text = DESIGN.replace("retry twice then return 503", "<expected degradation/retry behavior>")
@@ -114,13 +103,13 @@ class GateDesignTests(Base):
 
     def test_scenario_cell_may_contain_the_scenario_text(self):
         text = DESIGN.replace("| Empty upload is rejected |", "| BDD: Empty upload is rejected (400) |")
-        code, out = self.run_script("gate-design.py", self.design(text), "--profile", "strict")
+        code, out = self.run_script("gate-design.py", self.design(text), "--profile", "standard")
         self.assertEqual(code, 0, out)
 
     def test_hash_comment_in_code_fence_does_not_end_a_section(self):
         text = DESIGN.replace("- **Scenario:** Empty upload is rejected",
                               "```bash\n# not a heading\n```\n\n- **Scenario:** Empty upload is rejected")
-        code, out = self.run_script("gate-design.py", self.design(text), "--profile", "strict")
+        code, out = self.run_script("gate-design.py", self.design(text), "--profile", "standard")
         self.assertEqual(code, 0, out)
 
     def test_wrong_columns_and_short_rows_fail(self):
@@ -136,7 +125,7 @@ class GateDesignTests(Base):
 
     def test_template_design_fails_until_filled(self):
         template = ROOT / "plugins/sdd/templates/docs/design.md"
-        code, _ = self.run_script("gate-design.py", template, "--profile", "strict")
+        code, _ = self.run_script("gate-design.py", template, "--profile", "standard")
         self.assertEqual(code, 1)
 
 

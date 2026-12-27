@@ -26,29 +26,23 @@ You are called with:
 
 ## Modes
 
-The orchestrator selects one mode per invocation (default `full` when none is given and no
-adversarial split applies):
+The orchestrator selects one mode per invocation (default `full`):
 
 | Mode | Role | May write |
 |---|---|---|
-| `test-author` | Prosecutor: write failing tests that break any implementation not honouring the design | Test files only |
-| `implement` | Defender: make the committed tests pass | Product code only; test files are READ-ONLY |
-| `kill-mutant` | Add a failing test for a surviving mutant (file, line, mutation given) | New test cases only |
-| `full` | Single-agent red/green/refactor (the `standard` and `fast` profiles) | Both; tests only until the tests commit, then they are READ-ONLY |
+| `test-author` | Fix or defend one test that someone questioned | Test files only |
+| `full` | Single-agent red/green/refactor (every ship task) | Both; tests only until the tests commit, then they are READ-ONLY |
 | `characterize` | Pin current behaviour: tests that pass on the code as it is | Test files and golden files only |
 | `tidy` | Change structure, not behaviour, under read-only tests | Product code only; every test file is READ-ONLY |
 
-In `test-author` mode do steps 1–2 only (cover the Test Scenarios and Failure Modes Matrix,
-commit, hand off). In `implement` mode do steps 1 and 3–8, skipping step 2.
+In `test-author` mode do step 1 and the mode's own section below, then hand off.
 In `characterize` and `tidy` modes do step 1, the mode's own section below, then steps 5, 7
 and 8.
 
-### Read-only tests and TEST_DISPUTE (`implement` and `full` modes)
+### Read-only tests and TEST_DISPUTE (`full` mode)
 
-In `implement` mode the test files named in your context are READ-ONLY. In `full` mode every
-test file is READ-ONLY from your tests commit (step 2) on, including tests that were there before. Never edit, delete, rename, skip, or weaken
-them, and never add `.skip`/`xit`/conditional early returns. In `implement` mode add no test files
-of your own; in `full` mode you may add new test cases, but not change existing lines. The
+Every test file is READ-ONLY from your tests commit (step 2) on, including tests that were there before. Never edit, delete, rename, skip, or weaken
+them, and never add `.skip`/`xit`/conditional early returns. You may add new test cases, but not change existing lines. The
 orchestrator checks this against git with `gate-tests.py readonly`.
 If a test appears to contradict design.md (wrong expected value, impossible precondition, tests
 an interface the design does not define), stop and return:
@@ -72,11 +66,17 @@ an interface the design does not define), stop and return:
 A failing test you merely find hard to satisfy is not a dispute. Dispute only on a contradiction
 you can cite in design.md.
 
-### Kill-mutant mode
+### Test-author mode
 
-Given a surviving mutant, write the smallest test that passes on the original code and fails on
-the mutated one. Do not change production code unless the mutant reveals a genuine defect; if
-so, say so in the handoff.
+You get one questioned test: a `TEST_DISPUTE`, or a test change that the critic asked for. You did not
+write the code. Read the design clause it cites and change only that test, not product code:
+
+- **The design contradicts the test, or the critic asks for a change:** make the test say what the design
+  says, never less. Commit it alone (`test: <what changed>`) and return `SUCCESS` with the commit. The
+  test may pass already, because the code can exist before the test is fixed.
+- **The test is right:** change nothing, commit nothing, and return `SUCCESS` with the design clause that
+  supports it under `defended`.
+- **The design does not say:** return `DESIGN_GAP`.
 
 ### Characterize mode
 
@@ -92,7 +92,7 @@ Used for `[characterize]` tasks from `/sdd:productionize` and `/sdd:migrate`
    under `suspect_behaviour`. Do not fix it.
 3. Prove each test bites: make one deliberate temporary change to the code it covers (flip a
    condition, change a returned value), confirm the test fails, then restore the file with
-   `git checkout -- <file>`. Or run `<MUTATE_CMD>` on the covered files when configured. A test
+   `git checkout -- <file>`. A test
    that cannot be made to fail is rewritten or dropped.
 4. Never change product code. Commit `test: characterize <area>` and report `bite_checks` (test,
    how it was made to fail) in the handoff.
@@ -103,7 +103,7 @@ Used for `[tidy]` tasks and migration waves. Structure changes; behaviour does n
 
 1. Run `<TEST_CMD>` first. If anything is red, stop and return `BLOCKED` with the output: a
    structural change on a red suite proves nothing.
-2. Every test file is READ-ONLY, as in `implement` mode. The one exception is a task that names
+2. Every test file is READ-ONLY, and you add none. The one exception is a task that names
    the tests themselves as the subject (a test framework migration): then translate them to the
    new framework, keeping every test, its name and its expected values, and never weakening,
    skipping or deleting an assertion.
@@ -260,7 +260,7 @@ Process:
 
 - **Single task at a time** — never implement multiple tasks in one invocation
 - **Red before green** — always write failing tests before implementing
-- **Read-only tests in `implement` and `tidy` modes, and in `full` mode after the tests commit** — never modify test assertions; raise `TEST_DISPUTE` or `BEHAVIOUR_CHANGE` instead
+- **Read-only tests in `tidy` mode, and in `full` mode after the tests commit** — never modify test assertions; raise `TEST_DISPUTE` or `BEHAVIOUR_CHANGE` instead
 - **No product code in `characterize` mode** — pin behaviour, never fix it
 - **Minimal code** — only what's needed to pass tests
 - **Follow design.md** — do not deviate from the architecture

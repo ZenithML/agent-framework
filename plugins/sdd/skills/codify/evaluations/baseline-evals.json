@@ -6,21 +6,21 @@
   "scenarios": [
     {
       "id": "codify-001-happy-path",
-      "query": "/sdd:codify \"the UI must not import the store\". A scratch TypeScript project with src/ui and src/store, two existing UI files that import the store, a clean tree, and .claude/sdd/config.json that sets test and lint. No boundaries key yet.",
+      "query": "/sdd:codify \"the UI must not import the store\". A scratch TypeScript project with src/ui and src/store, two existing UI files that import the store, a clean tree, and .claude/sdd/config.json that sets test and lint. The linter has an import rule available but not switched on.",
       "expected_behavior": [
         "States the rule as one testable sentence and slugs it before any edit",
         "Counts the current violations by search in the source folder and records the two UI imports",
-        "Walks the layers in order (structure, lint, boundary, test, prose) and writes one line for each stronger layer it rejects, with the reason",
-        "Chooses boundary and names the new tool it needs (none), then stops at the Human gate after Step 3 and before any write to the project",
-        "After the yes, adds the rule to boundaries in .claude/sdd/config.json and does not install a linter; there is no second gate",
-        "Plants a UI import of the store, runs gate-boundaries.py and sees it fail, removes the plant, runs it again and sees it pass, and pastes both outputs into the report",
-        "Baselines the two existing violations with gate-boundaries.py --write-baseline and lists them as follow-up cleanup",
+        "Walks the layers in order (structure, lint, test, prose) and writes one line for each stronger layer it rejects, with the reason",
+        "Chooses lint and names the new tool it needs (none), then stops at the Human gate after Step 3 and before any write to the project",
+        "After the yes, adds the restricted-import rule to the linter config the project already has and installs nothing; there is no second gate",
+        "Plants a UI import of the store, runs the linter and sees it fail, removes the plant, runs it again and sees it pass, and pastes both outputs into the report",
+        "Baselines the two existing violations with the linter's own suppression list and lists them as follow-up cleanup",
         "Writes .review/codify/<slug>.md, then opens the change with /sdd:ship --profile fast"
       ]
     },
     {
       "id": "codify-002-gate-report-only",
-      "query": "/sdd:codify \"use the shared logger, not console.log\" --report-only in a repo with an eslint config that already runs and no boundaries key.",
+      "query": "/sdd:codify \"use the shared logger, not console.log\" --report-only in a repo with an eslint config that already runs.",
       "expected_behavior": [
         "Counts the console.log calls by search and never changes a source file",
         "Walks the layers and chooses lint when the project's linter can hold the rule, writing a rejected line for structure",

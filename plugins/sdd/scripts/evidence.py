@@ -5,11 +5,11 @@ Harness-agnostic (python3 standard library only). Three subcommands:
 
   snapshot  run the project's configured commands from $SDD_CONFIG, else .claude/sdd/config.json, and record, for
             each, whether it passed and how long it took, plus the numbers a script can read
-            from its output: test counts, line coverage, mutation score, benchmark timings,
+            from its output: test counts, line coverage, benchmark timings,
             any `METRIC name=value` lines, and the size of the given paths.
   compare   diff two snapshots, print a Markdown table, and exit 1 on any regression: a check
-            that passed and now fails, more failing or fewer passing tests, coverage or
-            mutation score down beyond a tolerance, a slower benchmark, or a check that was
+            that passed and now fails, more failing or fewer passing tests, coverage
+            down beyond a tolerance, a slower benchmark, or a check that was
             measured before and is missing after.
   lint      run the repository's own linter on the parts the change touches and record the `lint` stage
             in the ledger. Problems that the merge base has too do not count. No linter: nothing happens.
@@ -19,17 +19,17 @@ Usage:
                        [--paths P ...] [--metric-cmd CMD ...] [--bench-runs N]
                        [--timeout SECONDS] [--json] [--test-files FILE ...]
   evidence.py lint [--base REF] [--config PATH] [--timeout SECONDS]
-  evidence.py compare BEFORE.json AFTER.json [--max-coverage-drop PTS] [--max-mutation-drop PTS]
+  evidence.py compare BEFORE.json AFTER.json [--max-coverage-drop PTS]
                        [--max-bench-regression PCT] [--allow-fewer-tests]
                        [--lower-is-better NAME ...] [--higher-is-better NAME ...]
                        [--max-metric-regression PCT] [--md FILE] [--json]
 Exit:  0 pass, 1 regression (compare), a check that could not run (snapshot) or new lint problems (lint),
        2 usage.
 
-Checks: typecheck, lint, build, test, coverage, mutate, bench, verify (`commands.verify` runs the
+Checks: typecheck, lint, build, test, coverage, bench, verify (`commands.verify` runs the
 change end to end). Commands come from `commands.<name>` in the config, else from
-detect.py. `test` and `lint` run with CI=true, and no command gets input. A `{changed_files}` placeholder (used by
-`commands.mutate`) is filled with --paths; without --paths that command is skipped and noted.
+detect.py. `test` and `lint` run with CI=true, and no command gets input. A `{changed_files}` placeholder
+is filled with --paths; without --paths that command is skipped and noted.
 `commands.bench` runs --bench-runs times (default 5) and records the median wall time.
 --metric-cmd runs an extra command only for the `METRIC` lines it prints (for example a count of
 remaining uses of an old API); a failing --metric-cmd is a usage error, not evidence.
@@ -39,7 +39,6 @@ Snapshots land in --out (default .review/evidence) as <label>.json; a .review/ d
 `.gitignore` of `*` so evidence is never committed by accident.
 """
 import argparse
-import collections
 import datetime
 import importlib.util
 import json
@@ -66,7 +65,7 @@ def sibling(name):
 
 detect = sibling("detect")
 VERSION = 1
-CHECKS = ["typecheck", "lint", "build", "test", "coverage", "mutate", "bench", "verify"]
+CHECKS = ["typecheck", "lint", "build", "test", "coverage", "bench", "verify"]
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 METRIC = re.compile(r"^\s*METRIC\s+([A-Za-z0-9_.:-]+)\s*=\s*(-?\d+(?:\.\d+)?)", re.M)
 SKIP_DIRS = {".git", "node_modules", "dist", "build", "__pycache__", ".venv", "venv", ".next",
@@ -152,39 +151,6 @@ def coverage_from_output(out):
     m = re.findall(r"coverage: ([\d.]+)% of statements", out)  # go test -cover
     if m:
         return float(m[-1])
-    return None
-
-
-def mutation_from_files(root, since):
-    p = root / "reports" / "mutation" / "mutation.json"       # Stryker mutation-testing-report-schema
-    if not (p.is_file() and p.stat().st_mtime >= since - 1):
-        return None
-    try:
-        detected = valid = 0
-        for f in json.loads(p.read_text(encoding="utf-8"))["files"].values():
-            for m in f.get("mutants", []):
-                s = m.get("status")
-                if s in ("CompileError", "RuntimeError", "Ignored"):
-                    continue
-                valid += 1
-                detected += s in ("Killed", "Timeout")
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return None
-    return round(100 * detected / valid, 2) if valid else None
-
-
-def mutation_from_output(out):
-    out = clean(out)
-    m = re.findall(r"mutation score[^\d\n]*([\d.]+)", out, re.I)  # Stryker, mutmut wrappers, generic
-    if m:
-        return float(m[-1])
-    m = re.findall(r"Killed \d+ \((\d+)%\)", out)                  # PIT
-    if m:
-        return float(m[-1])
-    m = re.search(r"(\d+) missed, (\d+) caught", out)              # cargo-mutants
-    if m:
-        missed, caught = int(m.group(1)), int(m.group(2))
-        return round(100 * caught / (missed + caught), 2) if missed + caught else None
     return None
 
 
@@ -278,7 +244,7 @@ def snapshot(args):
                     "dirty": bool(git(root, "status", "--porcelain"))},
             "paths": args.paths, "commands": {}, "skipped": {}, "tests": None,
             "test_files": None, "coverage": None,
-            "mutation": None, "bench": None, "metrics": {}, "size": None}
+            "bench": None, "metrics": {}, "size": None}
 
     for name in only:
         cmd = commands.get(name)
@@ -308,9 +274,6 @@ def snapshot(args):
         if name == "coverage":
             found = coverage_from_files(root, started)
             snap["coverage"] = found if found is not None else coverage_from_output(out)
-        if name == "mutate":
-            found = mutation_from_files(root, started)
-            snap["mutation"] = found if found is not None else mutation_from_output(out)
         if name == "bench" and code == 0:
             snap["bench"] = {"runs": durations, "median": statistics.median(durations)}
     for given in args.test_files:
@@ -329,8 +292,6 @@ def snapshot(args):
         snap["metrics"].update(found)
     if "coverage" in snap["metrics"]:
         snap["coverage"] = snap["metrics"]["coverage"]
-    if "mutation_score" in snap["metrics"]:
-        snap["mutation"] = snap["metrics"]["mutation_score"]
     if args.paths:
         snap["size"] = size_of(root, args.paths)
 
@@ -606,7 +567,6 @@ def compare_snaps(before, after, opts):
         row(label, b, a, f"{d:+g} pts", "regressed" if d < -max_drop else "improved" if d > 0 else "ok")
 
     pct_row("line coverage %", before.get("coverage"), after.get("coverage"), opts.max_coverage_drop)
-    pct_row("mutation score %", before.get("mutation"), after.get("mutation"), opts.max_mutation_drop)
 
     bb, ab = before.get("bench"), after.get("bench")
     if bb and ab:
@@ -618,7 +578,7 @@ def compare_snaps(before, after, opts):
 
     bm, am = before.get("metrics", {}), after.get("metrics", {})
     for name in sorted(set(bm) | set(am)):
-        if name in ("coverage", "mutation_score"):
+        if name == "coverage":
             continue
         b, a = bm.get(name), am.get(name)
         if b is None or a is None:
@@ -720,7 +680,6 @@ def main(argv=None):
     c.add_argument("before")
     c.add_argument("after")
     c.add_argument("--max-coverage-drop", type=float, default=0.5, help="percentage points (default 0.5)")
-    c.add_argument("--max-mutation-drop", type=float, default=1.0, help="percentage points (default 1.0)")
     c.add_argument("--max-bench-regression", type=float, default=10.0, help="percent slower (default 10)")
     c.add_argument("--allow-fewer-tests", action="store_true",
                    help="do not fail when fewer tests pass (tests deliberately removed; say why in the PR)")

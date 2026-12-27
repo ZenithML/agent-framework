@@ -30,7 +30,7 @@ When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the ag
 `docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
 *Config and specs outside the repository*).
 
-**Usage:** `/sdd:ship <feature-description> [--effort light|standard|thorough] [--autonomous] [--explore | --no-explore] [--mutate] [--profile fast|standard|strict]`
+**Usage:** `/sdd:ship <feature-description> [--effort light|standard|thorough] [--autonomous] [--explore | --no-explore] [--profile fast|standard]`
 
 The primary entry point for all code changes. The full (`standard`) pipeline:
 
@@ -56,7 +56,7 @@ section says: with the user's flags, or with your own `--pick` and a one-line re
 |---|---|---|---|
 | `light` | small fixes, UI tweaks and docs, up to 200 changed lines | the `fast` profile: change, tests, diff review, CI | 60 minutes |
 | `standard` | ordinary features and fixes | short spec and design with one critic round, one critique and QA pass for up to 3 tasks, exploratory QA when a UI or command changed | 180 minutes |
-| `thorough` | several domains, hard to undo, or a file in `review.sensitivePaths` | longer docs, critique and QA per task, exploratory QA, second-opinion review | 360 minutes |
+| `thorough` | several domains, hard to undo, or a file in `review.sensitivePaths` | longer docs, critique and QA per task, exploratory QA | 360 minutes |
 
 The run shows its level and why in one line, and the user can name another at any time. A file in
 `review.sensitivePaths` raises it to `thorough`. After the code is written, `effort.py fit` checks the real change:
@@ -66,35 +66,28 @@ higher. Only a user's own flag stays below that, and the run then says so.
 The script counts fix rounds and active minutes, not the session: ask it before every fix round, and at the
 time limit ask the user whether to go on. The PR shows what each stage cost.
 
-## Profiles: which risk controls run
+## Profiles: which stages run
 
-The profile follows from the effort; a user names one only for `strict`. It comes from `--profile`, otherwise from the effort and `pipeline.profile` in
-`.claude/sdd/config.json` (`$SDD_CONFIG` when set), otherwise it is `standard`; `effort.py start` prints it. `pipeline.profile: strict` or `fast` fixes an automatic pick; `standard` does not. An unknown value stops the run and asks the user.
+The profile follows from the effort: `light` runs `fast`, the others run `standard`. `--profile` names one directly;
+`effort.py start` prints it. An unknown value stops the run and asks the user.
 Log `[Ship] Profile: <profile> (<flag | config | default | picked | raised>)`.
 
 | Profile | Runs | Use for |
 |---|---|---|
 | `fast` | existing tests, review-diff (proof of bug), CI; no spec, design, critic or QA | small bugfixes, UI tweaks, docs |
 | `standard` (default) | spec and design with critic, tests, exploratory QA, review-diff | ordinary features and fixes |
-| `strict` | full Failure Modes & Degradation Matrix, critic, Prosecutor/Defender tests, mutation gate, exploratory QA, review-diff | payments, auth, data loss, concurrency |
 
 The runbook's **Profiles** section has the per-stage table. Before Stage 1 the run checks readiness
-with `gate-readiness.py`. Under `strict`, a `gate-readiness.py` exit 1 (an inert test or mutation gate) stops the run before Stage 1, and the user sets the key the output names. If a `fast` change turns out to need a
+with `gate-readiness.py`. If a `fast` change turns out to need a
 design decision (it touches an interface, data or auth), pause and ask the user whether to go on at
 `standard` effort; do not escalate silently.
 
-**Exploratory QA (`--explore`):** on in `standard` and `strict`, off in `fast`; `standard` effort
+**Exploratory QA (`--explore`):** on in `standard`, off in `fast`; `standard` effort
 runs it only when a UI or a command a person runs changed. The
 `qa-engineer` plays with the whole feature in the running app once, fixes the bugs it confirms
 (each with a regression test, reviewed by the critic) and lists UX friction in the PR. `--explore`
 or `--no-explore` overrides the profile for one run; `pipeline.explore` in `.claude/sdd/config.json`
 overrides the profile default for a repo, and the flag overrides both.
-
-**Mutation gate (`--mutate`):** on in `strict`, off otherwise. After a task's unit tests pass,
-`commands.mutate` runs on the files changed since the base branch and every surviving mutant goes
-back to the executor to be killed by a new test before critique (see Stage 3 of the runbook).
-`--mutate` forces it on; `pipeline.mutate` sets the repo default; skipped with a warning when
-`commands.mutate` is unset.
 
 ## How it runs
 

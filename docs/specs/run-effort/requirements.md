@@ -3,6 +3,8 @@
 **Status:** Approved (the maintainer approved the proposal on 2026-12-25, before this spec was written)
 **Last Updated:** 2026-12-25
 
+> **Removed in 0.35.0:** the second-opinion review and the `strict` profile. See [fewer-checks](../fewer-checks/requirements.md).
+
 Scope: `/sdd:ship`, its runbook, a new `effort.py`, the PR description, `plugins/sdd` 0.30.0. The one dial (G3, G6, G7, AC-4, AC-13 to AC-18): 0.33.0.
 
 ## Problem Statement

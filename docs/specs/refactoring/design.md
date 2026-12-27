@@ -3,6 +3,8 @@
 **Status:** Approved
 **Last Updated:** 2026-11-21
 
+> **Removed in 0.35.0:** `commands.mutate` and the mutation score. See [fewer-checks](../fewer-checks/requirements.md).
+
 ## Decision
 
 Add two skills to the `sdd` plugin, `productionize` and `migrate`, a shared standard

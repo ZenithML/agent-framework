@@ -3,6 +3,8 @@
 **Status:** Review
 **Last Updated:** 2026-12-02
 
+> **Removed in 0.35.0:** the boundary gate (Story 4) and the `boundary` layer of `/sdd:codify`. See [fewer-checks](../fewer-checks/requirements.md).
+
 ## Architecture
 
 Four stdlib scripts in `plugins/sdd/scripts/`, two skills, and edits to three role files, the

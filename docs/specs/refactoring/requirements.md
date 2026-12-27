@@ -3,6 +3,8 @@
 **Status:** Approved
 **Last Updated:** 2026-11-21
 
+> **Removed in 0.35.0:** `commands.mutate` and the mutation score. See [fewer-checks](../fewer-checks/requirements.md).
+
 ## Problem Statement
 
 The harness is built for new features: spec, tests first, implement. Two common jobs do not fit

@@ -16,7 +16,7 @@ changelog: |
   1.0.0 — Initial release.
 ---
 
-> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set (keys: `commands.test`→`<TEST_CMD>`, `commands.testOne`→`<TEST_CMD> <test-file>`, `commands.lint`→`<LINT_CMD>`, `commands.build`→`<BUILD_CMD>`, `commands.dev`→`<DEV_CMD>`, `commands.devHost`→`<DEV_HOST_CMD>`, `commands.install`→`<INSTALL_CMD>`, `commands.typecheck`→`<TYPECHECK_CMD>`, `commands.coverage`→`<COVERAGE_CMD>`, `commands.mutate`→`<MUTATE_CMD>`, `commands.bench`→`<BENCH_CMD>`, `branching.devBranch`→`<DEV_BRANCH>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `devServer.url`→ the dev URL, `devServer.credentialEnv`→ credential variable names, `branching.featurePrefix`→`<FEATURE_PREFIX>`, default `feature/`). A command that is not set there comes from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/detect.py show`, which finds the repository's own commands; a repository needs no config. One it does not find does not exist here: skip that check and do not guess. Otherwise default the dev URL to `http://localhost:3000`; default branches to `main` (and `development` only if it exists on the remote); default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
+> **Configuration.** This skill uses project-specific commands and branch names. Resolve each placeholder from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set (keys: `commands.test`→`<TEST_CMD>`, `commands.testOne`→`<TEST_CMD> <test-file>`, `commands.lint`→`<LINT_CMD>`, `commands.build`→`<BUILD_CMD>`, `commands.dev`→`<DEV_CMD>`, `commands.devHost`→`<DEV_HOST_CMD>`, `commands.install`→`<INSTALL_CMD>`, `commands.typecheck`→`<TYPECHECK_CMD>`, `commands.coverage`→`<COVERAGE_CMD>`, `commands.bench`→`<BENCH_CMD>`, `branching.devBranch`→`<DEV_BRANCH>`, `branching.mainBranch`→`<MAIN_BRANCH>`, `source.dir`→`<SOURCE_DIR>`, `devServer.url`→ the dev URL, `devServer.credentialEnv`→ credential variable names, `branching.featurePrefix`→`<FEATURE_PREFIX>`, default `feature/`). A command that is not set there comes from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/detect.py show`, which finds the repository's own commands; a repository needs no config. One it does not find does not exist here: skip that check and do not guess. Otherwise default the dev URL to `http://localhost:3000`; default branches to `main` (and `development` only if it exists on the remote); default `<SOURCE_DIR>` to `src`. Use the resolved values wherever a placeholder appears below.
 
 This skill delegates to two roles: `${CLAUDE_PLUGIN_ROOT}/agents/critic.md` (assessment and
 review) and `${CLAUDE_PLUGIN_ROOT}/agents/executor.md` (characterization tests and changes). Before each
@@ -41,7 +41,7 @@ When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the ag
 `docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
 *Config and specs outside the repository*).
 
-**Usage:** `/sdd:productionize <area | --all> [--report-only] [--autonomous] [--profile standard|strict]`
+**Usage:** `/sdd:productionize <area | --all> [--report-only] [--autonomous] [--effort standard|thorough]`
 
 Take working-but-rough code to production quality and prove it: measure it, score it against
 the rubric, lock its behaviour, close the gaps in small labelled steps, and show the numbers.
@@ -60,7 +60,7 @@ contract for this skill.
 | (none) | Assess, report, Human gate on the gap list, then build and open the PR |
 | `--report-only` | Stop after the readiness report; change nothing |
 | `--autonomous` | No Human gate: close every P0 and P1 gap and open the PR unattended |
-| `--profile` | Passed to the `/sdd:ship` run. Default `standard`; use `strict` when the area handles money, auth or personal data |
+| `--effort` | Passed to the `/sdd:ship` run. Default `standard`; use `thorough` when the area handles money, auth or personal data |
 
 ## Step 1: Resolve the area
 
@@ -119,11 +119,11 @@ no PR.
 
 ## Step 5: Build through the ship pipeline
 
-First run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py start --profile <profile>` (the runbook's Effort
-section); code critique and QA stay per task here at every effort, because the criteria differ by label.
+First run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py start --effort <effort>` (the runbook's Effort
+section; `standard` unless `--effort` says otherwise); code critique and QA stay per task here at every effort, because the criteria differ by label.
 
 Follow `${CLAUDE_PLUGIN_ROOT}/standards/ship-runbook.md` from Stage 1 with the domain
-`productionize-<slug>`, the profile from `--profile`, `--autonomous` when given, and the approved
+`productionize-<slug>`, the profile that command prints, `--autonomous` when given, and the approved
 gaps plus the readiness report as the feature input. The runbook applies unchanged, with these
 additions:
 
