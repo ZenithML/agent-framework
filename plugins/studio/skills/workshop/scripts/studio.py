@@ -125,7 +125,7 @@ def refused_option(name, allowed):
     """True when `name` is a refused option, or argparse upstream could read it as one."""
     if name in REFUSED:
         return True
-    return (len(name) >= 4 and any(option.startswith(name) for option in REFUSED)
+    return (len(name) > 2 and any(option.startswith(name) for option in REFUSED)
             and not any(option.startswith(name) for option in allowed))
 
 
@@ -390,6 +390,7 @@ LIMITS = {
 SCENE_LIMITS = {"triangles": 1_300_000, "draw_calls": 200}
 COLLIDER = re.compile(r"^(COL_|UCX_)|-colonly$")
 LOD = re.compile(r"_LOD(\d+)$")
+COPY_SUFFIX = re.compile(r"\.\d{3,}$")  # Blender's `.001` on a duplicated name
 
 
 def image_size(data):
@@ -473,7 +474,7 @@ def counted_nodes(document):
             raise ValueError("its node tree loops or shares a node")
         seen.add(index)
         node = item(nodes, index)
-        name = node.get("name", "")
+        name = COPY_SUFFIX.sub("", node.get("name", ""))
         lod = LOD.search(name)
         if COLLIDER.search(name) or (lod and int(lod.group(1)) != 0):
             continue  # and its children
