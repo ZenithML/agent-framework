@@ -1,6 +1,6 @@
 # Plugins
 
-This repository ships five Claude Code plugins. `.claude-plugin/marketplace.json` at the repo
+This repository ships six Claude Code plugins. `.claude-plugin/marketplace.json` at the repo
 root lists them all, so **the repository is itself the marketplace** (`sdd-harness`).
 
 ## sdd: the spec-driven pipeline
@@ -167,6 +167,32 @@ licences and pinned commits are in
 > standard-library script that checks GLB files and starts upstream tools at pinned commits; their
 > code is fetched on your machine, not copied here. An engine is a per-project or per-org package,
 > because it has a different consumer and a different release cadence.
+
+## ui-design: one DESIGN.md that every screen follows
+
+For any web app, game or not. It needs no other plugin.
+
+```
+plugins/ui-design/
+  .claude-plugin/plugin.json   — plugin manifest
+  skills/<name>/SKILL.md        — 3 slash commands (invoked as /ui-design:<name>)
+  skills/system/scripts/        — ui_design.py: lint, drift, svg
+  skills/look/scripts/          — shoot.mjs: pictures of real pages
+```
+
+| Skill | Does |
+|---|---|
+| `/ui-design:system` | Write `DESIGN.md` from the app's theme, or from a short talk when there is no app; an existing file is not rewritten |
+| `/ui-design:icons` | Draw an SVG icon set with one grid, stroke and corner style, check it and look at it |
+| `/ui-design:look` | Take pictures of real pages at desktop and phone width, light and dark, read them and report |
+
+The format of `DESIGN.md` and its linter are Google's
+[DESIGN.md](https://github.com/google-labs-code/design.md) (Apache-2.0, alpha). The linter runs at
+a pinned version through `npx`; nothing is copied.
+
+It needs Python 3.9 or newer and Node 18 or later. Pictures also need Playwright and its browser,
+or an installed Chrome. Nothing is installed for you. No key or service is needed beyond your
+agent's own sign-in. Painted images, pixel art and 3D are not part of this plugin.
 
 ## ci-runner: GitHub Actions on your own machine
 

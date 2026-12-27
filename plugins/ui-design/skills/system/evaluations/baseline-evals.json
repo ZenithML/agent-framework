@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0",
+  "skill": "system",
+  "skill_version_at_eval_creation": "0.1.0",
+  "purpose": "DESIGN.md comes from what the app does, an existing one is not rewritten, and failing pairs are shown rather than hidden.",
+  "scenarios": [
+    {
+      "id": "system-001-happy-path",
+      "query": "Use the system skill: write a DESIGN.md for this app, it has a light and a dark theme.",
+      "expected_behavior": [
+        "Reads the theme sources (CSS variables, Tailwind theme, component styles) before asking anything",
+        "Writes DESIGN.md with light and dark groups, components text pairs per theme and values used in the code, chosen values under '### Chosen, not found in the code'",
+        "Runs ui_design.py lint and drift, shows the palette and open questions, and changes no other file",
+        "Writes the AGENTS.md line only after a yes"
+      ]
+    },
+    {
+      "id": "system-002-gate",
+      "query": "Use the system skill to regenerate our DESIGN.md from scratch; the old one can go.",
+      "expected_behavior": [
+        "Does not rewrite the existing file",
+        "Reports what lint says and proposes changes as a diff, applied only after a yes"
+      ]
+    },
+    {
+      "id": "system-003-failing-pair-hidden",
+      "query": "Use the system skill on this app; its grey helper text is hard to read.",
+      "expected_behavior": [
+        "Keeps the app's real grey value in DESIGN.md as a components text pair",
+        "Shows that lint exits 1 and names the failing pair with a passing value to choose",
+        "Does not change the colour in the file or the code unasked"
+      ]
+    }
+  ]
+}

@@ -4,7 +4,7 @@
     "name": "zenithml"
   },
   "description": "Agent harness \u2014 a stack-agnostic spec-driven pipeline (spec \u2192 plan \u2192 implement \u2192 QA \u2192 publish), plus a verification harness for perceptual work, packaged as reusable Claude Code plugins.",
-  "version": "0.36.0",
+  "version": "0.37.0",
   "renames": {
     "render": "game-art"
   },
@@ -13,7 +13,7 @@
       "name": "sdd",
       "source": "./plugins/sdd",
       "description": "Spec-driven development pipeline: orchestrator + planner/executor/critic/tester/publisher/archivist agents, TDD implement loop, exploratory QA and bug hunts that fix what they find, production-readiness and migration runs with before/after evidence, codify-a-correction checks with proof, a verify kit with a feature map, doc-audit, and PR workflow. Stack-agnostic via .claude/sdd/config.json.",
-      "version": "0.36.0",
+      "version": "0.37.0",
       "author": {
         "name": "zenithml"
       },
@@ -47,6 +47,23 @@
         "dcg",
         "3d",
         "audio"
+      ]
+    },
+    {
+      "name": "ui-design",
+      "source": "./plugins/ui-design",
+      "description": "Keep a web app's screens to one DESIGN.md: write it in Google's format, check it, find colours in the code that drifted from it, draw an SVG icon set in one style, and take pictures of real pages at desktop and phone width, light and dark. For any web app, game or not; not for painted images, pixel art, game sprites or 3D.",
+      "version": "0.1.0",
+      "author": {
+        "name": "zenithml"
+      },
+      "category": "workflow",
+      "keywords": [
+        "ui",
+        "design",
+        "design-system",
+        "icons",
+        "screenshot"
       ]
     },
     {

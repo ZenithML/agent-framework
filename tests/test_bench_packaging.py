@@ -87,8 +87,8 @@ class MarketplaceEntryTest(unittest.TestCase):
 
 
 class PluginsDocTest(unittest.TestCase):
-    def test_intro_says_five_plugins(self):
-        self.assertIn("ships five Claude Code plugins", read("docs/plugins.md"))
+    def test_intro_says_six_plugins(self):
+        self.assertIn("ships six Claude Code plugins", read("docs/plugins.md"))
 
     def test_has_a_bench_section_linking_the_readme(self):
         doc = read("docs/plugins.md")

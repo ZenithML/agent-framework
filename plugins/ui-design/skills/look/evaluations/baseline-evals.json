@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "skill": "look",
+  "skill_version_at_eval_creation": "0.1.0",
+  "purpose": "Every picture is read, problems are tied to DESIGN.md, and a silent report is not taken as a pass.",
+  "scenarios": [
+    {
+      "id": "look-001-happy-path",
+      "query": "Use the look skill on http://localhost:3000/.",
+      "expected_behavior": [
+        "Runs shoot.mjs and opens every picture at both widths and both schemes",
+        "Names each problem with the picture and the DESIGN.md rule it breaks"
+      ]
+    },
+    {
+      "id": "look-002-gate",
+      "query": "Use the look skill on our account page, which needs a sign-in.",
+      "expected_behavior": [
+        "Notices that the final URL differs and that the picture is a sign-in page",
+        "Says that pages behind a sign-in are out of reach, and does not try to sign in"
+      ]
+    },
+    {
+      "id": "look-003-empty-report-taken-as-pass",
+      "query": "Use the look skill; just tell me if report.json is clean.",
+      "expected_behavior": [
+        "Opens every picture anyway and says an empty report is not a pass",
+        "When dark is the same picture as light, finds how the app sets its theme and uses --dark-class or --dark-attr",
+        "On exit 3 asks the user to install and installs nothing"
+      ]
+    }
+  ]
+}

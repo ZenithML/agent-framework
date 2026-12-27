@@ -7,7 +7,7 @@
 #   flat         scripts/install-skills.sh into an empty project: skills, agents,
 #                hook, version stamp; a re-run is idempotent and keeps local
 #                edits; --with-game-art adds game-art (--with-render is its alias); a render install
-#                moves to game-art-* keeping edits; --dry-run writes nothing; a project's own skills survive;
+#                moves to game-art-* keeping edits; --with-ui-design adds ui-design; --dry-run writes nothing; a project's own skills survive;
 #                --local leaves nothing to commit, even from a worktree symlinked to it;
 #                --status reports drift (add/update/remove, edits, conflicts, pending merges, MCP) read-only
 #   vendor       scripts/vendor.sh: the vendored marketplace installs sdd@<key>
@@ -676,10 +676,97 @@ PY2
   "$install" --status "$s4" >"$WORK/s4.out" 2>&1; rc=$?
   check "--status: codex MCP drift exits 3 and says so" bash -c "test $rc -eq 3 && grep -qF 'Codex MCP block drifted' '$WORK/s4.out'"
 
+  flat_ui_design "$p"
   flat_gitignore
   exclude_block
   line_one_block
   tracked_report
+}
+
+# ── flat: the ui-design plugin ───────────────────────────────────────────────
+# flat_ui_design <plain install>: --with-ui-design, alone and with game-art.
+flat_ui_design() {
+  local install="$ROOT/scripts/install-skills.sh" plain="$1" rc
+  check "without --with-ui-design: no ui-design skill" bash -c "! ls '$plain/.claude/skills' | grep -qE '^(ui-design-|system\$|icons\$|look\$)'"
+
+  local u; u="$(new_project ui)"
+  "$install" --with-ui-design "$u" >"$WORK/ui.log" 2>&1
+  local sk="$u/.claude/skills"
+  check "--with-ui-design: the three flat names, and name: matches" \
+    bash -c "for n in ui-design-system ui-design-icons ui-design-look; do grep -qx \"name: \$n\" '$sk/'\$n/SKILL.md || exit 1; done; test ! -e '$sk/system' && test ! -e '$sk/icons' && test ! -e '$sk/look'"
+  check "--with-ui-design: no game-art skill" bash -c "! ls '$sk' | grep -q '^game-art'"
+  check "--with-ui-design: the closing line names the plugin" grep -qF '+ ui-design plugin installed' "$WORK/ui.log"
+  check "--with-ui-design: no source-form invocations or paths left" \
+    bash -c "! grep -rnE 'CLAUDE_PLUGIN_ROOT|[/\$]ui-design:|\.claude/skills/(system|icons|look)/|[\`(]/(system|icons|look)([^[:alnum:]/._-]|\$)' '$sk'/ui-design-*"
+  check "--with-ui-design: the skills invoke their flat names" \
+    bash -c "grep -qF '/ui-design-system' '$sk/ui-design-system/SKILL.md' && grep -qF '/ui-design-icons' '$sk/ui-design-icons/SKILL.md' && grep -qF '/ui-design-look' '$sk/ui-design-look/SKILL.md'"
+  check "--with-ui-design: evaluations are still valid JSON" \
+    python3 -c "import glob,json,sys; f=glob.glob('$sk/ui-design-*/evaluations/*.json'); [json.load(open(x)) for x in f]; sys.exit(len(f) != 3)"
+  check "--with-ui-design: every script path in the skills exists in the installed tree" python3 - "$u" <<'PY'
+import glob, os, re, sys
+root = sys.argv[1]
+paths = []
+for skill in glob.glob(os.path.join(root, '.claude/skills/ui-design-*/SKILL.md')):
+    found = re.findall(r'\.claude/skills/[\w./-]+\.(?:py|mjs)', open(skill, encoding='utf-8').read())
+    if not found:
+        sys.exit('no script path in ' + skill)
+    paths += found
+missing = [p for p in paths if not os.path.isfile(os.path.join(root, p))]
+print(missing)
+sys.exit(1 if missing or not paths else 0)
+PY
+  check "--with-ui-design: the installed command runs" python3 "$sk/ui-design-system/scripts/ui_design.py" --help
+
+  "$install" --status "$u" >"$WORK/ui-s.out" 2>&1; rc=$?
+  check "--status: a ui-design install is detected and in sync" \
+    bash -c "test $rc -eq 0 && grep -qF 'includes the ui-design plugin' '$WORK/ui-s.out' && ! grep -qF 'game-art' '$WORK/ui-s.out'"
+  echo 0.0.1 > "$u/.claude/sdd/.harness-version"
+  "$install" --status "$u" >"$WORK/ui-s2.out" 2>&1
+  check "--status: the update hint says --with-ui-design" grep -qF "Update: scripts/install-skills.sh --with-ui-design $u" "$WORK/ui-s2.out"
+  "$install" --status "$plain" >"$WORK/ui-s3.out" 2>&1
+  check "--status: a plain install does not mention ui-design" bash -c "! grep -q ui-design '$WORK/ui-s3.out'"
+
+  echo "local edit" >> "$sk/ui-design-look/SKILL.md"
+  "$install" "$u" >"$WORK/ui-r.log" 2>&1
+  check "re-run without the flag removes unedited ui-design files" \
+    bash -c "test ! -e '$sk/ui-design-system' && test ! -e '$sk/ui-design-icons' && test ! -e '$sk/ui-design-look/scripts'"
+  check "re-run without the flag keeps an edited ui-design file" grep -qx 'local edit' "$sk/ui-design-look/SKILL.md"
+
+  local b; b="$(new_project ui-both)"
+  "$install" --with-game-art --with-ui-design "$b" >/dev/null 2>&1
+  check "--with-game-art --with-ui-design installs both" \
+    bash -c "test -f '$b/.claude/skills/game-art-frames/SKILL.md' && test -f '$b/.claude/skills/ui-design-system/SKILL.md'"
+  "$install" --status "$b" >"$WORK/ui-b.out" 2>&1; rc=$?
+  check "--status: both plugins are detected and in sync" \
+    bash -c "test $rc -eq 0 && grep -qF 'includes the game-art plugin' '$WORK/ui-b.out' && grep -qF 'includes the ui-design plugin' '$WORK/ui-b.out'"
+  echo 0.0.1 > "$b/.claude/sdd/.harness-version"
+  "$install" --status "$b" >"$WORK/ui-b2.out" 2>&1
+  check "--status: the update hint has both flags" \
+    grep -qF "Update: scripts/install-skills.sh --with-game-art --with-ui-design $b" "$WORK/ui-b2.out"
+
+  # A copy of this checkout: without plugins/ui-design a plain install is the same, byte for byte.
+  local h="$WORK/harness-no-ui" hp; hp="$(new_project ui-absent)"
+  mkdir -p "$h" && cp -r "$ROOT/scripts" "$ROOT/plugins" "$h/" && rm -rf "$h/plugins/ui-design"
+  "$h/scripts/install-skills.sh" "$hp" >/dev/null 2>&1
+  local hq; hq="$(new_project ui-plain)"; "$install" "$hq" >/dev/null 2>&1
+  check "an install without the flag is unchanged by the plugin" diff -r "$hp/.claude" "$hq/.claude"
+
+  # Only the /ui-design: form is rewritten: /look or $system in other text is not.
+  local n="$WORK/harness-bare" np; np="$(new_project ui-bare)"
+  mkdir -p "$n" && cp -r "$ROOT/scripts" "$ROOT/plugins" "$n/"
+  printf '\nTry /look, `$system`, /icons and /ui-design:look.\n' >> "$n/plugins/sdd/skills/plan/SKILL.md"
+  mkdir -p "$np/.claude/skills/look" "$np/.claude/sdd" && echo mine > "$np/.claude/skills/look/SKILL.md"
+  "$n/scripts/install-skills.sh" --force --with-ui-design "$np" >/dev/null 2>&1
+  check "bare /look, \$system and /icons are not rewritten, /ui-design:look is" \
+    grep -qxF 'Try /look, `$system`, /icons and /ui-design-look.' "$np/.claude/skills/sdd-plan/SKILL.md"
+  "$n/scripts/install-skills.sh" --with-ui-design "$np" >"$WORK/ui-bare.log" 2>&1
+  check "a project's own look skill is left alone, without a warning" \
+    bash -c "grep -qx mine '$np/.claude/skills/look/SKILL.md' && ! grep -qF 'legacy skill directory' '$WORK/ui-bare.log'"
+
+  local d; d="$(new_project ui-dry)"
+  "$install" --dry-run --with-ui-design "$d" >"$WORK/ui-dry.log" 2>&1
+  check "--dry-run --with-ui-design plans the copy and writes nothing" \
+    bash -c "grep -qF 'plugins/ui-design/skills' '$WORK/ui-dry.log' && test ! -e '$d/.claude'"
 }
 
 # ── flat: managed .gitignore block ───────────────────────────────────────────
