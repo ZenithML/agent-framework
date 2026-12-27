@@ -62,13 +62,15 @@
    geometry where a player looks closely, few transparent surfaces), CC0 sources (Poly Haven, Quaternius animations, MakeHuman bases), image-to-3D notes, how to choose a route, the image quota rule, the checks, the
    source record, and an **Upstream** table with project, author, licence, pinned commit and what is used.
    **`workshop`** writes both files before any asset, in the formats of Story 9, asks only what the idea leaves open (one message, with
-   defaults), stops after one asset per kind for the user's look, and keeps `assets.md` statuses current (`planned`, `concept`, `built`, `checked`, `approved`).
+   defaults), stops after one asset per kind for the user's look, and keeps `assets.md` statuses current (`planned`, `concept`, `built`, `checked`, `approved`, or `blocked` with the reason).
    **`model`** follows `blender-image-to-3d` phase by phase as the spine and opens one `blender-skills` skill where it adds a tool:
    `blender-character-rigging` (rig, weights), `blender-animation` (`retarget`), `blender-environment-kits` (`kit_check`), `blender-game-optimization`
    (`make_lods --rename` gives `_LOD0`...), `blender-texture-baking`, `blender-export-pipelines`. The humanoid skeleton is the Quaternius Universal Animation
    Library rig (CC0, 120+ clips) saved once as `art/rig/humanoid.blend`; when the user has not downloaded it, a Rigify rig from
    `blender-character-rigging` takes its place, and the bible says which. With only the `bpy` package: simple props and weapons by `blend`, no
-   upstream gates, and the skill says to install Blender before characters and creatures.
+   upstream gates, and the skill says to install Blender before characters and creatures. That script saves a `.blend` beside the
+   GLB so that the VR step works, and `skills/model/scripts/render_views.py` (ours, run by `blend`) renders a GLB from front, side and three-quarter
+   with Cycles on the CPU, so the look step works without Blender too. In `workshop`, rows a missing tool blocks are marked `blocked` and the rest go on.
    Each `baseline-evals.json` has three scenarios (happy path, refusal, signature failure) that name the files, columns and order to observe;
    for `workshop`: an ARPG with VR gives both files, a stop after the first of each kind, and a VR version of every 3D row.
 4. **`scripts/install-skills.sh`**: `--with-studio` installs the plugin, `--with-render` is an alias.
