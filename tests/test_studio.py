@@ -1009,6 +1009,12 @@ class SkillTests(unittest.TestCase):
                          "art/rig/humanoid.blend", "Rigify", "_LOD0", "GLB", "render", "glb", "--profile vr",
                          "ASSETS.md", "install Blender")
 
+    def test_the_art_skill_does_not_promise_one_preview_scale(self):
+        # pixel-draw picks the scale from the size: x16 for 16 px, x10 for 24, x5 for 48
+        text = skill_text("art")
+        self.assertNotIn("`preview-x16.png`", text)
+        self.assertRegex(text, r"preview-x<\w+>\.png")
+
     def test_the_art_skill_covers_its_steps(self):
         self.assert_says(skill_text("art"), "style brief", "SVG", "pixel", "paint", "at most two images",
                          "edit", "check", "sheet", "1.1.1", "1.4.5", "1.4.11", "real screen", "ASSETS.md",
