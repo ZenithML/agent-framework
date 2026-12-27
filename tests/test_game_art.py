@@ -3,7 +3,8 @@
 (a) The marketplace lists game-art, maps the old name, and the plugin manifest agrees with its listing.
 (b) No live document, skill, standard or script names the old invocation `/render:` or the old
     path `plugins/render/`. A line that names the former name (it says "former" or "renames") is allowed.
-(c) The `render` config key stays: a config with a `render` section matches the schema's property names.
+(c) The sdd config holds no art settings (`render`, `commands.shoot`), and no game-art file reads the sdd
+    config or tells the sdd skills what to do.
 (d) scripts/dev.sh takes both the new flag and the alias.
 
 The installer's migration of an installed render plugin is in tests/install-paths.sh.
@@ -108,22 +109,25 @@ class ConfigKeyTests(unittest.TestCase):
     def setUp(self):
         self.schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
 
-    def test_render_key_stays_in_the_schema(self):
-        self.assertIn("render", self.schema["properties"])
-        self.assertEqual(self.schema["properties"]["render"]["type"], "object")
+    def test_the_sdd_config_has_no_art_settings(self):
+        self.assertNotIn("render", self.schema["properties"])
+        self.assertNotIn("shoot", self.schema["properties"]["commands"]["properties"])
+        for path in sorted(SCHEMA.parent.glob("config.example*.json")):
+            config = json.loads(path.read_text(encoding="utf-8"))
+            self.assertNotIn("render", config, path.name)
+            self.assertNotIn("shoot", config.get("commands", {}), path.name)
 
-    def test_a_config_with_a_render_section_matches_the_schema(self):
-        render = self.schema["properties"]["render"]
-        props = render["properties"]
-        self.assertTrue(props)
-        config = {"render": {name: spec.get("default", "x") for name, spec in props.items()}}
-        self.assertEqual(set(config["render"]) - set(props), set())
-        self.assertIs(render.get("additionalProperties"), False)
+    def test_game_art_does_not_read_the_sdd_config_or_name_its_skills(self):
+        for path in sorted(GAME_ART.rglob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn(".claude/sdd", text, path)
+            self.assertNotIn("/sdd:", text, path)
 
-    def test_descriptions_name_the_game_art_plugin(self):
-        text = SCHEMA.read_text(encoding="utf-8")
-        self.assertIn("read by the game-art plugin (formerly render)", text)
-        self.assertNotIn("read by the render plugin", text)
+    def test_screenshot_settings_live_in_the_look_standard(self):
+        for skill in ("frames", "game-art-init"):
+            text = (GAME_ART / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("docs/standards/art-direction/design.md", text)
+            self.assertIn("## Screenshots", text)
 
 
 class DevScriptTests(unittest.TestCase):
