@@ -459,8 +459,8 @@ def item(items, index):
     return items[index]
 
 
-def counted_nodes(document):
-    """The nodes of the default scene that are rendered up close."""
+def walk_scene(document, keep):
+    """The nodes of the default scene whose names pass keep(name); colliders and their children never do."""
     nodes = document.get("nodes", [])
     if "scene" in document:
         roots = item(document["scenes"], document["scene"]).get("nodes", [])
@@ -475,11 +475,25 @@ def counted_nodes(document):
         seen.add(index)
         node = item(nodes, index)
         name = COPY_SUFFIX.sub("", node.get("name", ""))
-        lod = LOD.search(name)
-        if COLLIDER.search(name) or (lod and int(lod.group(1)) != 0):
+        if COLLIDER.search(name):
+            continue  # and its children
+        if not keep(name):
             continue  # and its children
         pending += node.get("children", [])
         yield node
+
+
+def counted_nodes(document):
+    """The nodes of the default scene that are rendered up close: the lowest LOD in the scene, and nodes without a LOD."""
+    lods = [int(match.group(1)) for node in walk_scene(document, lambda name: True)
+            if (match := LOD.search(COPY_SUFFIX.sub("", node.get("name", ""))))]
+    lowest = min(lods, default=0)
+
+    def closest(name):
+        match = LOD.search(name)
+        return match is None or int(match.group(1)) == lowest
+
+    yield from walk_scene(document, closest)
 
 
 def texture_indices(value):
