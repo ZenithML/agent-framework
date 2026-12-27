@@ -64,8 +64,12 @@ def say(message):
 STOP_GRACE = 5
 
 
+# The signals that stop a child: SIGTERM, Ctrl-C and a closed terminal (SIGHUP, which a child's session no longer gets).
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+
+
 class Stopped(Exception):
-    """SIGTERM or Ctrl-C reached studio while it waited for a child."""
+    """A stop signal (SIGTERM, Ctrl-C or SIGHUP) reached studio while it waited for a child."""
 
     def __init__(self, number):
         super().__init__(number)
@@ -79,13 +83,13 @@ def interrupted(number, frame):
 def group_alive(group):
     try:
         os.killpg(group, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):  # gone, or only zombies left (macOS answers EPERM)
         return False
     return True
 
 
 def send_to_group(group, number):
-    with contextlib.suppress(ProcessLookupError):  # the group has already gone
+    with contextlib.suppress(ProcessLookupError, PermissionError):  # the group has already gone
         os.killpg(group, number)
 
 
@@ -105,14 +109,16 @@ def stop_group(process, number):
 def run_child(argv, **options):
     """Run one program in a session of its own and return its exit code. No shell is involved.
 
-    SIGTERM or Ctrl-C (SIGINT) stops that child and its own children, and only them: the signal goes to
-    the child's process group, and the group is killed after STOP_GRACE seconds. Then Stopped is raised,
-    and main exits 143 or 130. The child has a session of its own, so studio's group and its parent's are
-    never signalled.
+    SIGTERM, Ctrl-C (SIGINT) or SIGHUP stops that child and its own children, and only them: the signal goes
+    to the child's process group, and the group is killed after STOP_GRACE seconds. Then Stopped is raised,
+    and main exits 143, 130 or 129. The child has a session of its own, so studio's group and its parent's
+    are never signalled. A stop signal that the parent started with ignored (nohup) stays ignored.
     """
-    previous = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT)}
-    for number in previous:
-        signal.signal(number, interrupted)
+    previous = {}
+    for number in STOP_SIGNALS:
+        if signal.getsignal(number) != signal.SIG_IGN:
+            previous[number] = signal.getsignal(number)
+            signal.signal(number, interrupted)
     process = None
     try:
         process = subprocess.Popen(argv, start_new_session=True, **options)
@@ -321,7 +327,8 @@ def probe(argv, timeout):
     try:
         output = process.communicate(timeout=timeout)[0]
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)  # with its children, which would hold the pipe open
+        with contextlib.suppress(ProcessLookupError, PermissionError):  # with its children, which would hold the pipe open
+            os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
         return None
     return process.returncode, output
@@ -831,7 +838,7 @@ def main(argv=None):
         return 2
     try:
         return COMMANDS[tokens[0]](tokens[1:], dry_run)
-    except Stopped as stop:  # SIGTERM is 15, Ctrl-C is 2
+    except Stopped as stop:  # SIGHUP is 1, Ctrl-C is 2, SIGTERM is 15
         return 128 + stop.number
 
 
