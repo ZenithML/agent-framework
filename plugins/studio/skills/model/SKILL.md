@@ -37,7 +37,7 @@ cat > art/build/env.sh <<EOF
 S="$S"
 I3D="$BGS/blender-image-to-3d"
 BS="$BS"
-RUN="$BS/blender-core/scripts/run_in_blender.py"
+RUN="$BS"/blender-core/scripts/run_in_blender.py
 export BLENDER_BIN="/path/doctor/printed"
 export BLENDER_EXE="/path/doctor/printed"
 EOF
