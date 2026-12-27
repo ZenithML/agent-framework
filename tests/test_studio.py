@@ -7,12 +7,24 @@
 (d) scripts/dev.sh takes both the new flag and the alias.
 
 The installer's migration of an installed render plugin is in tests/install-paths.sh.
+
+(e) The workshop script, studio.py (Architecture 2, the failure matrix and the test scenarios). Its
+    upstream tools are fakes on a temporary PATH that record their arguments and environment; a local
+    git repository stands in for the pinned skill sets. No test needs the network.
 """
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import re
+import shlex
+import shutil
+import struct
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -124,6 +136,715 @@ class DevScriptTests(unittest.TestCase):
                                      capture_output=True, text=True)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertIn(f"{ROOT}/plugins/studio", run.stdout.splitlines(), flag)
+
+
+SCRIPT = STUDIO / "skills/workshop/scripts/studio.py"
+ART = STUDIO / "standards/art.md"
+MAC_BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
+BASE = ("https://raw.githubusercontent.com/gamedev-skills/awesome-gamedev-agent-skills/"
+        "2edd54a2af7234030770e862b155057df79988be/skills/disciplines/create-game-assets/scripts")
+SPRITE = ["--from", "git+https://github.com/aldegad/sprite-gen@927b393b3a105346d21c9feff90345974e3d4d62",
+          "sprite-gen"]
+
+# One program plays every upstream tool: it records the call and answers as the FAKE_* variables say.
+FAKE = """
+import json, os, sys, time
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps({"prog": name, "argv": args, "env": dict(os.environ)}) + "\\n")
+if os.environ.get("FAKE_HANG") == name:
+    time.sleep(30)
+if name == "claude":
+    print(os.environ.get("FAKE_CLAUDE", '{"loggedIn": true, "authMethod": "claude.ai"}'))
+elif args == ["--version"]:
+    print(os.environ.get("FAKE_BLENDER", "Blender 5.2.0") if name.lower() == "blender" else name + " 0.9.0")
+elif name == "agy":
+    sys.exit(int(os.environ.get("FAKE_AGY", "0")))
+code = int(os.environ.get("FAKE_EXIT", "0"))
+if code:
+    print(name + ": upstream says no", file=sys.stderr)
+sys.exit(code)
+"""
+
+
+def load_studio():
+    spec = importlib.util.spec_from_file_location("studio_script", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ScriptCase(unittest.TestCase):
+    """A temporary folder with a PATH that holds only the fakes a test asks for."""
+
+    TOOLS = ("uvx", "uv", "agy", "claude")
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name).resolve()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.log = self.tmp / "calls.jsonl"
+        self.env = {"PATH": str(self.bin), "HOME": str(self.tmp), "FAKE_LOG": str(self.log),
+                    "XDG_CACHE_HOME": str(self.tmp / "cache")}
+        for tool in self.TOOLS:
+            self.fake(tool)
+
+    def fake(self, name, folder=None):
+        path = (folder or self.bin) / name
+        path.write_text(f"#!{sys.executable}\n{FAKE}", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def remove(self, name):
+        (self.bin / name).unlink()
+
+    def run_studio(self, *args, **env):
+        return subprocess.run([sys.executable, str(SCRIPT), *args], env=dict(self.env, **env),
+                              cwd=str(self.tmp), capture_output=True, text=True, timeout=60,
+                              stdin=subprocess.DEVNULL)
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def only_call(self):
+        calls = self.calls()
+        self.assertEqual(len(calls), 1, calls)
+        return calls[0]
+
+    def assert_refused(self, run, option):
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn(option, run.stderr)
+        self.assertEqual(self.calls(), [])
+
+
+class PassThroughTests(ScriptCase):
+    def test_pixel_grid_goes_to_the_pinned_sprite_gen(self):
+        run = self.run_studio("pixel", "--grid", "p.txt", "--out-dir", "out")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        call = self.only_call()
+        self.assertEqual(call["prog"], "uvx")
+        self.assertEqual(call["argv"], SPRITE + ["pixel-draw", "--grid", "p.txt", "--out-dir", "out"])
+
+    def test_pixel_subject_passes_through(self):
+        run = self.run_studio("pixel", "--subject", "a red potion", "--size", "16", "--out-dir", "out")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.only_call()["argv"],
+                         SPRITE + ["pixel-draw", "--subject", "a red potion", "--size", "16", "--out-dir", "out"])
+
+    def test_pixel_needs_exactly_one_of_grid_and_subject(self):
+        for args in (["--out-dir", "out"], ["--grid", "p.txt", "--subject", "x", "--out-dir", "out"],
+                     ["--grid=p.txt", "--subject=x", "--out-dir", "out"]):
+            run = self.run_studio("pixel", *args)
+            self.assertEqual(run.returncode, 2, args)
+            self.assertIn("--grid", run.stderr)
+            self.assertIn("--subject", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_paint_names_antigravity_and_writes_the_report_beside_the_output(self):
+        run = self.run_studio("paint", "--prompt", "a sword", "--out", "art/sword.png", "--transparent")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        call = self.only_call()
+        self.assertEqual(call["prog"], "uvx")
+        self.assertEqual(call["argv"], SPRITE + [
+            "gen", "--provider", "antigravity", "--report", "art/sword.report.json",
+            "--prompt", "a sword", "--out", "art/sword.png", "--transparent"])
+
+    def test_paint_takes_the_output_in_the_equals_form(self):
+        self.run_studio("paint", "--prompt=a sword", "--out=sword.png")
+        self.assertIn("sword.report.json", self.only_call()["argv"])
+
+    def test_paint_without_out_exits_2(self):
+        run = self.run_studio("paint", "--prompt", "a sword")
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("--out", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_paint_without_agy_says_how_to_get_it_and_starts_nothing(self):
+        self.remove("agy")
+        run = self.run_studio("paint", "--prompt", "a sword", "--out", "a.png")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("antigravity.google", run.stderr)
+        self.assertIn("sign in", run.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.tmp / "a.png").exists())
+
+    def test_prompts_pass_unchanged(self):
+        prompt = "a \"red\" knight's sword\n$(touch owned) ; `id` | cat"
+        self.run_studio("paint", "--prompt", prompt, "--out", "a.png")
+        argv = self.only_call()["argv"]
+        self.assertEqual(argv[argv.index("--prompt") + 1], prompt)
+        self.assertFalse((self.tmp / "owned").exists())
+
+    def test_a_value_with_a_leading_dash_is_joined_to_its_option(self):
+        for prompt in ("-glowing", "--yes", "--provider=openai"):
+            self.log.unlink() if self.log.exists() else None
+            run = self.run_studio("paint", "--prompt", prompt, "--out", "a.png")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn(f"--prompt={prompt}", self.only_call()["argv"])
+
+    def test_edit_runs_each_local_verb(self):
+        for verb in ("cutout", "slice-sheet", "recolor", "recolor-palette", "background-tile", "shadow"):
+            self.log.unlink() if self.log.exists() else None
+            run = self.run_studio("edit", verb, "in.png", "--out", "out.png")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(self.only_call()["argv"], SPRITE + [verb, "in.png", "--out", "out.png"])
+
+    def test_edit_refuses_a_verb_that_generates_or_is_unknown(self):
+        for args in (["gen"], ["pixel-draw"], ["video"], ["nonsense"], []):
+            run = self.run_studio("edit", *args)
+            self.assertEqual(run.returncode, 2, args)
+            self.assertIn("cutout", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_check_and_sheet_run_the_pinned_scripts(self):
+        check = ["a.png", "b.png", "--expect-size", "16x16", "--require-alpha", "--max-colors", "8", "--json"]
+        self.assertEqual(self.run_studio("check", *check).returncode, 0)
+        self.assertEqual(self.only_call()["prog"], "uv")
+        self.assertEqual(self.only_call()["argv"], ["run", f"{BASE}/asset_report.py", *check])
+        self.log.unlink()
+        sheet = ["a.png", "b.png", "--out", "sheet.png"]
+        self.assertEqual(self.run_studio("sheet", *sheet).returncode, 0)
+        self.assertEqual(self.only_call()["argv"], ["run", f"{BASE}/build_preview_sheet.py", *sheet])
+
+    def test_an_upstream_failure_is_passed_on_after_one_call(self):
+        for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["paint", "--prompt", "x", "--out", "a.png"],
+                     ["edit", "cutout", "a.png"], ["check", "a.png"], ["sheet", "a.png", "--out", "s.png"]):
+            self.log.unlink() if self.log.exists() else None
+            run = self.run_studio(*args, FAKE_EXIT="7")
+            self.assertEqual(run.returncode, 7, args)
+            self.assertIn("upstream says no", run.stderr)
+            self.only_call()
+
+    def test_without_uv_the_commands_say_how_to_get_it(self):
+        self.remove("uv")
+        self.remove("uvx")
+        (self.tmp / "s.py").write_text("", encoding="utf-8")
+        for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["paint", "--prompt", "x", "--out", "a.png"],
+                     ["edit", "cutout", "a.png"], ["check", "a.png"], ["sheet", "a.png", "--out", "s.png"],
+                     ["blend", "s.py"]):
+            if args[0] == "blend" and os.path.exists(MAC_BLENDER):
+                continue
+            run = self.run_studio(*args)
+            self.assertEqual(run.returncode, 1, args)
+            self.assertIn("astral.sh/uv", run.stderr)
+
+    def test_dry_run_prints_one_shell_line_and_runs_nothing(self):
+        prompt = "two\nwords 'quoted'"
+        run = self.run_studio("--dry-run", "paint", "--prompt", prompt, "--out", "a.png")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(shlex.split(run.stdout), ["uvx", *SPRITE, "gen", "--provider", "antigravity", "--report",
+                                                   "a.report.json", "--prompt", prompt, "--out", "a.png"])
+        for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["check", "a.png"], ["doctor"],
+                     ["upstream", "blender-skills"]):
+            run = self.run_studio("--dry-run", *args)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertTrue(run.stdout.strip(), args)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.tmp / "cache").exists())
+
+    def test_help_is_given_for_every_command_and_starts_nothing(self):
+        for command in ("doctor", "pixel", "paint", "edit", "check", "sheet", "glb", "upstream", "blend"):
+            run = self.run_studio(command, "--help")
+            self.assertEqual(run.returncode, 0, command)
+            self.assertIn(f"studio.py {command}", run.stdout)
+        self.assertEqual(self.calls(), [])
+
+    def test_no_command_prints_help_and_exits_2(self):
+        run = self.run_studio()
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("doctor", run.stdout + run.stderr)
+        self.assertEqual(self.run_studio("nonsense").returncode, 2)
+
+
+class NoPaidRouteTests(ScriptCase):
+    SECRETS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "HF_API_KEY_ID",
+               "HF_API_KEY_SECRET", "ANTHROPIC_AUTH_TOKEN", "SPRITE_GEN_PROVIDER", "SPRITE_GEN_LOGINS",
+               "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "AWS_BEARER_TOKEN_BEDROCK", "AGY_ADC_AUTH")
+
+    def test_keys_are_not_passed_to_any_upstream_tool(self):
+        env = {name: "secret" for name in self.SECRETS}
+        env.update(CLAUDE_CODE_OAUTH_TOKEN="login", UNRELATED="kept")
+        self.fake("blender")
+        (self.tmp / "s.py").write_text("", encoding="utf-8")
+        for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["paint", "--prompt", "x", "--out", "a.png"],
+                     ["edit", "cutout", "a.png"], ["check", "a.png"], ["sheet", "a.png", "--out", "s.png"],
+                     ["blend", "s.py"], ["doctor"]):
+            self.assertEqual(self.run_studio(*args, **env).returncode, 0, args)
+        calls = self.calls()
+        self.assertEqual({c["prog"] for c in calls}, {"uvx", "uv", "agy", "claude", "blender"})
+        for call in calls:
+            self.assertEqual([n for n in self.SECRETS if n in call["env"]], [], call["prog"])
+            self.assertEqual(call["env"].get("CLAUDE_CODE_OAUTH_TOKEN"), "login")
+            self.assertEqual(call["env"].get("UNRELATED"), "kept")
+
+    def test_paid_options_are_refused_in_each_form(self):
+        forms = (["--provider", "openai"], ["--provider=openai"], ["--prov", "openai"], ["--batch"], ["--bat"],
+                 ["--batch-wait", "0"], ["--batch-wait=0"], ["--yes"], ["--ye"], ["--character", "x"],
+                 ["--idempotency-key", "k"], ["--resume"], ["--resum"])
+        commands = (["paint", "--prompt", "x", "--out", "a.png"], ["pixel", "--subject", "x", "--out-dir", "o"],
+                    ["edit", "cutout", "a.png"])
+        for command in commands:
+            for form in forms:
+                with self.subTest(command=command[0], form=form):
+                    self.assert_refused(self.run_studio(*command, *form), form[0].split("=")[0])
+
+    def test_a_refused_option_is_refused_in_a_dry_run_too(self):
+        self.assert_refused(self.run_studio("--dry-run", "paint", "--out", "a.png", "--provider", "x"), "--provider")
+
+    def test_a_flag_before_a_paid_option_does_not_hide_it(self):
+        self.assert_refused(self.run_studio("paint", "--transparent", "--yes", "--out", "a.png"), "--yes")
+
+    def test_a_prefix_of_an_allowed_option_is_left_to_upstream(self):
+        for command, option in (("paint", "--pro"), ("paint", "--ch"), ("paint", "--re"), ("pixel", "--p")):
+            self.log.unlink() if self.log.exists() else None
+            base = ["--out", "a.png"] if command == "paint" else ["--grid", "p.txt", "--out-dir", "o"]
+            run = self.run_studio(command, *base, option, "v")
+            self.assertEqual(run.returncode, 0, (option, run.stderr))
+            self.assertIn(option, self.only_call()["argv"])
+
+    def test_script_arguments_of_blend_are_never_refused(self):
+        self.fake("blender")
+        (self.tmp / "s.py").write_text("", encoding="utf-8")
+        run = self.run_studio("blend", "s.py", "--", "--provider", "x", "--yes")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.only_call()["argv"][-4:], ["--", "--provider", "x", "--yes"])
+
+
+class DoctorTests(ScriptCase):
+    def lines(self, run):
+        lines = run.stdout.strip().splitlines()
+        self.assertEqual(len(lines), 4, run.stdout)
+        return dict(zip(("local", "blender", "claude", "antigravity"), lines))
+
+    def test_all_routes_ready(self):
+        self.fake("blender")
+        run = self.run_studio("doctor")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines = self.lines(run)
+        for line in lines.values():
+            self.assertIn("ready", line)
+        self.assertIn("5.2.0", lines["blender"])
+        self.assertIn("credits", lines["antigravity"])
+        argv = sorted((c["prog"], " ".join(c["argv"])) for c in self.calls())
+        self.assertEqual(argv, [("agy", "models"), ("blender", "--version"), ("claude", "auth status --json"),
+                                ("uv", "--version")])
+
+    @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
+    def test_missing_routes_say_what_to_do(self):
+        self.remove("agy")
+        self.remove("claude")
+        run = self.run_studio("doctor")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines = self.lines(run)
+        self.assertIn("5.2", lines["blender"])
+        self.assertIn("install", lines["blender"].lower())
+        self.assertIn("install", lines["claude"].lower())
+        self.assertIn("antigravity.google", lines["antigravity"])
+        self.assertIn("sign in", lines["antigravity"])
+
+    def test_signed_out_routes_say_sign_in(self):
+        for claude in ('{"loggedIn": false, "authMethod": "none"}', '{"loggedIn": true, "authMethod": "api_key"}',
+                       "not json"):
+            lines = self.lines(self.run_studio("doctor", FAKE_CLAUDE=claude, FAKE_AGY="1"))
+            self.assertIn("sign in", lines["claude"], claude)
+            self.assertNotIn("ready", lines["claude"])
+            self.assertIn("open `agy` once to sign in", lines["antigravity"])
+
+    def test_a_token_sign_in_is_ready(self):
+        lines = self.lines(self.run_studio("doctor", FAKE_CLAUDE='{"loggedIn": true, "authMethod": "oauth_token"}'))
+        self.assertIn("ready", lines["claude"])
+
+    def test_an_old_blender_is_asked_for_5_2(self):
+        self.fake("blender")
+        lines = self.lines(self.run_studio("doctor", FAKE_BLENDER="Blender 4.5.1 LTS"))
+        self.assertIn("4.5.1", lines["blender"])
+        self.assertIn("5.2 or newer", lines["blender"])
+        self.assertNotIn("ready", lines["blender"])
+
+    def test_without_uv_it_exits_1(self):
+        self.remove("uv")
+        run = self.run_studio("doctor")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("astral.sh/uv", self.lines(run)["local"])
+
+    def test_a_hanging_check_is_cut_off_and_reported(self):
+        studio = load_studio()
+        out = io.StringIO()
+        saved = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        os.environ.clear()
+        os.environ.update(self.env, FAKE_HANG="agy")
+        start = time.monotonic()
+        with contextlib.redirect_stdout(out):
+            code = studio.doctor(timeout=1)
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual(code, 0)
+        self.assertIn("no answer, try again", out.getvalue().splitlines()[3])
+
+
+class BlendTests(ScriptCase):
+    def setUp(self):
+        super().setUp()
+        (self.tmp / "s.py").write_text("", encoding="utf-8")
+
+    def blender_argv(self, *args):
+        return ["-b", "--factory-startup", "--python-exit-code", "1", "-P", "s.py", "--", *args]
+
+    def test_blender_on_path_runs_the_script_and_passes_the_exit_code(self):
+        self.fake("blender")
+        run = self.run_studio("blend", "s.py", "--", "out.glb", "two words", FAKE_EXIT="3")
+        self.assertEqual(run.returncode, 3)
+        self.assertIn("Blender", run.stderr)
+        call = self.only_call()
+        self.assertEqual(call["prog"], "blender")
+        self.assertEqual(call["argv"], self.blender_argv("out.glb", "two words"))
+
+    def test_blender_bin_comes_first(self):
+        self.fake("blender")
+        other = self.tmp / "other"
+        other.mkdir()
+        chosen = self.fake("Blender", other)
+        run = self.run_studio("blend", "s.py", BLENDER_BIN=str(chosen))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.only_call()["prog"], "Blender")
+        self.assertIn(str(chosen), run.stderr)
+
+    def test_a_blender_bin_that_is_not_there_is_named(self):
+        run = self.run_studio("blend", "s.py", BLENDER_BIN=str(self.tmp / "gone"))
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("BLENDER_BIN", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
+    def test_without_blender_the_bpy_package_runs_it(self):
+        run = self.run_studio("blend", "s.py", "--", "out.glb")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("bpy", run.stderr)
+        call = self.only_call()
+        self.assertEqual(call["prog"], "uv")
+        self.assertEqual(call["argv"], ["run", "--python", "3.13", "--with", "bpy==5.3.1", "s.py", "--", "out.glb"])
+
+    def test_a_missing_script_starts_nothing(self):
+        run = self.run_studio("blend", "gone.py")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("gone.py", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+
+# Runs studio.py with its table of skill sets pointed at a local repository.
+UPSTREAM_RUNNER = """
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("studio_script", sys.argv[1])
+studio = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(studio)
+studio.UPSTREAM.clear()
+studio.UPSTREAM.update(json.loads(sys.argv[2]))
+sys.exit(studio.main(["upstream", *sys.argv[3:]]))
+"""
+
+
+class UpstreamTests(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name).resolve()
+        self.repo = self.tmp / "repo"
+        (self.repo / "skills/blender-image-to-3d").mkdir(parents=True)
+        (self.repo / "skills/blender-image-to-3d/SKILL.md").write_text("pinned\n", encoding="utf-8")
+        self.env = dict(os.environ, HOME=str(self.tmp), XDG_CACHE_HOME=str(self.tmp / "cache"),
+                        GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "one")
+        self.commit = self.git("rev-parse", "HEAD")
+        (self.repo / "skills/blender-image-to-3d/SKILL.md").write_text("newer\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "two")
+        self.folder = self.tmp / "cache/studio/demo" / self.commit
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def start(self, *names, url=None):
+        table = {"demo": [url or self.repo.as_uri(), self.commit]}
+        return subprocess.Popen([sys.executable, "-c", UPSTREAM_RUNNER, str(SCRIPT), json.dumps(table), *names],
+                                env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def upstream(self, *names, url=None):
+        process = self.start(*names, url=url)
+        out, err = process.communicate(timeout=60)
+        return process.returncode, out.strip(), err
+
+    def test_the_folder_holds_the_pinned_commit_and_is_fetched_once(self):
+        code, out, err = self.upstream("demo")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, str(self.folder / "skills"))
+        self.assertEqual((Path(out) / "blender-image-to-3d/SKILL.md").read_text(), "pinned\n")
+        # A second run does not need the repository at all.
+        shutil.rmtree(self.repo)
+        self.assertEqual(self.upstream("demo")[:2], (0, out))
+        self.assertEqual(os.listdir(self.folder.parent), [self.commit])
+
+    def test_a_fetch_that_fails_leaves_nothing_and_the_next_run_starts_again(self):
+        code, out, err = self.upstream("demo", url=(self.tmp / "no-such-repo").as_uri())
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("fatal", err)
+        self.assertEqual(os.listdir(self.folder.parent), [])
+        self.assertEqual(self.upstream("demo")[0], 0)
+
+    def test_two_fetches_agree(self):
+        processes = [self.start("demo"), self.start("demo")]
+        results = [(p.communicate(timeout=60), p.returncode) for p in processes]
+        for (out, err), code in results:
+            self.assertEqual(code, 0, err)
+            self.assertEqual(out.strip(), str(self.folder / "skills"))
+        self.assertEqual(os.listdir(self.folder.parent), [self.commit])
+
+    def test_an_unknown_name_lists_the_known_ones(self):
+        code, _, err = self.upstream("nope")
+        self.assertEqual(code, 2)
+        self.assertIn("demo", err)
+        self.assertFalse((self.tmp / "cache").exists())
+
+
+class PinTests(unittest.TestCase):
+    def test_the_two_skill_sets_are_pinned(self):
+        table = load_studio().UPSTREAM
+        self.assertEqual({name: tuple(pin) for name, pin in table.items()}, {
+            "blender-game-skills": ("https://github.com/majidmanzarpour/blender-game-skills",
+                                    "f5a1a73aad4a75911185df76dcafd60b1a506c6d"),
+            "blender-skills": ("https://github.com/EL4CTEO/blender-skills",
+                               "d26a1324ab74b5e1b952b1f7d5e776231d3aae8e")})
+
+    @unittest.skipUnless(ART.exists(), "standards/art.md is not written yet")
+    def test_every_pin_in_the_script_is_cited_in_the_art_standard(self):
+        section = ART.read_text(encoding="utf-8").split("Upstream", 1)[-1]
+        pins = set(re.findall(r"\b[0-9a-f]{40}\b", SCRIPT.read_text(encoding="utf-8")))
+        self.assertEqual(len(pins), 4)
+        self.assertEqual(pins - set(re.findall(r"\b[0-9a-f]{40}\b", section)), set())
+
+
+# --- GLB fixtures, packed by hand -------------------------------------------------------------
+
+def pack_glb(doc, binary=b""):
+    body = json.dumps(dict({"asset": {"version": "2.0"}}, **doc)).encode()
+    body += b" " * (-len(body) % 4)
+    chunks = struct.pack("<II", len(body), 0x4E4F534A) + body
+    if binary:
+        binary += b"\0" * (-len(binary) % 4)
+        chunks += struct.pack("<II", len(binary), 0x004E4942) + binary
+    return struct.pack("<III", 0x46546C67, 2, 12 + len(chunks)) + chunks
+
+
+def model(*tris, **extra):
+    """One root node and mesh per entry of `tris`, each an indexed triangle list of that many triangles."""
+    doc = {"accessors": [{"count": n * 3} for n in tris],
+           "meshes": [{"primitives": [{"indices": i, "attributes": {"POSITION": i}}]} for i in range(len(tris))],
+           "nodes": [{"name": f"part{i}", "mesh": i} for i in range(len(tris))],
+           "scenes": [{"nodes": list(range(len(tris)))}], "scene": 0}
+    doc.update(extra)
+    return doc
+
+
+def png(width, height):
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", width, height) + b"\x08\x06\0\0\0"
+
+
+def jpeg(width, height):
+    app0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\0" + b"\0" * 9
+    sof = b"\xff\xc2" + struct.pack(">HBHHB", 11, 8, height, width, 1) + b"\x01\x11\0"
+    return b"\xff\xd8" + app0 + sof + b"\xff\xd9"
+
+
+def webp(kind, width, height):
+    if kind == b"VP8X":
+        payload = b"\0\0\0\0" + (width - 1).to_bytes(3, "little") + (height - 1).to_bytes(3, "little")
+    elif kind == b"VP8L":
+        payload = b"\x2f" + struct.pack("<I", (width - 1) | (height - 1) << 14)
+    else:
+        payload = b"\0\0\0\x9d\x01\x2a" + struct.pack("<HH", width, height)
+    chunk = kind + struct.pack("<I", len(payload)) + payload
+    return b"RIFF" + struct.pack("<I", 4 + len(chunk)) + b"WEBP" + chunk
+
+
+def textured(image):
+    """A one-triangle model whose material uses `image`, stored in the binary chunk."""
+    doc = model(1, materials=[{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+                textures=[{"source": 0}], images=[{"bufferView": 0, "mimeType": "image/png"}],
+                bufferViews=[{"buffer": 0, "byteOffset": 0, "byteLength": len(image)}],
+                buffers=[{"byteLength": len(image)}])
+    doc["meshes"][0]["primitives"][0]["material"] = 0
+    return pack_glb(doc, image)
+
+
+class GlbTests(ScriptCase):
+    TOOLS = ()
+
+    def write(self, data, name="a.glb"):
+        (self.tmp / name).write_bytes(data if isinstance(data, bytes) else pack_glb(data))
+        return name
+
+    def glb(self, data, profile="vr", kind="prop"):
+        run = self.run_studio("glb", self.write(data), "--profile", profile, "--kind", kind, "--json")
+        self.assertIn(run.returncode, (0, 1), run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["ok"], run.returncode == 0)
+        return run.returncode, report["files"][0]
+
+    def test_triangles_are_counted_by_mode(self):
+        primitives = [{"indices": 0}, {"mode": 4, "attributes": {"POSITION": 1}}, {"mode": 5, "indices": 2},
+                      {"mode": 6, "indices": 3}, {"mode": 1, "indices": 0}, {"mode": 0, "indices": 0}]
+        doc = model(1, accessors=[{"count": 30}, {"count": 9}, {"count": 7}, {"count": 5}])
+        doc["meshes"] = [{"primitives": primitives}]
+        _, report = self.glb(doc)
+        self.assertEqual(report["triangles"], 10 + 3 + 5 + 3)
+        self.assertEqual(report["draw_calls"], 4)
+
+    def test_instances_count_and_only_the_default_scene(self):
+        doc = model(5, 100)
+        doc["nodes"] = [{"mesh": 0, "children": [1]}, {"mesh": 0}, {"mesh": 1}]
+        doc["scenes"] = [{"nodes": [2]}, {"nodes": [0]}]
+        doc["scene"] = 1
+        self.assertEqual(self.glb(doc)[1]["triangles"], 10)
+        del doc["scene"]
+        self.assertEqual(self.glb(doc)[1]["triangles"], 110)
+
+    def test_gpu_instances_count_too(self):
+        doc = model(5, accessors=[{"count": 15}, {"count": 4}])
+        doc["nodes"][0]["extensions"] = {"EXT_mesh_gpu_instancing": {"attributes": {"TRANSLATION": 1}}}
+        report = self.glb(doc)[1]
+        self.assertEqual((report["triangles"], report["draw_calls"]), (20, 1))
+
+    def test_only_lod0_counts_and_colliders_are_left_out(self):
+        doc = model(1, 2, 4, 8, 16, 32, 64, 128)
+        for node, name in zip(doc["nodes"], ["Sword_LOD0", "Sword_LOD1", "Sword_LOD2", "COL_box", "UCX_sword",
+                                             "sword-colonly", "Guard", "Lod_child"]):
+            node["name"] = name
+        doc["nodes"][1]["children"] = [7]
+        doc["scenes"] = [{"nodes": [0, 1, 2, 3, 4, 5, 6]}]
+        self.assertEqual(self.glb(doc)[1]["triangles"], 1 + 64)
+
+    def test_triangle_limits_at_the_edge_and_past_it(self):
+        for profile, kind, limit in (("vr", "prop", 10000), ("vr", "character", 40000), ("pc", "prop", 50000),
+                                     ("pc", "character", 150000)):
+            with self.subTest(profile=profile, kind=kind):
+                code, report = self.glb(model(limit), profile, kind)
+                self.assertEqual((code, report["failures"]), (0, []))
+                code, report = self.glb(model(limit + 1), profile, kind)
+                self.assertEqual(code, 1)
+                self.assertEqual(len(report["failures"]), 1)
+                self.assertIn("triangles", report["failures"][0])
+
+    def test_material_limits_count_only_used_materials(self):
+        for profile, limit in (("vr", 3), ("pc", 6)):
+            for used in (limit, limit + 1):
+                doc = model(*[1] * used, materials=[{} for _ in range(used + 5)])
+                for index, mesh in enumerate(doc["meshes"]):
+                    mesh["primitives"][0]["material"] = index
+                code, report = self.glb(doc, profile)
+                self.assertEqual(report["materials"], used)
+                self.assertEqual(code, int(used > limit))
+                if code:
+                    self.assertIn("materials", report["failures"][0])
+
+    def test_texture_sizes_are_read_from_png_jpeg_and_webp(self):
+        images = [png(2048, 16), jpeg(16, 2048), webp(b"VP8X", 2048, 4), webp(b"VP8L", 4, 2048),
+                  webp(b"VP8 ", 2048, 2048)]
+        for image in images:
+            code, report = self.glb(textured(image))
+            self.assertEqual((code, report["largest_texture"]), (0, 2048), image[:16])
+
+    def test_a_texture_past_the_limit_fails(self):
+        for profile, limit in (("vr", 2048), ("pc", 4096)):
+            code, report = self.glb(textured(png(limit, limit)), profile)
+            self.assertEqual(code, 0)
+            code, report = self.glb(textured(png(8, limit + 1)), profile)
+            self.assertEqual(code, 1)
+            self.assertIn("texture", report["failures"][0])
+
+    def test_a_texture_that_cannot_be_read_is_unknown_and_passes(self):
+        code, report = self.glb(textured(b"\xabKTX 20\xbb\r\n\x1a\n" + b"\0" * 40))
+        self.assertEqual((code, report["largest_texture"], report["unknown_textures"]), (0, None, 1))
+        run = self.run_studio("glb", "a.glb", "--profile", "vr", "--kind", "prop")
+        self.assertIn("unknown", run.stdout)
+
+    def test_bones_are_distinct_joints_and_clips_are_named_animations(self):
+        doc = model(1, skins=[{"joints": [1, 2, 3]}, {"joints": [3, 4]}],
+                    animations=[{"name": "idle"}, {}, {"name": "walk"}])
+        doc["nodes"] += [{}, {}, {}, {}]
+        report = self.glb(doc)[1]
+        self.assertEqual(report["bones"], 4)
+        self.assertEqual(report["clips"], ["idle", "walk"])
+
+    def test_the_plain_report_names_each_passed_limit(self):
+        doc = model(10001, 1, 1, 1, materials=[{}, {}, {}, {}])
+        for index, mesh in enumerate(doc["meshes"]):
+            mesh["primitives"][0]["material"] = index
+        run = self.run_studio("glb", self.write(doc), "--profile", "vr", "--kind", "prop")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("10,004", run.stdout)
+        failures = [line for line in run.stdout.splitlines() if "over the limit" in line]
+        self.assertEqual(len(failures), 2, run.stdout)
+
+    def test_a_scene_is_summed_with_counts(self):
+        self.write(model(1300), "a.glb")
+        self.write(model(100000), "b.glb")
+        run = self.run_studio("glb", "--scene", "a.glb:199", "b.glb", "--profile", "vr", "--json")
+        report = json.loads(run.stdout)
+        self.assertEqual((run.returncode, report["scene"]), (0, {"triangles": 358700, "draw_calls": 200}), run.stderr)
+        self.write(model(1300000), "c.glb")
+        self.assertEqual(self.run_studio("glb", "--scene", "c.glb", "--profile", "vr").returncode, 0)
+        self.write(model(1300001), "c.glb")
+        run = self.run_studio("glb", "--scene", "c.glb", "--profile", "vr")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("triangles", [l for l in run.stdout.splitlines() if "over the limit" in l][0])
+        run = self.run_studio("glb", "--scene", "a.glb:201", "--profile", "vr", "--json")
+        failures = json.loads(run.stdout)["failures"]
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("draw calls", failures[0])
+
+    def test_a_scene_has_no_material_or_texture_limit(self):
+        self.write(textured(png(8192, 8192)), "a.glb")
+        self.assertEqual(self.run_studio("glb", "--scene", "a.glb", "--profile", "vr").returncode, 0)
+
+    def test_wrong_arguments_exit_2(self):
+        self.write(model(1))
+        for args in (["--scene", "a.glb", "--profile", "pc"], ["a.glb", "--profile", "vr"],
+                     ["--profile", "vr", "--kind", "prop"], ["a.glb", "--kind", "prop"],
+                     ["--scene", "a.glb:0", "--profile", "vr"],
+                     ["a.glb", "--scene", "a.glb", "--profile", "vr", "--kind", "prop"]):
+            self.assertEqual(self.run_studio("glb", *args).returncode, 2, args)
+
+    def test_a_broken_glb_is_refused_by_name(self):
+        good = pack_glb(model(1))
+        bad_index = model(1)
+        bad_index["meshes"][0]["primitives"][0]["indices"] = 9
+        looped = model(1)
+        looped["nodes"][0]["children"] = [0]
+        broken = {"empty": b"", "truncated": good[:-8], "header": good[:10], "text": b"not a model at all",
+                  "json": good[:20] + b"}" + good[21:], "index": pack_glb(bad_index), "loop": pack_glb(looped),
+                  "shape": pack_glb({"nodes": 3}), "version": good[:4] + struct.pack("<I", 1) + good[8:]}
+        for label, data in broken.items():
+            with self.subTest(label):
+                name = self.write(data, f"{label}.glb")
+                for args in ([name, "--kind", "prop"], ["--scene", name]):
+                    run = self.run_studio("glb", *args, "--profile", "vr")
+                    self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+                    self.assertIn(name, run.stderr)
+                    self.assertNotIn("Traceback", run.stderr)
+
+    def test_a_missing_file_is_named(self):
+        run = self.run_studio("glb", "gone.glb", "--profile", "vr", "--kind", "prop")
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("gone.glb", run.stderr)
 
 
 if __name__ == "__main__":
