@@ -1020,7 +1020,7 @@ class SkillTests(unittest.TestCase):
 
     def test_the_director_skill_covers_its_steps(self):
         text = skill_text("director")
-        self.assert_says(text, "docs/art/bible.md", "docs/art/assets.md", "one finished asset of each kind",
+        self.assert_says(text, "docs/art/art-direction.md", "docs/art/assets.md", "one finished asset of each kind",
                          "stop", "`planned`", "`concept`", "`built`", "`checked`", "`approved`", "VR version",
                          "/game-art:model-3d", "/game-art:draw-2d", "/game-art:dcg", "art director", "final approval", "scale", "camera", "budget", "skeleton",
                          "naming", "palette", "defaults", "doctor")
@@ -1036,7 +1036,7 @@ class SkillTests(unittest.TestCase):
         self.assertEqual([row for row in solid if "VR" not in row[3]], [])
 
     def test_the_model_3d_skill_covers_its_steps(self):
-        self.assert_says(skill_text("model-3d"), "concept", "bible", "blender-game-skills", "blender-skills",
+        self.assert_says(skill_text("model-3d"), "concept", "art direction", "blender-game-skills", "blender-skills",
                          "blender-image-to-3d", "blender-character-rigging", "blender-animation",
                          "blender-environment-kits", "blender-game-optimization", "blender-texture-baking",
                          "blender-export-pipelines", "retarget", "kit_check", "make_lods",
@@ -1181,6 +1181,67 @@ class ModelCommandTests(unittest.TestCase):
             if "-vr" not in block:
                 self.assertIn("show_lods.py", block.split("export_delivery.py")[0])
         self.assertIn("lods: 0, 1, 2", skill_text("model-3d"))
+
+
+ART_SECTIONS = ["Style", "Scale", "Camera", "Palette", "Lighting", "Silhouettes", "Materials", "Animation",
+                "Platforms and budgets", "Naming", "Folders"]
+# The word the user does not want, spelled apart so that a search for it over the repository stays empty.
+UNWANTED = "bib" + "le"
+
+
+def art_direction_skeleton():
+    """The markdown block the director skill gives for docs/art/art-direction.md."""
+    after = skill_text("director").split("`docs/art/art-direction.md`:")[1]
+    return re.search(r"(?ms)^```markdown\n(.*?)^```", after).group(1)
+
+
+class ArtDirectionTests(unittest.TestCase):
+    """docs/art/art-direction.md holds the world, DESIGN.md holds the screens; one home per fact."""
+
+    def section(self, title):
+        return " ".join(art_direction_skeleton().split(f"\n## {title}\n")[1].split("\n## ")[0].split())
+
+    def test_no_document_is_called_by_the_unwanted_word(self):
+        named = [rel for rel in tracked_live_files() if UNWANTED in (ROOT / rel).read_text(encoding="utf-8").lower()]
+        named += [str(p.relative_to(ROOT)) for p in (ROOT / "docs/specs/game-art").glob("*.md")
+                  if UNWANTED in p.read_text(encoding="utf-8").lower()]
+        self.assertEqual(named, [])
+
+    def test_the_skeleton_has_the_sections_in_order(self):
+        self.assertEqual(re.findall(r"(?m)^## (.+)$", art_direction_skeleton()), ART_SECTIONS)
+
+    def test_each_section_says_what_to_fill_in(self):
+        wanted = {"Style": ("mood", "references", "realistic", "do", "never"), "Scale": ("1 unit = 1 m",),
+                  "Camera": ("eye height",), "Palette": ("token name", "DESIGN.md", "never copied"),
+                  "Lighting": ("light", "fog", "time of day"), "Silhouettes": ("hero", "enemy", "loot", "afar"),
+                  "Materials": ("metal", "roughness", "wear", "texel density"),
+                  "Animation": ("style", "art/rig/humanoid.blend"), "Platforms and budgets": ("| vr | 10,000 |",),
+                  "Naming": ("SOCKET_<role>",), "Folders": ("ASSETS.md",)}
+        for title, phrases in wanted.items():
+            text = self.section(title).lower()
+            for phrase in phrases:
+                with self.subTest(section=title, phrase=phrase):
+                    self.assertIn(phrase.lower(), text)
+
+    def test_the_standard_states_the_split_once(self):
+        plain = " ".join(ART.read_text(encoding="utf-8").split())
+        for phrase in ("drawn flat on the screen", "in the world and lit", "one home per fact"):
+            with self.subTest(phrase):
+                self.assertEqual(plain.lower().count(phrase), 1)
+        for phrase in ("DESIGN.md", "art-direction.md", "https://github.com/google-labs-code/design.md", "alpha",
+                       "exact in UI", "base colour", "running game"):
+            with self.subTest(phrase):
+                self.assertIn(phrase, plain)
+
+    def test_draw_2d_reads_design_md_for_ui_and_icons_else_the_art_direction(self):
+        step = " ".join(section_of("draw-2d", "## Step 1", "## Step 2").split())
+        self.assertRegex(step, r"UI and icons[^.]*`DESIGN\.md`[^.]*when it exists[^.]*otherwise[^.]*art-direction\.md")
+
+    def test_the_director_knows_design_md_but_does_not_require_or_create_it(self):
+        steps = " ".join(section_of("director", "## Step 1", "## Step 3").split())
+        for phrase in ("DESIGN.md", "not required", "unless the user asks"):
+            with self.subTest(phrase):
+                self.assertIn(phrase, steps)
 
 
 class UpstreamTableTests(unittest.TestCase):
