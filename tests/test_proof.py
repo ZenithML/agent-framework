@@ -567,6 +567,8 @@ class ListTests(ProofTestCase):
         self.assertEqual(rows[0], "| Scenario | Kind | Phase | Bug | File | Commit | Note |")
         self.assertIn("Add an item", r.stdout)
         self.assertIn("Remove an item", r.stdout)
+        self.assertTrue(r.stdout.startswith("2 records for 2 scenarios.\n\n<details>"), r.stdout)
+        self.assertTrue(r.stdout.endswith("|\n\n</details>\n"), r.stdout)
 
     def test_empty_list_prints_no_proof_recorded(self):
         for args in (["list"], ["list", "--md"]):

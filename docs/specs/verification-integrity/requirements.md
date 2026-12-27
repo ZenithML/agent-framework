@@ -105,17 +105,17 @@ gate that would skip is never mistaken for one that passed.
 
   | Gate | RUN when | Otherwise |
   |---|---|---|
-  | test | `commands.test` set | WARN (set `commands.test`); required under every profile |
-  | lint | `commands.lint` set | WARN (set `commands.lint`) |
+  | test | `commands.test` set or found | WARN (set `commands.test`); required under every profile |
+  | lint | `commands.lint` set or a linter found | SKIP: no linter in this repository |
   | design | P is `standard` or `strict` | SKIP: profile fast |
-  | boundaries | `boundaries` non-empty | WARN (set `boundaries`) |
+  | boundaries | `boundaries` non-empty | SKIP: no import rules, optional |
   | mutation | P is `strict`, or `pipeline.mutate` true, and `commands.mutate` set | SKIP when neither P nor `pipeline.mutate` asks for it; WARN (set `commands.mutate`) when asked for but unset; required under strict |
-  | qa | P is not `fast` and `verify.cli` set | SKIP under fast; else WARN (set `verify.cli`): the tester writes its own launch steps |
-  | explore | explore on (see Definitions) and one of `verify.cli`, `devServer.url`, `commands.devHost` set | SKIP when explore is off; else WARN (set `verify.cli`) |
+  | qa | P is not `fast` | SKIP under fast |
+  | explore | explore on (see Definitions) | SKIP when explore is off |
   | proof | P is not `fast`, or explore is on | SKIP: profile fast |
   | review | always | — |
-  | review-second | `review.secondOpinion.command` set and P is `strict` | SKIP when P is not strict; WARN (set `review.secondOpinion.command`) under strict |
-  | risk | `review.sensitivePaths` non-empty | WARN (set `review.sensitivePaths`): every PR is tiered by judgement |
+  | review-second | `review.secondOpinion.command` set and P is `strict` | SKIP: profile, or no second reviewer |
+  | risk | always; the built-in list is used when `review.sensitivePaths` is not set | — |
 
 - **VI-1.3** Given profile `strict` and `test` or `mutation` is WARN, When the script runs, Then it
   prints `FAIL: strict requires <gate>: set <key>` and exits 1. This is an intended change: a
@@ -123,12 +123,12 @@ gate that would skip is never mistaken for one that passed.
 - **VI-1.4** Given profile `fast` or `standard`, When any gate is WARN, Then the script exits 0.
 - **VI-1.5** Given `--md`, Then it prints a Markdown table `| Gate | Status | Note |` with the same
   rows, and the exit code is unchanged.
-- **VI-1.6** Given a missing or invalid config file, or an unknown profile, Then it exits 2 with the
+- **VI-1.6** Given an invalid config file, a missing one named with `--config`, or an unknown profile, Then it exits 2 with the
   reason on stderr.
 - **VI-1.7** Given `--profile` is omitted, Then the profile is `pipeline.profile`, else `standard`.
 - **VI-1.8 (pipeline)** The ship runbook runs `gate-readiness.py` before Stage 1, records it as
-  `readiness`, stops on exit 1 and tells the user, and passes the `--md` table to the publisher
-  for the PR body. `sdd-init` prints the table at its end.
+  `readiness`, stops on exit 1 and tells the user, and tells the user of a WARN. The table does not go
+  into the PR body (amended by `no-setup`). `sdd-init` prints the lines at its end.
 
 ### Story 2: Tests that run
 

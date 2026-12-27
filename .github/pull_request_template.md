@@ -37,7 +37,7 @@
 
 ## Verification
 
-<!-- The readiness table (`gate-readiness.py --md`), then the output of `ledger.py render`. Paste both unchanged; rebuild both on every push. -->
+<!-- The output of `ledger.py render`, unchanged; rebuild it on every push. -->
 
 ## Review notes
 

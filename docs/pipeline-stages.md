@@ -87,7 +87,7 @@ still cheap.
 
 | Stage | Purpose | Who | Leaves behind | Stops for you when |
 |---|---|---|---|---|
-| 0 Readiness | Know up front which checks can really run in this repository | `gate-readiness.py` | A table of gates that run, skip or warn; it goes into the PR | `strict` finds a required gate with nothing behind it (no test or mutation command) |
+| 0 Readiness | Know up front which checks can really run in this repository | `gate-readiness.py` | A list of the gates that run or skip, and a warning only when you must act | `strict` finds a required gate with nothing behind it (no test or mutation command) |
 | 1 Spec | Agree what "done" means before designing anything | Your session, then a `critic` review loop | `requirements.md`: user stories and Given/When/Then acceptance criteria | Always, in interactive runs: you approve the spec or say what to change |
 | 2 Plan | Decide how to build it and how it will be tested | Your session, then a `critic` review loop | `design.md` (architecture, decisions, failure modes, test and QA scenarios) and a local `tasks.md` | The critic keeps asking for changes after the last round |
 | Design gate | A mechanical check that the design is complete | `gate-design.py` | Pass, or one `FAIL:` line per gap | The design still fails after its retries |

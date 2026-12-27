@@ -206,6 +206,43 @@ class RenderTests(RepoCase):
         self.assertEqual((by_stage["review"]["t"], by_stage["review"]["r"]),
                          ("skipped", "no reviewer"))
 
+    def summary(self):
+        """The text a reader sees without opening the folded table."""
+        return self.render().split("<details>")[0].strip().splitlines()[2:]
+
+    def test_summary_says_in_one_line_what_was_checked(self):
+        self.record_ok("readiness", profile="fast")
+        self.record_ok("review", "test", "pre-pr", "lint")
+        self.assertEqual(self.summary(), ["Checked: tests, linter, code review, pre-PR checks."])
+
+    def test_summary_does_not_mention_optional_checks_that_are_off(self):
+        self.record_ok("readiness", profile="fast")
+        self.record_ok("review", "test", "pre-pr")
+        self.record("boundaries", "skipped", None, "--reason", "no rules")
+        self.assertEqual(self.summary(), ["Checked: tests, code review, pre-PR checks."])
+
+    def test_summary_names_failed_missing_and_skipped_required_stages(self):
+        self.record_ok("readiness", profile="standard")
+        self.record("test", "ran", "1")
+        self.record("review", "skipped", None, "--reason", "no reviewer")
+        out = "\n".join(self.summary())
+        self.assertIn("Checked: nothing passed.", out)
+        self.assertIn("- **tests:** failed (exit 1)", out)
+        self.assertIn("- **code review:** skipped, no reviewer", out)
+        self.assertIn("- **design:** missing: no entry recorded", out)
+
+    def test_summary_shows_a_linter_that_could_not_run(self):
+        self.record_ok("readiness", profile="fast")
+        self.record_ok("review", "test", "pre-pr")
+        self.record("lint", "skipped", None, "--reason", "ruff is set up but not installed here")
+        self.assertIn("- **linter:** skipped, ruff is set up but not installed here", self.summary())
+
+    def test_summary_shows_a_stage_that_is_stale(self):
+        self.record_ok("readiness", profile="fast")
+        self.record_ok("review", "test", "pre-pr")
+        self.commit("src/a.py")
+        self.assertTrue(any(line.startswith("- **tests:** stale") for line in self.summary()), self.summary())
+
     def test_dirty_entry_is_marked_in_commit_column(self):
         self.write("scratch.txt")
         self.record("test", "ran", "0")

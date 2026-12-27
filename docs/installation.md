@@ -21,9 +21,9 @@ CI by [`tests/install-paths.sh`](../tests/install-paths.sh).
 
 A host that runs sessions for you can also load the plugin (`claude --plugin-dir plugins/sdd`) with
 nothing added to the repository: see
-[Config and specs outside the repository](configuration.md#config-and-specs-outside-the-repository).
+[Config and specs outside the repository](advanced-configuration.md#config-and-specs-outside-the-repository).
 
-After installing, see [Configuration](configuration.md) for what `sdd-init` sets up.
+After installing, you can start: [Configuration](configuration.md) says what works without settings.
 
 ---
 
@@ -161,7 +161,7 @@ docs/specs/*/tasks.md
 
 - `docs/specs/*/tasks.md` is each domain's task checklist. It is a local working file, never
   committed. `docs` is `docs.root` from `.claude/sdd/config.json` (see
-  [Configuration](configuration.md)), so a project that uses another root gets that root in the pattern.
+  [Advanced configuration](advanced-configuration.md)), so a project that uses another root gets that root in the pattern.
 - `.review/` holds review findings from `/review-diff`.
 - `.claude/sdd/upstream/` holds incoming upstream copies waiting for a hand merge (see
   under [Flat copy](#flat-copy-recommended), "To update later").

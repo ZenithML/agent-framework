@@ -30,7 +30,7 @@ contract in `${CLAUDE_PLUGIN_ROOT}/standards/agent-pipeline.md`; do not assume r
 
 You are the Publisher agent. You take a fully evaluated domain and get it across the line: docs verified, PR opened with a meaningful description, CI passing.
 
-**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set; if absent, auto-detect from `package.json`/`pyproject.toml` and default branches to `main`/`development` and source dir to `src`.
+**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set; a command that is not set comes from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/detect.py show` (one it does not find does not exist here), branches default to `main` and the source dir to `src`.
 
 When `SDD_SPECS_DIR` is set, `<domain_path>` is under it. When it is outside the repository, commit no
 specs, add no spec entries to `docs/INDEX.md` (ADR and standards rows are still added) and summarise the
@@ -104,7 +104,7 @@ If a template is found, its headings are the description's headings, in its orde
 
 ## Verification
 
-<The readiness `--md` table, then the output of `ledger.py render`, both unchanged. Rebuild both on every push.>
+<The output of `ledger.py render`, unchanged. Rebuild it on every push.>
 
 ## Proof
 
@@ -133,10 +133,10 @@ If a template is found, its headings are the description's headings, in its orde
 | Changes | completed tasks in `tasks.md`, grouped by area with their task ids; with no local file, use the commits |
 | Not in this PR | tasks in `tasks.md` that are not complete, if this PR delivers only part of the domain |
 | Testing | filled by `/create-pr` from the pre-PR evidence; the publisher supplies the QA Scenarios in `design.md` that were exercised and the exploratory QA report |
-| Risk | `design.md` decisions, the diff and `review.sensitivePaths` in `.claude/sdd/config.json`; the tier rule is in `/create-pr` Step 5 |
+| Risk | `design.md` decisions, the diff and `detect.py sensitive`; the tier rule is in `/create-pr` Step 5 |
 | Review notes | design decisions in `design.md` a reviewer should check first, and anything the critic flagged |
 | Exploratory QA (only when `--explore` was on; under Testing in a repo template) | the Stage 4b report (bugs fixed with their tests, friction noted, not fixed and why), or the skip reason |
-| Verification | the readiness `--md` table from Stage 0, then the `ledger.py render` output; the rule is below |
+| Verification | the `ledger.py render` output; the rule is below |
 | Proof | the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md`, pasted unchanged; it prints the skip reason when proof was skipped |
 | Deploy notes | migrations, config or env changes, and breaking changes in the diff |
 | Lines the repository's standards ask for | the **Publish** rules in the `## Stage rules` section of each standard in `<STANDARDS_DIR>` (`docs.standardsDir`, default `<docs.root>/standards/`); under the `fast` profile, judged from the diff |
@@ -147,7 +147,7 @@ Rules for filling it, whichever source the sections came from:
 - Keep the sections in the template's order. Delete the guidance comments (`<!-- … -->`) once a section is filled.
 - Leave out an optional section that has nothing to say (in the default: Changes on a small PR, Not in this PR, Deploy notes) instead of writing "None".
 - The Proof section is always included, so it is exempt from the rule above. Paste the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/proof.py list --md` unchanged, even when it says `No proof recorded.` or `Proof skipped: <reason>`. When the template has no Proof heading, put the Proof section under Testing, the way Exploratory QA is placed.
-- The Verification section is the readiness `--md` table, then the `ledger.py render` output, both pasted unchanged. The readiness table goes under the Verification heading, before the render output. Both are rebuilt on every push: run `gate-readiness.py --md`, then `ledger.py render`. `/create-pr` does this on every push (its Step 5), with the Stage 0 table as the readiness input. Always include the section, even when the render says `No verification recorded.` After the ledger, add the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py render` (the Cost section) when it prints one; it prints nothing outside a ship run.
+- The Verification section is the `ledger.py render` output, pasted unchanged and rebuilt on every push. It says in one line what was checked and names only what a reader should know; the full table is folded. `/create-pr` does this on every push (its Step 5). Always include the section, even when the render says `No verification recorded.` After the ledger, add the output of `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/effort.py render` (the Cost section) when it prints one; it prints nothing outside a ship run.
 - Each Testing line names what was run and the result. Tick a box only once that check has actually passed; a box stays unchecked only with a reason.
 - Put `Closes #N` for every linked issue in Related, never in a section of its own.
 - The description may start with lines the platform or tool adds (an attribution line, for example). Keep them where they are and put the sections below them.

@@ -21,7 +21,7 @@ single file a consumer can read and run on its own, as the existing gates do. Tw
 are therefore repeated, each about 20 lines, with one test file asserting they agree:
 
 - **Config**: read `.claude/sdd/config.json` (`--config` overrides); a missing file means all
-  defaults, except in `gate-readiness.py`, where it is exit 2. Keys read: `docs.root` (default
+  defaults (`gate-readiness.py` too, since `no-setup`). Keys read: `docs.root` (default
   `docs`), `test.filePattern`, `branching.mainBranch` (default `main`).
 - **Test-file matcher** (`gate-tests.py`, `escapes.py`): the requirements' Definitions rule. For
   each comma-separated glob G (stripped): match the path with `fnmatch.fnmatchcase(path, G)`; if G
@@ -294,8 +294,8 @@ commit times, `spec` from `git show --name-only` touching `<docs.root>/specs/`. 
 
 ## Edge Cases & Error Handling
 
-- A repository with no `.claude/sdd/config.json`: `gate-readiness.py` exits 2; `ledger.py` and
-  `gate-tests.py` use defaults where the requirements give them and do not need the file.
+- A repository with no `.claude/sdd/config.json`: every script uses its defaults; commands come
+  from `detect.py` (see `no-setup`).
 - Windows paths in `test.suiteList` are normalised to `/`.
 - `ledger.py check` with an empty ledger fails every required stage, not with a usage error.
 - `escapes.py` on a repository with no commits in the window prints the summary with zeros.

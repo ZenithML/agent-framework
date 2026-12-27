@@ -311,7 +311,7 @@ class ProseHooks(unittest.TestCase):
 
     def test_escapes_states_that_it_ignores_the_specs_dir(self):
         docstring = read("scripts/escapes.py").split('"""')[1]
-        docs = (ROOT / "docs/configuration.md").read_text(encoding="utf-8")
+        docs = (ROOT / "docs/advanced-configuration.md").read_text(encoding="utf-8")
         self.assertIn("SDD_SPECS_DIR", docstring)
         self.assertIn("escapes.py", docs.split("## Config and specs outside the repository")[1]
                       .split("\n## ")[0])

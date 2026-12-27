@@ -552,7 +552,7 @@ Otherwise write the template below to that path. The host pre-fills the GitHub a
 
 ## Verification
 
-<!-- The readiness table (`gate-readiness.py --md`), then the output of `ledger.py render`. Paste both unchanged; rebuild both on every push. -->
+<!-- The output of `ledger.py render`, unchanged; rebuild it on every push. -->
 
 ## Review notes
 
@@ -601,12 +601,11 @@ Report the commit hash. Suggest `/sdd:ship <feature>` as the next step.
 
 ## Step 10: Readiness
 
-Print the readiness table for the default profile at the end, so the person sees which gates will run
-and which keys turn the others on:
+Print the readiness for the default profile at the end, so the person sees which gates will run:
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-readiness.py --profile <default>
 ```
 
 `<default>` is `pipeline.profile` from the confirmed config, else `standard`. Show the output as it is.
-Each WARN line names the key to set. Do not change the config to clear a WARN here.
+A WARN line is something the person must act on and names the key; a SKIP line needs nothing. Do not change the config to clear a WARN here.

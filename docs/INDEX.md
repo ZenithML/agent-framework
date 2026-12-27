@@ -9,7 +9,8 @@
 | Reviewing the pipeline's work: what to check at each stage | [`reviewing.md`](reviewing.md) |
 | Installation: flat copy, marketplace, vendored copy | [`installation.md`](installation.md) |
 | Plugins: `sdd`, `render` and `ci-runner`, and every skill | [`plugins.md`](plugins.md) |
-| Configuration: `sdd-init`, `config.json`, placeholders, SessionStart hook | [`configuration.md`](configuration.md) |
+| Configuration: what works without a config, effort levels, sensitive files, the linter | [`configuration.md`](configuration.md) |
+| Advanced configuration: every other setting, `sdd-init`, CI ledger check, hosts | [`advanced-configuration.md`](advanced-configuration.md) |
 | Branching topologies | [`branching.md`](branching.md) |
 
 ## Standards
@@ -40,6 +41,7 @@
 | bench-mine: mine merged PRs into candidate tasks, review sheet, curate (bench 0.3.0) | [requirements.md](specs/bench-mine/requirements.md), [design.md](specs/bench-mine/design.md) | Approved |
 | run-effort: one effort setting for ship, enforced fix-round and time limits, cost on the PR (0.30.0) | [`requirements.md`](specs/run-effort/requirements.md), [`design.md`](specs/run-effort/design.md) | Approved |
 | harness-review: findings per gate in each ship run, numbers per gate over merged PRs, a skill that proposes what to fix, keep, scale or cut (0.31.0, bench 0.4.0) | [`requirements.md`](specs/harness-review/requirements.md), [`design.md`](specs/harness-review/design.md) | Approved |
+| no-setup: commands and linter found by a script, built-in sensitive files, short pull request text (0.34.0) | [`requirements.md`](specs/no-setup/requirements.md), [`design.md`](specs/no-setup/design.md) | Approved |
 
 ## Research
 

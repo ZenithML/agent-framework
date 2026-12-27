@@ -95,7 +95,7 @@ Each stage writes its result to `.review/ledger.json` with the commit it ran on 
 record`). The PR body carries the ledger as a Verification section, and CI re-checks it against
 the pull request's head commit with `ledger.py check`. CI fails when a required stage is missing,
 failed or stale. The CI step and the keys these scripts read are in
-[Configuration](configuration.md#verification-integrity).
+[Advanced configuration](advanced-configuration.md#verification-integrity).
 
 ### Test-first, and in `strict` adversarially so
 

@@ -21,7 +21,7 @@ and stop, take that handoff as the stage's result and go on with this runbook. T
 critic loop spawns the critic straight from this session. Stages that need independence (critic,
 tester, qa-engineer) and the per-task executor are always separate agents.
 
-**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set; if absent, auto-detect from `package.json`/`pyproject.toml` and default branches to `main`/`development` and source dir to `src`. Read `$SDD_CONFIG` and `$SDD_SPECS_DIR` once, at the start, and pass the resolved paths to every agent you spawn ([doc-structure.md](doc-structure.md), *Config and specs outside the repository*).
+**Configuration:** resolve `<TEST_CMD>`, `<LINT_CMD>`, `<BUILD_CMD>`, `<DEV_CMD>`, `<DEV_HOST_CMD>`, `<INSTALL_CMD>`, `<DEV_BRANCH>`, `<MAIN_BRANCH>`, `<SOURCE_DIR>`, and `<feature-branch>` from `.claude/sdd/config.json` at the repo root, replaced by `$SDD_CONFIG` when set; a command that is not set comes from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/detect.py show` (one it does not find does not exist here), branches default to `main` and the source dir to `src`. Read `$SDD_CONFIG` and `$SDD_SPECS_DIR` once, at the start, and pass the resolved paths to every agent you spawn ([doc-structure.md](doc-structure.md), *Config and specs outside the repository*).
 
 **Working directory:** the calling session's checkout.
 
@@ -155,7 +155,8 @@ Under `strict` critique and QA are always per task and the second opinion is on,
   config wins over the pick.
 
 In both cases pass `--paths` with the files you expect to change; a look at the code is enough, it does not
-have to be complete. A file that matches `review.sensitivePaths` raises a level that no flag set to `thorough`.
+have to be complete. A sensitive file (`review.sensitivePaths`, else the built-in list of `detect.py`) raises a level that no flag set
+to `thorough`.
 Show the user every `NOTE:` line the script prints.
 
 Show the user the `[Ship] Effort:` line it prints; they can answer with another level
@@ -260,9 +261,8 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py record --stage readiness --statu
 Exit 0 goes on. On exit 1, strict refuses a required gate that is inert (`test` or `mutation`): stop
 and tell the user which key to set (the `FAIL:` line names it). Record it as ran with exit 1 first, so
 the ledger cannot pass. Do not start Stage 1. Exit 2 is a setup problem (unreadable config, unknown
-profile): stop and escalate, and record `--status failed --exit 2 --reason "<message>"`. Keep the
-`--md` table (`gate-readiness.py --profile <profile> --md`) for the publisher: it goes under the
-Verification heading of the PR description (Stage 5).
+profile): stop and escalate, and record `--status failed --exit 2 --reason "<message>"`. The output
+is for this session: a WARN is something to tell the user now, a SKIP needs nothing. It does not go into the PR.
 
 ---
 
@@ -389,7 +389,7 @@ the Ledger section).
 
 Then, when `test.suiteList` is set, run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py listed` and
 record it with `ledger.py record --stage tests-listed --status ran --exit <code>`; exit 1 goes back to
-the executor too. When it is not set, record nothing: the readiness table already says so.
+the executor too. When it is not set, record nothing.
 
 **Readonly gate (`standard` and `strict`).** It stops the code from being made green by weakening a
 committed test. Before each task record `START=$(git rev-parse HEAD)`. The task's **tests commit** is the
@@ -718,9 +718,11 @@ touch a sensitive file, and a raise adds stages to run first (see **After a rais
 other stage is recorded again at HEAD:
 
 1. `readiness`: run `gate-readiness.py --profile <profile>` and record it.
-2. `design`, `boundaries`, `mutation`, `proof` and `lint`: where the stage ran earlier in this run, run its
+2. `lint`: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py lint`, which finds the linter and records the
+   result itself. Exit 1 is a failing check: back to the executor.
+   `design`, `boundaries`, `mutation` and `proof`: where the stage ran earlier in this run, run its
    command again at HEAD (`gate-design.py`, `gate-boundaries.py`, `<MUTATE_CMD>` on the changed files,
-   `proof.py check`, `<LINT_CMD>`) and record the result. Where a skip was recorded, record it again with
+   `proof.py check`) and record the result. Where a skip was recorded, record it again with
    the same reason.
 3. `tests-listed` and `tests-readonly` (standard, strict): run `gate-tests.py listed`, and run
    `gate-tests.py readonly --tests-commit C1 --tests-commit C2 ... --all-tests` with the first task's `START`
@@ -746,7 +748,6 @@ Follow `${CLAUDE_PLUGIN_ROOT}/agents/publisher.md` yourself with the inputs belo
   domain-doc steps and draft the description from the change description and the commits
 - When explore was on: the Stage 4b report, or its `Exploratory QA skipped: <reason>` line,
   for an "Exploratory QA" section of the PR description
-- The Stage 0 readiness `--md` table, for the Verification section (create-pr renders the ledger and the cost there)
 - The Stage 4c summary and non-blocking findings, for the "Review notes" section
 - create-pr reuses the Stage 4c findings (the `/prepare-docs` checkpoint commit only touches documentation) and runs the checks once at the final HEAD (its Step 2)
 
@@ -779,7 +780,7 @@ executor itself.
 Each gate and stage writes one entry to `.review/ledger.json` with `ledger.py record`: ran (with its exit
 code) or skipped (with a reason). An optional check that is off, because its setting is missing or the profile
 or effort does not run it, gets no entry: `lint`, `boundaries`, `tests-listed`, `mutation` (except under
-`strict`) and `review-second`. The readiness table in the PR already shows it. A stage the profile requires is
+`strict`) and `review-second`. A stage the profile requires is
 always recorded. Record a result after the
 commit it attests, never on a dirty tree. The step that runs a gate records it:
 
@@ -800,7 +801,7 @@ commit it attests, never on a dirty tree. The step that runs a gate records it:
 | Known-failures check | `ledger.py record --stage known-failures` |
 | `<TEST_CMD>` runs | `ledger.py record --stage test` |
 | Ledger refresh | the stages it lists, again at the final HEAD |
-| `create-pr` Step 2 | `ledger.py record --stage review`, `ledger.py record --stage test`, `ledger.py record --stage lint`, `ledger.py record --stage pre-pr` |
+| `create-pr` Step 2 | `ledger.py record --stage review`, `ledger.py record --stage test`, `evidence.py lint` (records `lint`), `ledger.py record --stage pre-pr` |
 
 **Verdicts.** The critic and the tester record what they decided. A PASS (or an exit 0 gate) is
 `--status ran --exit 0`. A REVISE or FAIL that is still there after the retry budget, or an escalation,
