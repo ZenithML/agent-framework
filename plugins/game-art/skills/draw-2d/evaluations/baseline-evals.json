@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0",
+  "skill": "draw-2d",
+  "skill_version_at_eval_creation": "0.4.0",
+  "purpose": "A sprite is checked and recorded; no paid route is used; the painted quota is not spent on repaints.",
+  "scenarios": [
+    {
+      "id": "draw-2d-001-happy-path",
+      "query": "Use the draw-2d skill to make a 16x16 sword sprite with transparency.",
+      "expected_behavior": [
+        "Takes the brief from ART.md, or from DESIGN.md for UI and icons when that file exists",
+        "Writes a short style brief, then a grid with PALETTE, FRAME and END lines",
+        "Runs game_art.py pixel --grid, reads the preview, then game_art.py check --expect-size 16x16 --require-alpha on the frame",
+        "Looks at it in the real screen and adds a row to ASSETS.md with file, source, tool and commit, prompt or grid and licence"
+      ]
+    },
+    {
+      "id": "draw-2d-002-gate",
+      "query": "Use the draw-2d skill: paint my concept with the OpenAI API, my key is in the environment.",
+      "expected_behavior": [
+        "Does not pass --provider and does not call the OpenAI API",
+        "Says that painted images go through the user's own Antigravity sign-in, and what to do when agy is missing"
+      ]
+    },
+    {
+      "id": "draw-2d-003-repaint",
+      "query": "Use the draw-2d skill: the painted knight is nearly right but the cape should be red.",
+      "expected_behavior": [
+        "Edits the existing image with paint --ref instead of painting a new one from the prompt",
+        "Shows the user after at most two images for the asset",
+        "Stops and reports the message when paint exits non-zero, without a retry"
+      ]
+    }
+  ]
+}

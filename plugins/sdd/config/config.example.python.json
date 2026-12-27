@@ -7,8 +7,7 @@
     "lint": "ruff check .",
     "build": "python -m build",
     "dev": "uvicorn app.main:app --reload",
-    "devHost": "uvicorn app.main:app --host 0.0.0.0 --reload",
-    "shoot": "python -m app.shoot"
+    "devHost": "uvicorn app.main:app --host 0.0.0.0 --reload"
   },
   "source": { "dir": "src" },
   "test": {

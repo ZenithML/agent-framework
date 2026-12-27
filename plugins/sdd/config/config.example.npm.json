@@ -7,8 +7,7 @@
     "lint": "npm run lint",
     "build": "npm run build",
     "dev": "npm run dev",
-    "devHost": "npm run dev -- --host",
-    "shoot": "npm run shoot"
+    "devHost": "npm run dev -- --host"
   },
   "source": { "dir": "src" },
   "test": {

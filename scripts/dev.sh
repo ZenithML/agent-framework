@@ -8,7 +8,9 @@
 # Skills keep their namespace (/sdd:ship, /sdd:create-pr).
 #
 # Usage:
-#   scripts/dev.sh [--with-render] [--with-ci-runner] [claude args...]
+#   scripts/dev.sh [--with-game-art] [--with-ci-runner] [claude args...]
+#
+# --with-render is the former name of --with-game-art and still works.
 
 set -euo pipefail
 
@@ -18,7 +20,7 @@ command -v claude >/dev/null 2>&1 || { echo "dev.sh requires the claude CLI on P
 DIRS=(--plugin-dir "$ROOT/plugins/sdd")
 while [[ "${1:-}" == --with-* ]]; do
   case "$1" in
-    --with-render) DIRS+=(--plugin-dir "$ROOT/plugins/render") ;;
+    --with-game-art|--with-render) DIRS+=(--plugin-dir "$ROOT/plugins/game-art") ;;
     --with-ci-runner) DIRS+=(--plugin-dir "$ROOT/plugins/ci-runner") ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac

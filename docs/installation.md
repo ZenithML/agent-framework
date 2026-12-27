@@ -15,7 +15,7 @@ CI by [`tests/install-paths.sh`](../tests/install-paths.sh).
 
 > **Command names differ by method.** Flat copy installs the skills **without** the `sdd:`
 > namespace but with an `sdd-` prefix, so you invoke them as `/sdd-ship`, `/sdd-spec`, `/sdd-init`
-> (render skills get `render-`: `/render-frames`). The marketplace and vendored
+> (game-art skills get `game-art-`: `/game-art-frames`). The marketplace and vendored
 > methods install them as a **plugin**, which keeps the namespace: `/sdd:ship`, `/sdd:spec`,
 > `/sdd:sdd-init`. (The `sdd-init` name avoids clashing with Claude Code's built-in `/init`.)
 
@@ -42,7 +42,8 @@ cd agent-framework
 ```
 
 **Step 2: install it into your project.** Point the script at your project's root (add
-`--dry-run` first if you want to preview, and `--with-render` to include the render plugin):
+`--dry-run` first if you want to preview, and `--with-game-art` to include the game-art plugin;
+`--with-render` still works, it is the plugin's former name):
 
 ```bash
 ./scripts/install-skills.sh /path/to/your-project
@@ -78,7 +79,11 @@ start the pipeline.
 
 **To update later:** `git pull` in your harness checkout, re-run
 `./scripts/install-skills.sh /path/to/your-project`, and commit. The re-run updates harness
-files you have not edited and deletes unedited files a newer version no longer ships. Files you **have**
+files you have not edited and deletes unedited files a newer version no longer ships. The game-art
+skills (`--with-game-art`, formerly `--with-render`) are installed only when you pass that flag. A
+re-run without it removes the unedited game-art and `render-*` skills and keeps the ones you edited,
+so pass the flag on every run that should keep them. Only a run with the flag moves an old `render-*`
+skill to its `game-art-*` name. Files you **have**
 edited since the last install are kept. If upstream changed one of those too, the new upstream copy
 is written to `.claude/sdd/upstream/<path>` for you to merge by hand (don't commit that directory),
 or pass `--overwrite-local` to take the upstream version. Unresolved incoming copies survive
@@ -99,12 +104,12 @@ or remove, an out-of-date short-lived files block, the local edits it would keep
 MCP drift when `.codex/config.toml` exists. It exits `0` when a re-run would change nothing, `3`
 when an update is available or a merge is pending, and `2` when the project has no harness
 install, so a scheduled CI job in the consumer
-repository can flag drift. An install with the render plugin is detected automatically.
+repository can flag drift. An install with the game-art plugin is detected automatically.
 
 ### Upgrading from before 0.20
 
 Flat installs before 0.20 used unprefixed skill names (`/ship`). From 0.20 every skill carries its
-plugin prefix (`/sdd-ship`, `render-frames`). Re-running the installer over a project with a
+plugin prefix (`/sdd-ship`, `game-art-frames`). Re-running the installer over a project with a
 `.harness-manifest` moves the old `.claude/skills/<skill>/` directories to the prefixed names
 automatically (keeping local edits, and setting `name:` in an edited `SKILL.md`), and prints
 `Renamed skills/<skill>/ -> skills/<flat>/` for each. Without a manifest, or when an old directory
@@ -299,12 +304,12 @@ not exist), then commit it so every teammate and CI session inherits the plugin:
   },
   "enabledPlugins": {
     "sdd@sdd-harness": true,
-    "render@sdd-harness": true
+    "game-art@sdd-harness": true
   }
 }
 ```
 
-Omit the `render` line for projects with no visual output. Add `"ci-runner@sdd-harness": true`
+Omit the `game-art` line for projects with no visual output. Add `"ci-runner@sdd-harness": true`
 for the `/ci-runner:setup` skill; the `ci-runner` command itself is installed with
 `plugins/ci-runner/install.sh` from a checkout (see its [README](../plugins/ci-runner/README.md)).
 

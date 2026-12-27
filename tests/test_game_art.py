@@ -1,0 +1,1650 @@
+"""Guard the rename of the render plugin to game-art (docs/specs/game-art, Architecture 1, 4 and 5).
+
+(a) The marketplace lists game-art, maps the old name, and the plugin manifest agrees with its listing.
+(b) No live document, skill, standard or script names the old invocation `/render:` or the old
+    path `plugins/render/`. A line that names the former name (it says "former" or "renames") is allowed.
+(c) The sdd config holds no art settings (`render`, `commands.shoot`), and no game-art file reads the sdd
+    config or tells the sdd skills what to do.
+(d) scripts/dev.sh takes both the new flag and the alias.
+
+The installer's migration of an installed render plugin is in tests/install-paths.sh.
+
+(e) The director script, game_art.py (Architecture 2, the failure matrix and the test scenarios). Its
+    upstream tools are fakes on a temporary PATH that record their arguments and environment; a local
+    git repository stands in for the pinned skill sets. No test needs the network.
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MARKETPLACE = ROOT / ".claude-plugin/marketplace.json"
+GAME_ART = ROOT / "plugins/game-art"
+SDD = ROOT / "plugins/sdd"
+SCHEMA = SDD / "config/config.schema.json"
+
+OLD_INVOCATION = re.compile(r"/(?:render|studio):[a-z<]")
+OLD_PATH = re.compile(r"plugins/(?:render|studio)/")
+FORMER = re.compile(r"former|formerly|renames", re.IGNORECASE)
+LIVE_DIRS = {"docs", "plugins", "scripts", ".claude-plugin", ".github"}
+LIVE_FILES = {"README.md", "CONTRIBUTING.md"}
+LIVE_SUFFIXES = (".md", ".sh", ".py", ".json", ".yml", ".yaml", ".toml")
+NOT_LIVE = ("docs/specs/", "docs/research/")
+
+
+def version_tuple(text):
+    return tuple(int(part) for part in text.split("."))
+
+
+def tracked_live_files():
+    """Tracked text files a consumer or a contributor reads as current guidance."""
+    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True,
+                            text=True, check=True).stdout.splitlines()
+    for rel in listed:
+        if rel.startswith(NOT_LIVE) or not rel.endswith(LIVE_SUFFIXES):
+            continue
+        if rel in LIVE_FILES or rel.split("/")[0] in LIVE_DIRS:
+            yield rel
+
+
+class MarketplaceTests(unittest.TestCase):
+    def setUp(self):
+        self.market = json.loads(MARKETPLACE.read_text(encoding="utf-8"))
+        self.entries = {p["name"]: p for p in self.market["plugins"]}
+
+    def test_renames_map_render_to_game_art(self):
+        self.assertEqual(self.market.get("renames", {}).get("render"), "game-art")
+
+    def test_game_art_is_listed_and_render_is_not(self):
+        self.assertIn("game-art", self.entries)
+        self.assertEqual(self.entries["game-art"]["source"], "./plugins/game-art")
+        self.assertNotIn("render", self.entries)
+
+    def test_game_art_manifest_agrees_with_its_listing(self):
+        manifest = json.loads((GAME_ART / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "game-art")
+        self.assertEqual(manifest["version"], "0.4.0")
+        self.assertEqual(self.entries["game-art"]["version"], manifest["version"])
+
+    def test_sdd_is_0_36_0_everywhere(self):
+        sdd = json.loads((SDD / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(version_tuple(sdd["version"]), (0, 36, 0))
+        self.assertEqual(self.market["version"], sdd["version"])
+        self.assertEqual(self.entries["sdd"]["version"], sdd["version"])
+
+
+class NoOldNameTests(unittest.TestCase):
+    def test_no_live_file_names_the_old_invocation_or_path(self):
+        hits = []
+        for rel in tracked_live_files():
+            text = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+            for number, line in enumerate(text.splitlines(), 1):
+                if (OLD_INVOCATION.search(line) or OLD_PATH.search(line)) and not FORMER.search(line):
+                    hits.append(f"{rel}:{number}: {line.strip()[:120]}")
+        self.assertEqual(hits, [], "\n".join(hits[:20]))
+
+    def test_game_art_skills_are_invoked_under_game_art(self):
+        names = sorted(p.parent.name for p in (GAME_ART / "skills").glob("*/SKILL.md"))
+        self.assertEqual(names, ["dcg", "director", "draw-2d", "frames", "game-art-init", "model-3d", "trap", "tune"])
+        init = (GAME_ART / "skills/game-art-init/SKILL.md").read_text(encoding="utf-8")
+        self.assertRegex(init, r"(?m)^name: game-art-init$")
+        self.assertIn("/game-art:frames", (GAME_ART / "skills/frames/SKILL.md").read_text(encoding="utf-8"))
+
+
+class ConfigKeyTests(unittest.TestCase):
+    def setUp(self):
+        self.schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+
+    def test_the_sdd_config_has_no_art_settings(self):
+        self.assertNotIn("render", self.schema["properties"])
+        self.assertNotIn("shoot", self.schema["properties"]["commands"]["properties"])
+        for path in sorted(SCHEMA.parent.glob("config.example*.json")):
+            config = json.loads(path.read_text(encoding="utf-8"))
+            self.assertNotIn("render", config, path.name)
+            self.assertNotIn("shoot", config.get("commands", {}), path.name)
+
+    def test_game_art_does_not_read_the_sdd_config_or_name_its_skills(self):
+        for path in sorted(GAME_ART.rglob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn(".claude/sdd", text, path)
+            self.assertNotIn("/sdd:", text, path)
+
+    def test_screenshot_settings_live_in_the_look_standard(self):
+        for skill in ("frames", "game-art-init"):
+            text = (GAME_ART / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("docs/standards/art-direction/design.md", text)
+            self.assertIn("## Screenshots", text)
+
+
+class DevScriptTests(unittest.TestCase):
+    def test_dev_takes_the_game_art_flag_and_the_old_alias(self):
+        with tempfile.TemporaryDirectory() as fake_dir:
+            fake = Path(fake_dir) / "claude"
+            fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=f"{fake_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+            for flag in ("--with-game-art", "--with-render"):
+                run = subprocess.run(["bash", str(ROOT / "scripts/dev.sh"), flag], env=env,
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn(f"{ROOT}/plugins/game-art", run.stdout.splitlines(), flag)
+
+
+SCRIPT = GAME_ART / "skills/director/scripts/game_art.py"
+ART = GAME_ART / "standards/art.md"
+MAC_BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
+BASE = ("https://raw.githubusercontent.com/gamedev-skills/awesome-gamedev-agent-skills/"
+        "2edd54a2af7234030770e862b155057df79988be/skills/disciplines/create-game-assets/scripts")
+SPRITE = ["--from", "git+https://github.com/aldegad/sprite-gen@927b393b3a105346d21c9feff90345974e3d4d62",
+          "sprite-gen"]
+
+# One program plays every upstream tool: it records the call and answers as the FAKE_* variables say.
+FAKE = """
+import json, os, sys, time
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps({"prog": name, "argv": args, "env": dict(os.environ)}) + "\\n")
+if os.environ.get("FAKE_HANG") == name:
+    time.sleep(30)
+if name == "claude":
+    print(os.environ.get("FAKE_CLAUDE", '{"loggedIn": true, "authMethod": "claude.ai"}'))
+elif args == ["--version"]:
+    print(os.environ.get("FAKE_BLENDER", "Blender 5.2.0") if name.lower() == "blender" else name + " 0.9.0")
+elif name == "agy":
+    sys.exit(int(os.environ.get("FAKE_AGY", "0")))
+code = int(os.environ.get("FAKE_EXIT", "0"))
+if code:
+    print(name + ": upstream says no", file=sys.stderr)
+sys.exit(code)
+"""
+
+
+def load_game_art():
+    spec = importlib.util.spec_from_file_location("game_art_script", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ScriptCase(unittest.TestCase):
+    """A temporary folder with a PATH that holds only the fakes a test asks for."""
+
+    TOOLS = ("uvx", "uv", "agy", "claude")
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name).resolve()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.log = self.tmp / "calls.jsonl"
+        self.env = {"PATH": str(self.bin), "HOME": str(self.tmp), "FAKE_LOG": str(self.log),
+                    "XDG_CACHE_HOME": str(self.tmp / "cache")}
+        for tool in self.TOOLS:
+            self.fake(tool)
+
+    def fake(self, name, folder=None):
+        path = (folder or self.bin) / name
+        path.write_text(f"#!{sys.executable}\n{FAKE}", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def remove(self, name):
+        (self.bin / name).unlink()
+
+    def run_game_art(self, *args, **env):
+        return subprocess.run([sys.executable, str(SCRIPT), *args], env=dict(self.env, **env),
+                              cwd=str(self.tmp), capture_output=True, text=True, timeout=60,
+                              stdin=subprocess.DEVNULL)
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def only_call(self):
+        calls = self.calls()
+        self.assertEqual(len(calls), 1, calls)
+        return calls[0]
+
+    def assert_refused(self, run, option):
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn(option, run.stderr)
+        self.assertEqual(self.calls(), [])
+
+
+class PassThroughTests(ScriptCase):
+    def test_pixel_grid_goes_to_the_pinned_sprite_gen(self):
+        run = self.run_game_art("pixel", "--grid", "p.txt", "--out-dir", "out")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        call = self.only_call()
+        self.assertEqual(call["prog"], "uvx")
+        self.assertEqual(call["argv"], SPRITE + ["pixel-draw", "--grid", "p.txt", "--out-dir", "out"])
+
+    def test_pixel_subject_passes_through(self):
+        run = self.run_game_art("pixel", "--subject", "a red potion", "--size", "16", "--out-dir", "out")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        calls = self.calls()
+        self.assertEqual([(c["prog"], c["argv"]) for c in calls], [
+            ("claude", ["auth", "status", "--json"]),
+            ("uvx", SPRITE + ["pixel-draw", "--subject", "a red potion", "--size", "16", "--out-dir", "out"])])
+
+    def test_pixel_subject_takes_a_token_sign_in(self):
+        run = self.run_game_art("pixel", "--subject", "x", "--out-dir", "o",
+                              FAKE_CLAUDE='{"loggedIn": true, "authMethod": "oauth_token"}')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([c["prog"] for c in self.calls()], ["claude", "uvx"])
+
+    def test_pixel_subject_starts_nothing_without_a_subscription_sign_in(self):
+        for answer in ('{"loggedIn": false, "authMethod": "none"}', '{"loggedIn": true, "authMethod": "console"}',
+                       '{"loggedIn": true, "authMethod": "api_key_helper"}', "not json"):
+            with self.subTest(answer):
+                self.log.unlink() if self.log.exists() else None
+                run = self.run_game_art("pixel", "--subject", "x", "--out-dir", "o", FAKE_CLAUDE=answer,
+                                      ANTHROPIC_API_KEY="secret")
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertIn("subscription", run.stderr)
+                self.assertIn("--grid", run.stderr)
+                call = self.only_call()
+                self.assertEqual(call["prog"], "claude")
+                self.assertNotIn("ANTHROPIC_API_KEY", call["env"])
+
+    def test_pixel_subject_without_claude_starts_nothing(self):
+        self.remove("claude")
+        run = self.run_game_art("pixel", "--subject", "x", "--out-dir", "o")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("--grid", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_pixel_subject_dry_run_starts_nothing(self):
+        run = self.run_game_art("--dry-run", "pixel", "--subject", "x", "--out-dir", "o")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("pixel-draw", run.stdout)
+        self.assertEqual(self.calls(), [])
+
+    def test_pixel_needs_exactly_one_of_grid_and_subject(self):
+        for args in (["--out-dir", "out"], ["--grid", "p.txt", "--subject", "x", "--out-dir", "out"],
+                     ["--grid=p.txt", "--subject=x", "--out-dir", "out"]):
+            run = self.run_game_art("pixel", *args)
+            self.assertEqual(run.returncode, 2, args)
+            self.assertIn("--grid", run.stderr)
+            self.assertIn("--subject", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_paint_names_antigravity_and_writes_the_report_beside_the_output(self):
+        run = self.run_game_art("paint", "--prompt", "a sword", "--out", "art/sword.png", "--transparent")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        call = self.only_call()
+        self.assertEqual(call["prog"], "uvx")
+        self.assertEqual(call["argv"], SPRITE + [
+            "gen", "--provider", "antigravity", "--report", "art/sword.report.json",
+            "--prompt", "a sword", "--out", "art/sword.png", "--transparent"])
+
+    def test_paint_takes_the_output_in_the_equals_form(self):
+        self.run_game_art("paint", "--prompt=a sword", "--out=sword.png")
+        self.assertIn("sword.report.json", self.only_call()["argv"])
+
+    def test_paint_without_out_exits_2(self):
+        run = self.run_game_art("paint", "--prompt", "a sword")
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("--out", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_paint_without_agy_says_how_to_get_it_and_starts_nothing(self):
+        self.remove("agy")
+        run = self.run_game_art("paint", "--prompt", "a sword", "--out", "a.png")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("antigravity.google", run.stderr)
+        self.assertIn("sign in", run.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.tmp / "a.png").exists())
+
+    def test_prompts_pass_unchanged(self):
+        prompt = "a \"red\" knight's sword\n$(touch owned) ; `id` | cat"
+        self.run_game_art("paint", "--prompt", prompt, "--out", "a.png")
+        argv = self.only_call()["argv"]
+        self.assertEqual(argv[argv.index("--prompt") + 1], prompt)
+        self.assertFalse((self.tmp / "owned").exists())
+
+    def test_a_value_with_a_leading_dash_is_joined_to_its_option(self):
+        for prompt in ("-glowing", "--yes", "--provider=openai"):
+            self.log.unlink() if self.log.exists() else None
+            run = self.run_game_art("paint", "--prompt", prompt, "--out", "a.png")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn(f"--prompt={prompt}", self.only_call()["argv"])
+
+    def test_edit_runs_each_local_verb(self):
+        for verb in ("cutout", "slice-sheet", "recolor", "recolor-palette", "background-tile", "shadow"):
+            self.log.unlink() if self.log.exists() else None
+            run = self.run_game_art("edit", verb, "in.png", "--out", "out.png")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(self.only_call()["argv"], SPRITE + [verb, "in.png", "--out", "out.png"])
+
+    def test_edit_refuses_a_verb_that_generates_or_is_unknown(self):
+        for args in (["gen"], ["pixel-draw"], ["video"], ["nonsense"], []):
+            run = self.run_game_art("edit", *args)
+            self.assertEqual(run.returncode, 2, args)
+            self.assertIn("cutout", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_check_and_sheet_run_the_pinned_scripts(self):
+        check = ["a.png", "b.png", "--expect-size", "16x16", "--require-alpha", "--max-colors", "8", "--json"]
+        self.assertEqual(self.run_game_art("check", *check).returncode, 0)
+        self.assertEqual(self.only_call()["prog"], "uv")
+        self.assertEqual(self.only_call()["argv"], ["run", f"{BASE}/asset_report.py", *check])
+        self.log.unlink()
+        sheet = ["a.png", "b.png", "--out", "sheet.png"]
+        self.assertEqual(self.run_game_art("sheet", *sheet).returncode, 0)
+        self.assertEqual(self.only_call()["argv"], ["run", f"{BASE}/build_preview_sheet.py", *sheet])
+
+    def test_an_upstream_failure_is_passed_on_after_one_call(self):
+        for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["paint", "--prompt", "x", "--out", "a.png"],
+                     ["edit", "cutout", "a.png"], ["check", "a.png"], ["sheet", "a.png", "--out", "s.png"]):
+            self.log.unlink() if self.log.exists() else None
+            run = self.run_game_art(*args, FAKE_EXIT="7")
+            self.assertEqual(run.returncode, 7, args)
+            self.assertIn("upstream says no", run.stderr)
+            self.only_call()
+
+    def test_without_uv_the_commands_say_how_to_get_it(self):
+        self.remove("uv")
+        self.remove("uvx")
+        (self.tmp / "s.py").write_text("", encoding="utf-8")
+        for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["paint", "--prompt", "x", "--out", "a.png"],
+                     ["edit", "cutout", "a.png"], ["check", "a.png"], ["sheet", "a.png", "--out", "s.png"],
+                     ["blend", "s.py"]):
+            if args[0] == "blend" and os.path.exists(MAC_BLENDER):
+                continue
+            run = self.run_game_art(*args)
+            self.assertEqual(run.returncode, 1, args)
+            self.assertIn("astral.sh/uv", run.stderr)
+
+    def test_dry_run_prints_one_shell_line_and_runs_nothing(self):
+        prompt = "two\nwords 'quoted'"
+        run = self.run_game_art("--dry-run", "paint", "--prompt", prompt, "--out", "a.png")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(shlex.split(run.stdout), ["uvx", *SPRITE, "gen", "--provider", "antigravity", "--report",
+                                                   "a.report.json", "--prompt", prompt, "--out", "a.png"])
+        for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["check", "a.png"], ["doctor"],
+                     ["upstream", "blender-skills"]):
+            run = self.run_game_art("--dry-run", *args)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertTrue(run.stdout.strip(), args)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.tmp / "cache").exists())
+
+    def test_help_is_given_for_every_command_and_starts_nothing(self):
+        for command in ("doctor", "pixel", "paint", "edit", "check", "sheet", "glb", "upstream", "blend"):
+            run = self.run_game_art(command, "--help")
+            self.assertEqual(run.returncode, 0, command)
+            self.assertIn(f"game_art.py {command}", run.stdout)
+        self.assertEqual(self.calls(), [])
+
+    def test_no_command_prints_help_and_exits_2(self):
+        run = self.run_game_art()
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("doctor", run.stdout + run.stderr)
+        self.assertEqual(self.run_game_art("nonsense").returncode, 2)
+
+
+class ChildEnvTests(unittest.TestCase):
+    def test_provider_keys_are_cleared_whatever_the_case(self):
+        game_art = load_game_art()
+        cleared = ("REPLICATE_API_TOKEN", "replicate_api_token", "Replicate_Api_Token", "OPENAI_API_KEY",
+                   "openai_api_key", "HF_API_KEY_SECRET", "ANTHROPIC_AUTH_TOKEN", "anthropic_auth_token",
+                   "sprite_gen_provider", "claude_code_use_bedrock", "aws_bearer_token_bedrock", "agy_adc_auth")
+        kept = ("CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN", "UNRELATED", "PATH")
+        environ = {name: "value" for name in cleared + kept}
+        with mock.patch.dict(os.environ, environ, clear=True):
+            env = game_art.child_env()
+        self.assertEqual([name for name in cleared if name in env], [])
+        self.assertEqual(sorted(name for name in kept if name in env), sorted(kept))
+
+
+class NoPaidRouteTests(ScriptCase):
+    SECRETS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "HF_API_KEY_ID",
+               "HF_API_KEY_SECRET", "ANTHROPIC_AUTH_TOKEN", "SPRITE_GEN_PROVIDER", "SPRITE_GEN_LOGINS",
+               "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "AWS_BEARER_TOKEN_BEDROCK", "AGY_ADC_AUTH")
+
+    def test_keys_are_not_passed_to_any_upstream_tool(self):
+        env = {name: "secret" for name in self.SECRETS}
+        env.update(CLAUDE_CODE_OAUTH_TOKEN="login", UNRELATED="kept")
+        self.fake("blender")
+        (self.tmp / "s.py").write_text("", encoding="utf-8")
+        for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["paint", "--prompt", "x", "--out", "a.png"],
+                     ["edit", "cutout", "a.png"], ["check", "a.png"], ["sheet", "a.png", "--out", "s.png"],
+                     ["blend", "s.py"], ["doctor"]):
+            self.assertEqual(self.run_game_art(*args, **env).returncode, 0, args)
+        calls = self.calls()
+        self.assertEqual({c["prog"] for c in calls}, {"uvx", "uv", "agy", "claude", "blender"})
+        for call in calls:
+            self.assertEqual([n for n in self.SECRETS if n in call["env"]], [], call["prog"])
+            self.assertEqual(call["env"].get("CLAUDE_CODE_OAUTH_TOKEN"), "login")
+            self.assertEqual(call["env"].get("UNRELATED"), "kept")
+
+    def test_paid_options_are_refused_in_each_form(self):
+        forms = (["--provider", "openai"], ["--provider=openai"], ["--prov", "openai"], ["--batch"], ["--bat"],
+                 ["--batch-wait", "0"], ["--batch-wait=0"], ["--yes"], ["--ye"], ["--character", "x"],
+                 ["--idempotency-key", "k"], ["--resume"], ["--resum"])
+        commands = (["paint", "--prompt", "x", "--out", "a.png"], ["pixel", "--subject", "x", "--out-dir", "o"],
+                    ["edit", "cutout", "a.png"])
+        for command in commands:
+            for form in forms:
+                with self.subTest(command=command[0], form=form):
+                    self.assert_refused(self.run_game_art(*command, *form), form[0].split("=")[0])
+
+    def test_a_short_prefix_of_only_a_refused_option_is_refused(self):
+        cases = ((["pixel", "--grid", "p.txt", "--out-dir", "o"], "--r"),
+                 (["pixel", "--grid", "p.txt", "--out-dir", "o"], "--y"),
+                 (["paint", "--prompt", "x", "--out", "a.png"], "--y"),
+                 (["edit", "cutout", "a.png"], "--r"), (["edit", "cutout", "a.png"], "--y"))
+        for command, option in cases:
+            with self.subTest(command=command[0], option=option):
+                self.assert_refused(self.run_game_art(*command, option), option)
+                self.assert_refused(self.run_game_art(*command, f"{option}=v"), option)
+
+    def test_a_short_prefix_that_an_allowed_option_shares_is_left_to_upstream(self):
+        run = self.run_game_art("paint", "--prompt", "x", "--out", "a.png", "--r", "ref.png")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("--r", self.only_call()["argv"])
+
+    def test_a_refused_option_is_refused_in_a_dry_run_too(self):
+        self.assert_refused(self.run_game_art("--dry-run", "paint", "--out", "a.png", "--provider", "x"), "--provider")
+
+    def test_a_flag_before_a_paid_option_does_not_hide_it(self):
+        self.assert_refused(self.run_game_art("paint", "--transparent", "--yes", "--out", "a.png"), "--yes")
+
+    def test_a_prefix_of_an_allowed_option_is_left_to_upstream(self):
+        for command, option in (("paint", "--pro"), ("paint", "--ch"), ("paint", "--re"), ("pixel", "--p")):
+            self.log.unlink() if self.log.exists() else None
+            base = ["--out", "a.png"] if command == "paint" else ["--grid", "p.txt", "--out-dir", "o"]
+            run = self.run_game_art(command, *base, option, "v")
+            self.assertEqual(run.returncode, 0, (option, run.stderr))
+            self.assertIn(option, self.only_call()["argv"])
+
+    def test_script_arguments_of_blend_are_never_refused(self):
+        self.fake("blender")
+        (self.tmp / "s.py").write_text("", encoding="utf-8")
+        run = self.run_game_art("blend", "s.py", "--", "--provider", "x", "--yes")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.only_call()["argv"][-4:], ["--", "--provider", "x", "--yes"])
+
+
+class DoctorTests(ScriptCase):
+    def lines(self, run):
+        lines = run.stdout.strip().splitlines()
+        self.assertEqual(len(lines), 4, run.stdout)
+        return dict(zip(("local", "blender", "claude", "antigravity"), lines))
+
+    def test_all_routes_ready(self):
+        self.fake("blender")
+        run = self.run_game_art("doctor")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines = self.lines(run)
+        for line in lines.values():
+            self.assertIn("ready", line)
+        self.assertIn("5.2.0", lines["blender"])
+        self.assertIn("credits", lines["antigravity"])
+        argv = sorted((c["prog"], " ".join(c["argv"])) for c in self.calls())
+        self.assertEqual(argv, [("agy", "models"), ("blender", "--version"), ("claude", "auth status --json"),
+                                ("uv", "--version")])
+
+    @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
+    def test_missing_routes_say_what_to_do(self):
+        self.remove("agy")
+        self.remove("claude")
+        run = self.run_game_art("doctor")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines = self.lines(run)
+        self.assertIn("5.2", lines["blender"])
+        self.assertIn("install", lines["blender"].lower())
+        self.assertIn("install", lines["claude"].lower())
+        self.assertIn("antigravity.google", lines["antigravity"])
+        self.assertIn("sign in", lines["antigravity"])
+
+    def test_signed_out_routes_say_sign_in(self):
+        for claude in ('{"loggedIn": false, "authMethod": "none"}', '{"loggedIn": true, "authMethod": "api_key"}',
+                       "not json"):
+            lines = self.lines(self.run_game_art("doctor", FAKE_CLAUDE=claude, FAKE_AGY="1"))
+            self.assertIn("sign in", lines["claude"], claude)
+            self.assertNotIn("ready", lines["claude"])
+            self.assertIn("open `agy` once to sign in", lines["antigravity"])
+
+    def test_a_token_sign_in_is_ready(self):
+        lines = self.lines(self.run_game_art("doctor", FAKE_CLAUDE='{"loggedIn": true, "authMethod": "oauth_token"}'))
+        self.assertIn("ready", lines["claude"])
+
+    def test_an_old_blender_is_asked_for_5_2(self):
+        self.fake("blender")
+        lines = self.lines(self.run_game_art("doctor", FAKE_BLENDER="Blender 4.5.1 LTS"))
+        self.assertIn("4.5.1", lines["blender"])
+        self.assertIn("5.2 or newer", lines["blender"])
+        self.assertNotIn("ready", lines["blender"])
+
+    def test_without_uv_it_exits_1(self):
+        self.remove("uv")
+        run = self.run_game_art("doctor")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("astral.sh/uv", self.lines(run)["local"])
+
+    def test_a_hanging_check_is_cut_off_and_reported(self):
+        game_art = load_game_art()
+        out = io.StringIO()
+        saved = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        os.environ.clear()
+        os.environ.update(self.env, FAKE_HANG="agy")
+        start = time.monotonic()
+        with contextlib.redirect_stdout(out):
+            code = game_art.doctor(timeout=1)
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual(code, 0)
+        self.assertIn("no answer, try again", out.getvalue().splitlines()[3])
+
+
+class BlendTests(ScriptCase):
+    def setUp(self):
+        super().setUp()
+        (self.tmp / "s.py").write_text("", encoding="utf-8")
+
+    def blender_argv(self, *args):
+        return ["-b", "--factory-startup", "--python-exit-code", "1", "-P", "s.py", "--", *args]
+
+    def test_blender_on_path_runs_the_script_and_passes_the_exit_code(self):
+        self.fake("blender")
+        run = self.run_game_art("blend", "s.py", "--", "out.glb", "two words", FAKE_EXIT="3")
+        self.assertEqual(run.returncode, 3)
+        self.assertIn("Blender", run.stderr)
+        call = self.only_call()
+        self.assertEqual(call["prog"], "blender")
+        self.assertEqual(call["argv"], self.blender_argv("out.glb", "two words"))
+
+    def test_blender_bin_comes_first(self):
+        self.fake("blender")
+        other = self.tmp / "other"
+        other.mkdir()
+        chosen = self.fake("Blender", other)
+        run = self.run_game_art("blend", "s.py", BLENDER_BIN=str(chosen))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.only_call()["prog"], "Blender")
+        self.assertIn(str(chosen), run.stderr)
+
+    def test_a_blender_bin_that_is_not_there_is_named(self):
+        run = self.run_game_art("blend", "s.py", BLENDER_BIN=str(self.tmp / "gone"))
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("BLENDER_BIN", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
+    def test_without_blender_the_bpy_package_runs_it(self):
+        run = self.run_game_art("blend", "s.py", "--", "out.glb")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("bpy", run.stderr)
+        call = self.only_call()
+        self.assertEqual(call["prog"], "uv")
+        self.assertEqual(call["argv"], ["run", "--no-project", "--python", "3.13", "--with", "bpy==5.3.1",
+                                        "s.py", "--", "out.glb"])
+
+    @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
+    def test_the_bpy_run_ignores_the_project_in_the_working_folder(self):
+        run = self.run_game_art("blend", "s.py")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("--no-project", self.only_call()["argv"])
+
+    def test_no_uv_run_with_a_package_builds_the_project(self):
+        # uv run --with installs the packages and, without --no-project, builds and installs the
+        # project in the working folder (a .venv appears there). Every instruction and script must say so.
+        paths = [*GAME_ART.rglob("*.md"), *GAME_ART.rglob("*.py"), ROOT / "docs/specs/game-art/design.md"]
+        offenders = []
+        for path in paths:
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if re.search(r"\buv\b[ \",]+run\b.*--with\b", line) and "--no-project" not in line:
+                    offenders.append(f"{path.relative_to(ROOT)}:{number}")
+        self.assertTrue(paths)
+        self.assertEqual(offenders, [])
+
+    def test_a_missing_script_starts_nothing(self):
+        run = self.run_game_art("blend", "gone.py")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("gone.py", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+
+# Runs game_art.py with its table of skill sets pointed at a local repository.
+UPSTREAM_RUNNER = """
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("game_art_script", sys.argv[1])
+game_art = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(game_art)
+game_art.UPSTREAM.clear()
+game_art.UPSTREAM.update(json.loads(sys.argv[2]))
+sys.exit(game_art.main(["upstream", *sys.argv[3:]]))
+"""
+
+
+class UpstreamTests(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name).resolve()
+        self.repo = self.tmp / "repo"
+        (self.repo / "skills/blender-image-to-3d").mkdir(parents=True)
+        (self.repo / "skills/blender-image-to-3d/SKILL.md").write_text("pinned\n", encoding="utf-8")
+        self.env = dict(os.environ, HOME=str(self.tmp), XDG_CACHE_HOME=str(self.tmp / "cache"),
+                        GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "one")
+        self.commit = self.git("rev-parse", "HEAD")
+        (self.repo / "skills/blender-image-to-3d/SKILL.md").write_text("newer\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "two")
+        self.folder = self.tmp / "cache/game-art/demo" / self.commit
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def start(self, *names, url=None):
+        table = {"demo": [url or self.repo.as_uri(), self.commit]}
+        return subprocess.Popen([sys.executable, "-c", UPSTREAM_RUNNER, str(SCRIPT), json.dumps(table), *names],
+                                env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def upstream(self, *names, url=None):
+        process = self.start(*names, url=url)
+        out, err = process.communicate(timeout=60)
+        return process.returncode, out.strip(), err
+
+    def test_the_folder_holds_the_pinned_commit_and_is_fetched_once(self):
+        code, out, err = self.upstream("demo")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, str(self.folder / "skills"))
+        self.assertEqual((Path(out) / "blender-image-to-3d/SKILL.md").read_text(), "pinned\n")
+        # A second run does not need the repository at all.
+        shutil.rmtree(self.repo)
+        self.assertEqual(self.upstream("demo")[:2], (0, out))
+        self.assertEqual(os.listdir(self.folder.parent), [self.commit])
+
+    def test_a_fetch_that_fails_leaves_nothing_and_the_next_run_starts_again(self):
+        code, out, err = self.upstream("demo", url=(self.tmp / "no-such-repo").as_uri())
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("fatal", err)
+        self.assertEqual(os.listdir(self.folder.parent), [])
+        self.assertEqual(self.upstream("demo")[0], 0)
+
+    def test_two_fetches_agree(self):
+        processes = [self.start("demo"), self.start("demo")]
+        results = [(p.communicate(timeout=60), p.returncode) for p in processes]
+        for (out, err), code in results:
+            self.assertEqual(code, 0, err)
+            self.assertEqual(out.strip(), str(self.folder / "skills"))
+        self.assertEqual(os.listdir(self.folder.parent), [self.commit])
+
+    def test_an_unknown_name_lists_the_known_ones(self):
+        code, _, err = self.upstream("nope")
+        self.assertEqual(code, 2)
+        self.assertIn("demo", err)
+        self.assertFalse((self.tmp / "cache").exists())
+
+
+class PinTests(unittest.TestCase):
+    def test_the_two_skill_sets_are_pinned(self):
+        table = load_game_art().UPSTREAM
+        self.assertEqual({name: tuple(pin) for name, pin in table.items()}, {
+            "blender-game-skills": ("https://github.com/majidmanzarpour/blender-game-skills",
+                                    "f5a1a73aad4a75911185df76dcafd60b1a506c6d"),
+            "blender-skills": ("https://github.com/EL4CTEO/blender-skills",
+                               "d26a1324ab74b5e1b952b1f7d5e776231d3aae8e")})
+
+    def test_every_pin_in_the_script_is_cited_in_the_art_standard(self):
+        section = ART.read_text(encoding="utf-8").split("Upstream", 1)[-1]
+        pins = set(re.findall(r"\b[0-9a-f]{40}\b", SCRIPT.read_text(encoding="utf-8")))
+        self.assertEqual(len(pins), 4)
+        self.assertEqual(pins - set(re.findall(r"\b[0-9a-f]{40}\b", section)), set())
+
+
+# --- GLB fixtures, packed by hand -------------------------------------------------------------
+
+def pack_glb(doc, binary=b""):
+    body = json.dumps(dict({"asset": {"version": "2.0"}}, **doc)).encode()
+    body += b" " * (-len(body) % 4)
+    chunks = struct.pack("<II", len(body), 0x4E4F534A) + body
+    if binary:
+        binary += b"\0" * (-len(binary) % 4)
+        chunks += struct.pack("<II", len(binary), 0x004E4942) + binary
+    return struct.pack("<III", 0x46546C67, 2, 12 + len(chunks)) + chunks
+
+
+def model(*tris, **extra):
+    """One root node and mesh per entry of `tris`, each an indexed triangle list of that many triangles."""
+    doc = {"accessors": [{"count": n * 3} for n in tris],
+           "meshes": [{"primitives": [{"indices": i, "attributes": {"POSITION": i}}]} for i in range(len(tris))],
+           "nodes": [{"name": f"part{i}", "mesh": i} for i in range(len(tris))],
+           "scenes": [{"nodes": list(range(len(tris)))}], "scene": 0}
+    doc.update(extra)
+    return doc
+
+
+def png(width, height):
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", width, height) + b"\x08\x06\0\0\0"
+
+
+def jpeg(width, height):
+    app0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\0" + b"\0" * 9
+    sof = b"\xff\xc2" + struct.pack(">HBHHB", 11, 8, height, width, 1) + b"\x01\x11\0"
+    return b"\xff\xd8" + app0 + sof + b"\xff\xd9"
+
+
+def webp(kind, width, height):
+    if kind == b"VP8X":
+        payload = b"\0\0\0\0" + (width - 1).to_bytes(3, "little") + (height - 1).to_bytes(3, "little")
+    elif kind == b"VP8L":
+        payload = b"\x2f" + struct.pack("<I", (width - 1) | (height - 1) << 14)
+    else:
+        payload = b"\0\0\0\x9d\x01\x2a" + struct.pack("<HH", width, height)
+    chunk = kind + struct.pack("<I", len(payload)) + payload
+    return b"RIFF" + struct.pack("<I", 4 + len(chunk)) + b"WEBP" + chunk
+
+
+def textured(image):
+    """A one-triangle model whose material uses `image`, stored in the binary chunk."""
+    doc = model(1, materials=[{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+                textures=[{"source": 0}], images=[{"bufferView": 0, "mimeType": "image/png"}],
+                bufferViews=[{"buffer": 0, "byteOffset": 0, "byteLength": len(image)}],
+                buffers=[{"byteLength": len(image)}])
+    doc["meshes"][0]["primitives"][0]["material"] = 0
+    return pack_glb(doc, image)
+
+
+class GlbTests(ScriptCase):
+    TOOLS = ()
+
+    def write(self, data, name="a.glb"):
+        (self.tmp / name).write_bytes(data if isinstance(data, bytes) else pack_glb(data))
+        return name
+
+    def glb(self, data, profile="vr", kind="prop"):
+        run = self.run_game_art("glb", self.write(data), "--profile", profile, "--kind", kind, "--json")
+        self.assertIn(run.returncode, (0, 1), run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["ok"], run.returncode == 0)
+        return run.returncode, report["files"][0]
+
+    def test_triangles_are_counted_by_mode(self):
+        primitives = [{"indices": 0}, {"mode": 4, "attributes": {"POSITION": 1}}, {"mode": 5, "indices": 2},
+                      {"mode": 6, "indices": 3}, {"mode": 1, "indices": 0}, {"mode": 0, "indices": 0}]
+        doc = model(1, accessors=[{"count": 30}, {"count": 9}, {"count": 7}, {"count": 5}])
+        doc["meshes"] = [{"primitives": primitives}]
+        _, report = self.glb(doc)
+        self.assertEqual(report["triangles"], 10 + 3 + 5 + 3)
+        self.assertEqual(report["draw_calls"], 4)
+
+    def test_instances_count_and_only_the_default_scene(self):
+        doc = model(5, 100)
+        doc["nodes"] = [{"mesh": 0, "children": [1]}, {"mesh": 0}, {"mesh": 1}]
+        doc["scenes"] = [{"nodes": [2]}, {"nodes": [0]}]
+        doc["scene"] = 1
+        self.assertEqual(self.glb(doc)[1]["triangles"], 10)
+        del doc["scene"]
+        self.assertEqual(self.glb(doc)[1]["triangles"], 110)
+
+    def test_gpu_instances_count_too(self):
+        doc = model(5, accessors=[{"count": 15}, {"count": 4}])
+        doc["nodes"][0]["extensions"] = {"EXT_mesh_gpu_instancing": {"attributes": {"TRANSLATION": 1}}}
+        report = self.glb(doc)[1]
+        self.assertEqual((report["triangles"], report["draw_calls"]), (20, 1))
+
+    def test_only_lod0_counts_and_colliders_are_left_out(self):
+        doc = model(1, 2, 4, 8, 16, 32, 64, 128)
+        for node, name in zip(doc["nodes"], ["Sword_LOD0", "Sword_LOD1", "Sword_LOD2", "COL_box", "UCX_sword",
+                                             "sword-colonly", "Guard", "Lod_child"]):
+            node["name"] = name
+        doc["nodes"][1]["children"] = [7]
+        doc["scenes"] = [{"nodes": [0, 1, 2, 3, 4, 5, 6]}]
+        self.assertEqual(self.glb(doc)[1]["triangles"], 1 + 64)
+
+    def test_the_lowest_lod_in_the_file_counts_when_there_is_no_lod0(self):
+        doc = model(1, 2, 4, 8)
+        for node, name in zip(doc["nodes"], ["Sword_LOD1", "Sword_LOD2", "COL_Sword_LOD0", "Guard"]):
+            node["name"] = name
+        doc["scenes"] = [{"nodes": [0, 1, 2, 3]}]
+        self.assertEqual(self.glb(doc)[1]["triangles"], 1 + 8)
+
+    def test_a_blender_copy_suffix_is_ignored_in_names(self):
+        doc = model(1, 2, 4, 8, 16, 32)
+        for node, name in zip(doc["nodes"], ["Sword_LOD0.001", "Sword_LOD1.001", "sword-colonly.001",
+                                             "COL_box.002", "Guard.001", "Sword_LOD2.012"]):
+            node["name"] = name
+        self.assertEqual(self.glb(doc)[1]["triangles"], 1 + 16)
+
+    def test_triangle_limits_at_the_edge_and_past_it(self):
+        for profile, kind, limit in (("vr", "prop", 10000), ("vr", "character", 40000), ("pc", "prop", 50000),
+                                     ("pc", "character", 150000)):
+            with self.subTest(profile=profile, kind=kind):
+                code, report = self.glb(model(limit), profile, kind)
+                self.assertEqual((code, report["failures"]), (0, []))
+                code, report = self.glb(model(limit + 1), profile, kind)
+                self.assertEqual(code, 1)
+                self.assertEqual(len(report["failures"]), 1)
+                self.assertIn("triangles", report["failures"][0])
+
+    def test_material_limits_count_only_used_materials(self):
+        for profile, limit in (("vr", 3), ("pc", 6)):
+            for used in (limit, limit + 1):
+                doc = model(*[1] * used, materials=[{} for _ in range(used + 5)])
+                for index, mesh in enumerate(doc["meshes"]):
+                    mesh["primitives"][0]["material"] = index
+                code, report = self.glb(doc, profile)
+                self.assertEqual(report["materials"], used)
+                self.assertEqual(code, int(used > limit))
+                if code:
+                    self.assertIn("materials", report["failures"][0])
+
+    def test_texture_sizes_are_read_from_png_jpeg_and_webp(self):
+        images = [png(2048, 16), jpeg(16, 2048), webp(b"VP8X", 2048, 4), webp(b"VP8L", 4, 2048),
+                  webp(b"VP8 ", 2048, 2048)]
+        for image in images:
+            code, report = self.glb(textured(image))
+            self.assertEqual((code, report["largest_texture"]), (0, 2048), image[:16])
+
+    def test_a_texture_past_the_limit_fails(self):
+        for profile, limit in (("vr", 2048), ("pc", 4096)):
+            code, report = self.glb(textured(png(limit, limit)), profile)
+            self.assertEqual(code, 0)
+            code, report = self.glb(textured(png(8, limit + 1)), profile)
+            self.assertEqual(code, 1)
+            self.assertIn("texture", report["failures"][0])
+
+    def test_a_texture_that_cannot_be_read_is_unknown_and_passes(self):
+        code, report = self.glb(textured(b"\xabKTX 20\xbb\r\n\x1a\n" + b"\0" * 40))
+        self.assertEqual((code, report["largest_texture"], report["unknown_textures"]), (0, None, 1))
+        run = self.run_game_art("glb", "a.glb", "--profile", "vr", "--kind", "prop")
+        self.assertIn("unknown", run.stdout)
+
+    def test_bones_are_distinct_joints_and_clips_are_named_animations(self):
+        doc = model(1, skins=[{"joints": [1, 2, 3]}, {"joints": [3, 4]}],
+                    animations=[{"name": "idle"}, {}, {"name": "walk"}])
+        doc["nodes"] += [{}, {}, {}, {}]
+        report = self.glb(doc)[1]
+        self.assertEqual(report["bones"], 4)
+        self.assertEqual(report["clips"], ["idle", "walk"])
+
+    def test_the_plain_report_names_each_passed_limit(self):
+        doc = model(10001, 1, 1, 1, materials=[{}, {}, {}, {}])
+        for index, mesh in enumerate(doc["meshes"]):
+            mesh["primitives"][0]["material"] = index
+        run = self.run_game_art("glb", self.write(doc), "--profile", "vr", "--kind", "prop")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("10,004", run.stdout)
+        failures = [line for line in run.stdout.splitlines() if "over the limit" in line]
+        self.assertEqual(len(failures), 2, run.stdout)
+
+    def test_a_scene_is_summed_with_counts(self):
+        self.write(model(1300), "a.glb")
+        self.write(model(100000), "b.glb")
+        run = self.run_game_art("glb", "--scene", "a.glb:199", "b.glb", "--profile", "vr", "--json")
+        report = json.loads(run.stdout)
+        self.assertEqual((run.returncode, report["scene"]), (0, {"triangles": 358700, "draw_calls": 200}), run.stderr)
+        self.write(model(1300000), "c.glb")
+        self.assertEqual(self.run_game_art("glb", "--scene", "c.glb", "--profile", "vr").returncode, 0)
+        self.write(model(1300001), "c.glb")
+        run = self.run_game_art("glb", "--scene", "c.glb", "--profile", "vr")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("triangles", [l for l in run.stdout.splitlines() if "over the limit" in l][0])
+        run = self.run_game_art("glb", "--scene", "a.glb:201", "--profile", "vr", "--json")
+        failures = json.loads(run.stdout)["failures"]
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("draw calls", failures[0])
+
+    def test_a_repeated_scene_option_counts_every_file(self):
+        self.write(model(1), "a.glb")
+        self.write(model(10), "b.glb")
+        run = self.run_game_art("glb", "--scene", "a.glb:2", "--scene", "b.glb", "--profile", "vr", "--json")
+        report = json.loads(run.stdout)
+        self.assertEqual(report["scene"], {"triangles": 12, "draw_calls": 3}, run.stderr)
+        self.assertEqual([entry["path"] for entry in report["files"]], ["a.glb", "b.glb"])
+
+    def test_the_report_names_the_lod_levels_in_the_file(self):
+        doc = model(1, 2, 4, 8, 16)
+        for node, name in zip(doc["nodes"], ["Sword_LOD2", "Sword_LOD0", "Sword_LOD1.001", "COL_Sword_LOD3",
+                                             "Guard"]):
+            node["name"] = name
+        self.assertEqual(self.glb(doc)[1]["lods"], [0, 1, 2])
+        run = self.run_game_art("glb", "a.glb", "--profile", "vr", "--kind", "prop")
+        self.assertIn("lods: 0, 1, 2", run.stdout)
+        self.assertEqual(self.glb(model(1))[1]["lods"], [])
+        run = self.run_game_art("glb", "a.glb", "--profile", "vr", "--kind", "prop")
+        self.assertIn("lods: none", run.stdout)
+
+    def test_a_scene_has_no_material_or_texture_limit(self):
+        self.write(textured(png(8192, 8192)), "a.glb")
+        self.assertEqual(self.run_game_art("glb", "--scene", "a.glb", "--profile", "vr").returncode, 0)
+
+    def test_wrong_arguments_exit_2(self):
+        self.write(model(1))
+        for args in (["--scene", "a.glb", "--profile", "pc"], ["a.glb", "--profile", "vr"],
+                     ["--profile", "vr", "--kind", "prop"], ["a.glb", "--kind", "prop"],
+                     ["--scene", "a.glb:0", "--profile", "vr"],
+                     ["a.glb", "--scene", "a.glb", "--profile", "vr", "--kind", "prop"]):
+            self.assertEqual(self.run_game_art("glb", *args).returncode, 2, args)
+
+    def test_a_broken_glb_is_refused_by_name(self):
+        good = pack_glb(model(1))
+        bad_index = model(1)
+        bad_index["meshes"][0]["primitives"][0]["indices"] = 9
+        looped = model(1)
+        looped["nodes"][0]["children"] = [0]
+        broken = {"empty": b"", "truncated": good[:-8], "header": good[:10], "text": b"not a model at all",
+                  "json": good[:20] + b"}" + good[21:], "index": pack_glb(bad_index), "loop": pack_glb(looped),
+                  "shape": pack_glb({"nodes": 3}), "version": good[:4] + struct.pack("<I", 1) + good[8:]}
+        for label, data in broken.items():
+            with self.subTest(label):
+                name = self.write(data, f"{label}.glb")
+                for args in ([name, "--kind", "prop"], ["--scene", name]):
+                    run = self.run_game_art("glb", *args, "--profile", "vr")
+                    self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+                    self.assertIn(name, run.stderr)
+                    self.assertNotIn("Traceback", run.stderr)
+
+    def test_a_missing_file_is_named(self):
+        run = self.run_game_art("glb", "gone.glb", "--profile", "vr", "--kind", "prop")
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("gone.glb", run.stderr)
+
+
+# --- the director, model-3d and draw-2d skills, and the art standard ---------------------------------
+
+SKILLS = GAME_ART / "skills"
+NEW_SKILLS = ("director", "model-3d", "draw-2d")
+SCRIPT_PY = "${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
+KINDS = ("hero character", "creature", "weapon", "prop", "environment kit", "animation set", "texture",
+         "icon", "UI frame")
+ASSET_HEADER = ["name", "kind", "route", "platform", "status"]
+
+
+def skill_text(name):
+    return (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+
+
+def table_rows(text, header):
+    """The cells of each row of the markdown tables whose header is `header`."""
+    rows, inside = [], False
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if not line.strip().startswith("|"):
+            inside = False
+        elif [cell.lower() for cell in cells] == header:
+            inside = True
+        elif inside and not set(line) <= set("|-: "):
+            rows.append(cells)
+    return rows
+
+
+class SkillTests(unittest.TestCase):
+    def assert_says(self, text, *phrases):
+        plain = " ".join(text.split()).lower()
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase.lower(), plain)
+
+    def test_each_new_skill_runs_the_script_from_the_plugin_root(self):
+        for name in NEW_SKILLS:
+            with self.subTest(name):
+                self.assertRegex(skill_text(name), rf"(?m)^name: {name}$")
+                self.assertIn(SCRIPT_PY, skill_text(name))
+
+    def test_each_new_skill_has_three_scenarios(self):
+        for name in NEW_SKILLS:
+            with self.subTest(name):
+                data = json.loads((SKILLS / name / "evaluations/baseline-evals.json").read_text(encoding="utf-8"))
+                self.assertEqual(data["skill"], name)
+                ids = [scenario["id"] for scenario in data["scenarios"]]
+                self.assertEqual(len(ids), 3)
+                for scenario, suffix in zip(ids, ("-001-happy-path", "-002-gate", "-003-")):
+                    self.assertIn(name + suffix, scenario)
+                for scenario in data["scenarios"]:
+                    self.assertTrue(scenario["query"] and scenario["expected_behavior"])
+
+    def test_the_director_skill_covers_its_steps(self):
+        text = skill_text("director")
+        self.assert_says(text, "ART.md", "docs/art/assets.md", "one finished asset of each kind",
+                         "stop", "`planned`", "`concept`", "`built`", "`checked`", "`approved`", "VR version",
+                         "/game-art:model-3d", "/game-art:draw-2d", "/game-art:dcg", "art director", "final approval", "scale", "camera", "budget", "skeleton",
+                         "naming", "palette", "defaults", "doctor")
+
+    def test_the_asset_list_has_an_example_row_for_every_kind(self):
+        rows = table_rows(skill_text("director"), ASSET_HEADER)
+        self.assertEqual([kind for kind in KINDS if kind not in {row[1] for row in rows}], [])
+
+    def test_every_3d_example_row_has_a_vr_version(self):
+        rows = table_rows(skill_text("director"), ASSET_HEADER)
+        solid = [row for row in rows if row[2] in ("model-3d", "dcg")]
+        self.assertGreaterEqual(len(solid), 5)
+        self.assertEqual([row for row in solid if "VR" not in row[3]], [])
+
+    def test_the_model_3d_skill_covers_its_steps(self):
+        self.assert_says(skill_text("model-3d"), "concept", "art direction", "blender-game-skills", "blender-skills",
+                         "blender-image-to-3d", "blender-character-rigging", "blender-animation",
+                         "blender-environment-kits", "blender-game-optimization", "blender-texture-baking",
+                         "blender-export-pipelines", "retarget", "kit_check", "make_lods",
+                         "art/rig/humanoid.blend", "Rigify", "_LOD0", "GLB", "render", "glb", "--profile vr",
+                         "ASSETS.md", "install Blender")
+
+    def test_the_draw_2d_skill_does_not_promise_one_preview_scale(self):
+        # pixel-draw picks the scale from the size: x16 for 16 px, x10 for 24, x5 for 48
+        text = skill_text("draw-2d")
+        self.assertNotIn("`preview-x16.png`", text)
+        self.assertRegex(text, r"preview-x<\w+>\.png")
+
+    def test_the_draw_2d_skill_covers_its_steps(self):
+        self.assert_says(skill_text("draw-2d"), "style brief", "SVG", "pixel", "paint", "at most two images",
+                         "edit", "check", "sheet", "1.1.1", "1.4.5", "1.4.11", "real screen", "ASSETS.md",
+                         "Antigravity is the agent", "PALETTE", "FRAME", "END", "seamless", "icon", "sprite")
+
+
+def bash_blocks(name):
+    return re.findall(r"(?ms)^```bash\n(.*?)^```", skill_text(name))
+
+
+def vr_version_script():
+    """The bpy script the model-3d skill tells the user to save as art/build/vr_version.py."""
+    after = skill_text("model-3d").split("save this as `art/build/vr_version.py`")[1]
+    return re.search(r"(?ms)^```python\n(.*?)^```", after).group(1)
+
+
+ENV_FILE = "art/build/env.sh"
+ASSIGNED = re.compile(r"(?:^|;|&&)[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)=", re.MULTILINE)
+USED = re.compile(r"(?<!\\)\$\{?([A-Za-z_]\w*)")
+FROM_OUTSIDE = {"CLAUDE_PLUGIN_ROOT", "PWD", "HOME"}
+
+
+def env_file_block():
+    """The block of the model-3d skill that writes the file the other blocks source."""
+    blocks = [block for block in bash_blocks("model-3d") if f"cat > {ENV_FILE}" in block]
+    assert len(blocks) == 1, "one block of the model-3d skill writes " + ENV_FILE
+    return blocks[0]
+
+
+class ShellBlockTests(unittest.TestCase):
+    """Shell variables do not survive between tool calls, so every block stands on its own."""
+
+    def test_every_block_defines_or_sources_what_it_uses(self):
+        missing = []
+        for name in NEW_SKILLS:
+            for number, block in enumerate(bash_blocks(name), 1):
+                defined, shared = set(FROM_OUTSIDE), set()
+                if name == "model-3d" and f"cat > {ENV_FILE}" in "".join(bash_blocks(name)):
+                    body = env_file_block().split("<<EOF\n", 1)[1].split("\nEOF", 1)[0]
+                    shared = set(ASSIGNED.findall(body))
+                for line in block.splitlines():
+                    defined |= set(ASSIGNED.findall(line))
+                    if re.match(rf"\. {ENV_FILE}$", line):
+                        defined |= shared
+                    missing += [f"{name} block {number}: ${used}: {line}" for used in USED.findall(line)
+                                if used not in defined]
+        self.assertEqual(missing, [], "\n".join(missing[:20]))
+
+    def test_the_setup_block_writes_a_file_that_gives_the_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder) / "python3"
+            fake.write_text('#!/bin/sh\n[ "$2" = upstream ] && echo "/cache dir/$3/skills"\nexit 0\n',
+                            encoding="utf-8")
+            fake.chmod(0o755)
+            env = {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}", "CLAUDE_PLUGIN_ROOT": "/plugin"}
+            script = env_file_block() + (f'unset S I3D RUN BS BLENDER_BIN BLENDER_EXE\n. {ENV_FILE}\n'
+                                         'printf "%s\\n" "$S" "$I3D" "$RUN" "$BS" "$BLENDER_BIN" "$BLENDER_EXE"\n')
+            run = subprocess.run(["bash", "-eu", "-c", script], cwd=folder, env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            values = run.stdout.splitlines()[-6:]
+            self.assertEqual(values[:4], [
+                "/plugin/skills/director/scripts/game_art.py",
+                "/cache dir/blender-game-skills/skills/blender-image-to-3d",
+                "/cache dir/blender-skills/skills/blender-core/scripts/run_in_blender.py",
+                "/cache dir/blender-skills/skills"])
+            self.assertEqual(values[4], values[5])
+            self.assertTrue(values[4])
+
+
+class EnvFileWithoutFetchTests(unittest.TestCase):
+    """art/build/env.sh is written even when an upstream set cannot be fetched (offline)."""
+
+    def test_the_env_file_is_written_and_empty_where_a_set_is_missing(self):
+        cases = {"both fetched": (), "game skills missing": ("blender-game-skills",),
+                 "skills missing": ("blender-skills",), "both missing": ("blender-game-skills", "blender-skills")}
+        for label, failing in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as folder:
+                fake = Path(folder) / "python3"
+                fake.write_text("#!/bin/sh\n" + "".join(f'[ "$3" = {name} ] && exit 1\n' for name in failing)
+                                + 'echo "/cache dir/$3/skills"\nexit 0\n', encoding="utf-8")
+                fake.chmod(0o755)
+                env = {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}", "CLAUDE_PLUGIN_ROOT": "/plugin"}
+                script = env_file_block() + (f"unset S I3D RUN BS VIEWS\n. {ENV_FILE}\n"
+                                             'printf "%s\\n" "S=$S" "I3D=${I3D-}" "RUN=${RUN-}" "BS=${BS-}" '
+                                             '"VIEWS=$VIEWS"\n')
+                run = subprocess.run(["bash", "-eu", "-c", script], cwd=folder, env=env, capture_output=True,
+                                     text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertTrue((Path(folder) / ENV_FILE).is_file())
+                skills = "/cache dir/blender-skills/skills"
+                game = "/cache dir/blender-game-skills/skills"
+                has_game = "blender-game-skills" not in failing
+                has_skills = "blender-skills" not in failing
+                self.assertEqual(run.stdout.splitlines()[-5:], [
+                    "S=/plugin/skills/director/scripts/game_art.py",
+                    f"I3D={game + '/blender-image-to-3d' if has_game else ''}",
+                    f"RUN={skills + '/blender-core/scripts/run_in_blender.py' if has_skills else ''}",
+                    f"BS={skills if has_skills else ''}",
+                    "VIEWS=/plugin/skills/model-3d/scripts/render_views.py"])
+
+
+class ModelCommandTests(unittest.TestCase):
+    """The model-3d skill's commands against what the pinned upstream scripts do."""
+
+    def commands(self, tool):
+        joined = [line for block in bash_blocks("model-3d") for line in block.replace("\\\n", " ").splitlines()]
+        return [line for line in joined if f"--tool {tool} " in line]
+
+    def test_loop_check_names_the_action_as_retarget_does(self):
+        check = self.commands("loop_check")
+        self.assertEqual(len(check), 1)
+        self.assertIn('--action "Rig|CH_Knight_Walk_loop"', check[0])
+
+    def test_rigify_commands_carry_the_arguments_the_script_requires(self):
+        commands = self.commands("rigify_build")
+        self.assertGreaterEqual(len(commands), 2)
+        for line in commands:
+            with self.subTest(line):
+                self.assertIn(" --save ", line)
+                if "--generate" in line:
+                    self.assertIn("--metarig META_", line)
+                if "--game-skeleton" in line:
+                    self.assertTrue("--generate" in line or "--rig " in line)
+        self.assertTrue(any("--game-skeleton" in line for line in commands))
+
+    def test_hidden_lods_are_shown_before_the_export(self):
+        export = [block for block in bash_blocks("model-3d") if "export_delivery.py" in block and "--split-lods" in block]
+        self.assertTrue(export)
+        for block in export:
+            if "-vr" not in block:
+                self.assertIn("show_lods.py", block.split("export_delivery.py")[0])
+        self.assertIn("lods: 0, 1, 2", skill_text("model-3d"))
+
+
+ART_SECTIONS = ["Style", "Scale", "Camera", "Palette", "Lighting", "Silhouettes", "Materials", "Animation",
+                "Platforms and budgets", "Naming", "Folders"]
+# The word the user does not want, spelled apart so that a search for it over the repository stays empty.
+UNWANTED = "bib" + "le"
+
+
+def art_direction_skeleton():
+    """The markdown block the director skill gives for ART.md."""
+    after = skill_text("director").split("`ART.md`:")[1]
+    return re.search(r"(?ms)^```markdown\n(.*?)^```", after).group(1)
+
+
+class ArtDirectionTests(unittest.TestCase):
+    """ART.md holds the world, DESIGN.md holds the screens; one home per fact."""
+
+    def section(self, title):
+        return " ".join(art_direction_skeleton().split(f"\n## {title}\n")[1].split("\n## ")[0].split())
+
+    def test_no_document_is_called_by_the_unwanted_word(self):
+        named = [rel for rel in tracked_live_files() if UNWANTED in (ROOT / rel).read_text(encoding="utf-8").lower()]
+        named += [str(p.relative_to(ROOT)) for p in (ROOT / "docs/specs/game-art").glob("*.md")
+                  if UNWANTED in p.read_text(encoding="utf-8").lower()]
+        self.assertEqual(named, [])
+
+    def test_the_skeleton_has_the_sections_in_order(self):
+        self.assertEqual(re.findall(r"(?m)^## (.+)$", art_direction_skeleton()), ART_SECTIONS)
+
+    def test_each_section_says_what_to_fill_in(self):
+        wanted = {"Style": ("mood", "references", "realistic", "do", "never"), "Scale": ("1 unit = 1 m",),
+                  "Camera": ("eye height",), "Palette": ("token name", "DESIGN.md", "never copied"),
+                  "Lighting": ("light", "fog", "time of day"), "Silhouettes": ("hero", "enemy", "loot", "afar"),
+                  "Materials": ("metal", "roughness", "wear", "texel density"),
+                  "Animation": ("style", "art/rig/humanoid.blend"), "Platforms and budgets": ("| vr | 10,000 |",),
+                  "Naming": ("SOCKET_<role>",), "Folders": ("ASSETS.md",)}
+        for title, phrases in wanted.items():
+            text = self.section(title).lower()
+            for phrase in phrases:
+                with self.subTest(section=title, phrase=phrase):
+                    self.assertIn(phrase.lower(), text)
+
+    def test_the_standard_states_the_split_once(self):
+        plain = " ".join(ART.read_text(encoding="utf-8").split())
+        for phrase in ("drawn flat on the screen", "in the world and lit", "one home per fact"):
+            with self.subTest(phrase):
+                self.assertEqual(plain.lower().count(phrase), 1)
+        for phrase in ("DESIGN.md", "ART.md", "https://github.com/google-labs-code/design.md", "alpha",
+                       "exact in UI", "base colour", "running game"):
+            with self.subTest(phrase):
+                self.assertIn(phrase, plain)
+
+    def test_draw_2d_reads_design_md_for_ui_and_icons_else_the_art_direction(self):
+        step = " ".join(section_of("draw-2d", "## Step 1", "## Step 2").split())
+        self.assertRegex(step, r"UI and icons[^.]*`DESIGN\.md`[^.]*when it exists[^.]*otherwise[^.]*ART\.md")
+
+    def test_the_director_knows_design_md_but_does_not_require_or_create_it(self):
+        steps = " ".join(section_of("director", "## Step 1", "## Step 3").split())
+        for phrase in ("DESIGN.md", "not required", "unless the user asks"):
+            with self.subTest(phrase):
+                self.assertIn(phrase, steps)
+
+
+class UpstreamTableTests(unittest.TestCase):
+    IDEAS = {"d8a39eb98e0ce78d101f70b383ac660b5221348b": "agent-sprite-forge",
+             "ff25a42226608bbe260a7e44b9a68554c56145b4": "ply2d"}
+
+    def setUp(self):
+        text = ART.read_text(encoding="utf-8")
+        self.rows = table_rows(text, ["project", "author", "licence", "commit", "what we use"])
+
+    def commit_of(self, row):
+        found = re.findall(r"\b[0-9a-f]{40}\b", row[3])
+        self.assertEqual(len(found), 1, row)
+        return found[0]
+
+    def test_each_row_has_author_licence_commit_and_use(self):
+        self.assertEqual(len(self.rows), 6)
+        for row in self.rows:
+            self.assertEqual(len(row), 5, row)
+            self.assertTrue(all(row), row)
+            self.commit_of(row)
+
+    def test_the_rows_and_the_script_pin_the_same_commits(self):
+        script = set(re.findall(r"\b[0-9a-f]{40}\b", SCRIPT.read_text(encoding="utf-8")))
+        cited = {self.commit_of(row): row[0] for row in self.rows}
+        self.assertEqual(set(cited), script | set(self.IDEAS))
+        for commit, project in self.IDEAS.items():
+            self.assertIn(project, cited[commit])
+
+
+class GameArtDocsTests(unittest.TestCase):
+    def test_plugins_page_lists_the_new_skills(self):
+        text = (ROOT / "docs/plugins.md").read_text(encoding="utf-8")
+        for name in NEW_SKILLS:
+            self.assertIn(f"`/game-art:{name}`", text)
+        self.assertNotIn("ships no rendering code", text)
+
+
+RENDER_VIEWS = SKILLS / "model-3d/scripts/render_views.py"
+
+
+def load_render_views():
+    spec = importlib.util.spec_from_file_location("render_views_script", RENDER_VIEWS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class RenderViewsTests(unittest.TestCase):
+    """The parts of render_views.py that need no bpy."""
+
+    def test_it_loads_without_bpy(self):
+        load_render_views()
+        self.assertNotIn("bpy", sys.modules)
+
+    def test_arguments_are_those_after_the_double_dash(self):
+        views = load_render_views()
+        for argv in (["blender", "-b", "-P", "render_views.py", "--", "a.glb", "out"],
+                     ["render_views.py", "--", "a.glb", "out"]):
+            args = views.parse_args(argv)
+            self.assertEqual((args.file, args.out_dir, args.size), ("a.glb", "out", 768))
+        self.assertEqual(views.parse_args(["x", "--", "a.glb", "out", "--size", "512"]).size, 512)
+
+    def test_wrong_arguments_exit_2(self):
+        views = load_render_views()
+        for argv in (["x"], ["x", "--", "a.glb"], ["x", "--", "a.glb", "out", "--size", "0"],
+                     ["x", "--", "a.glb", "out", "--size", "big"]):
+            with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    views.parse_args(argv)
+                self.assertEqual(raised.exception.code, 2)
+
+    def test_higher_lods_colliders_and_their_children_are_left_out(self):
+        views = load_render_views()
+        parents = {"Body_LOD0": None, "Body_LOD1": None, "Body_LOD2.001": None, "Hat": "Body_LOD1", "Gem": None,
+                   "COL_body": None, "UCX_box": None, "wall-colonly": None, "Lamp": "COL_body",
+                   "Strap": "Body_LOD0"}
+        self.assertEqual(views.left_out(parents), {"Body_LOD1", "Body_LOD2.001", "Hat", "COL_body", "UCX_box",
+                                                   "wall-colonly", "Lamp"})
+        self.assertEqual(views.left_out({"A_LOD1": None, "A_LOD2": None}), {"A_LOD2"})
+
+    def test_the_camera_distance_puts_the_outermost_point_on_the_edge(self):
+        views = load_render_views()
+        # points are (right, up, away from the camera) from the centre of the bounds
+        self.assertAlmostEqual(views.camera_distance([(1, 0, 0), (0, -2, 0)], 0.5), 4.0)
+        self.assertAlmostEqual(views.camera_distance([(1, 0, -3), (0, 0, 3)], 0.5), 5.0)
+
+    def test_the_pictures_of_two_assets_have_different_names(self):
+        # a contact sheet labels each picture with its file name only
+        views = load_render_views()
+
+        class Vec(list):
+            z = 0.0
+            def __add__(self, other): return self
+            def __sub__(self, other): return Vec([1.0, 1.0, 1.0])
+            def __truediv__(self, other): return self
+            def dot(self, other): return 0.0
+
+        bpy, mathutils = mock.MagicMock(), mock.MagicMock()
+        mathutils.Vector = Vec
+        names = []
+        with mock.patch.dict(sys.modules, {"bpy": bpy, "mathutils": mathutils}), \
+                mock.patch.multiple(views, load=mock.DEFAULT, direction=mock.DEFAULT,
+                                    camera_distance=mock.Mock(return_value=1.0),
+                                    world_points=mock.Mock(return_value=[Vec([0.0, 0.0, 0.0])]),
+                                    studio_scene=mock.Mock(return_value=(mock.MagicMock(), mock.MagicMock()))), \
+                tempfile.TemporaryDirectory() as folder:
+            for glb in ("assets/PR_Chest.glb", "assets/WP_Sword_VR.glb"):
+                printed = io.StringIO()
+                with contextlib.redirect_stdout(printed):
+                    views.render(glb, folder, 64)
+                names += [os.path.basename(line) for line in printed.getvalue().splitlines()]
+        self.assertEqual(len(set(names)), 6, names)
+        self.assertIn("PR_Chest-front.png", names)
+        self.assertIn("WP_Sword_VR-three_quarter.png", names)
+
+    def test_the_three_views(self):
+        self.assertEqual(list(load_render_views().VIEWS), ["front", "side", "three_quarter"])
+
+    def test_a_missing_or_unreadable_file_is_said_plainly(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "text.glb").write_text("not a model", encoding="utf-8")
+            for name in ("gone.glb", "text.glb"):
+                with self.subTest(name):
+                    run = subprocess.run([sys.executable, str(RENDER_VIEWS), "--", name, "out"], cwd=folder,
+                                         capture_output=True, text=True, timeout=60)
+                    self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                    self.assertIn(name, run.stderr)
+                    self.assertNotIn("Traceback", run.stderr)
+                    self.assertFalse((Path(folder) / "out").exists())
+
+
+def section_of(name, start, end):
+    """The words of one part of a skill, from `start` up to `end` (whitespace collapsed)."""
+    return " ".join(skill_text(name).split(start, 1)[1].split(end, 1)[0].split())
+
+
+class NoPaintedConceptTests(unittest.TestCase):
+    """Without agy there is no painted concept: a written brief or the user's own picture stands in."""
+
+    def test_model_3d_step_one_takes_a_brief_or_a_picture_without_agy(self):
+        step = section_of("model-3d", "## Step 1", "## Step 2")
+        for phrase in ("art/<Name>/ref/brief.md", "silhouette", "parts", "sizes", "materials", "colours",
+                       "reference picture", "agy", "yes"):
+            self.assertIn(phrase, step)
+
+    def test_director_step_four_takes_the_brief_or_a_picture_without_agy(self):
+        step = section_of("director", "## Step 4", "## Step 5")
+        for phrase in ("art/<Name>/ref/brief.md", "silhouette", "reference picture", "agy", "yes"):
+            self.assertIn(phrase, step)
+
+    def test_the_vr_version_looks_at_hard_surface_edges_after_a_reduction(self):
+        step = section_of("model-3d", "**VR version.**", "```python")
+        sentences = re.split(r"(?<=\.) ", step)
+        self.assertTrue(any("hard-surface" in s and "tear" in s and "by hand" in s for s in sentences), step)
+
+
+def alive(pid):
+    """True for a process that runs, or is stopped; a zombie that has exited does not count."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+# A long-running upstream tool that starts a child of its own and writes both pids to FAKE_MARK.
+LONG = """
+import os, signal, subprocess, sys, time
+if os.environ.get("FAKE_IGNORE_TERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+with open(os.environ["FAKE_MARK"], "w") as mark:
+    mark.write(f"{os.getpid()} {child.pid}\\n")
+time.sleep(600)
+"""
+
+
+class StopTests(ScriptCase):
+    """SIGTERM and Ctrl-C stop the upstream tool game_art started, and the tool's children, then exit 143 or 130."""
+
+    def setUp(self):
+        super().setUp()
+        self.mark = self.tmp / "mark.txt"
+        path = self.bin / "uvx"
+        path.write_text(f"#!{sys.executable}\n{LONG}", encoding="utf-8")
+        path.chmod(0o755)
+        self.addCleanup(self.kill_leftovers)
+
+    def kill_leftovers(self):
+        if self.mark.exists():
+            for pid in self.mark.read_text(encoding="utf-8").split():
+                with contextlib.suppress(OSError):
+                    os.kill(int(pid), signal.SIGKILL)
+
+    def tool_pids(self):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if self.mark.exists() and self.mark.read_text(encoding="utf-8").endswith("\n"):
+                return [int(pid) for pid in self.mark.read_text(encoding="utf-8").split()]
+            time.sleep(0.05)
+        self.fail("the fake tool never started")
+
+    def launch(self, ignore=(), **env):
+        """Start game_art on the fake tool; `ignore` lists the signals it starts with ignored, as nohup does."""
+        def ignore_signals():
+            for number in ignore:
+                signal.signal(number, signal.SIG_IGN)
+        process = subprocess.Popen([sys.executable, str(SCRIPT), "pixel", "--grid", "p.txt", "--out-dir", "o"],
+                                   env=dict(self.env, FAKE_MARK=str(self.mark), **env), cwd=str(self.tmp),
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, preexec_fn=ignore_signals)
+        tool, child = self.tool_pids()
+        return process, tool, child
+
+    def stop(self, number, **env):
+        process, tool, child = self.launch(**env)
+        process.send_signal(number)
+        _, err = process.communicate(timeout=60)
+        return process.returncode, tool, child, err
+
+    def assert_stays_ignored(self, number):
+        """A signal game_art was started with ignored does not stop the tool; SIGTERM still does."""
+        process, tool, child = self.launch(ignore=(number,))
+        try:
+            process.send_signal(number)
+            time.sleep(1)
+            self.assertIsNone(process.poll(), f"game_art stopped on signal {number}, which it started with ignored")
+            self.assertTrue(alive(tool), "the tool stopped on a signal game_art should ignore")
+        finally:
+            process.send_signal(signal.SIGTERM)
+            process.communicate(timeout=60)
+        self.assert_gone(tool, child)
+
+    def assert_gone(self, *pids):
+        for pid in pids:
+            deadline = time.monotonic() + 5
+            while alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertFalse(alive(pid), f"process {pid} is still running")
+
+    def test_sigterm_stops_the_tool_and_its_children_and_exits_143(self):
+        code, tool, child, err = self.stop(signal.SIGTERM)
+        self.assertEqual(code, 143, err)
+        self.assertNotIn("Traceback", err)
+        self.assert_gone(tool, child)
+
+    def test_ctrl_c_stops_the_tool_and_its_children_and_exits_130(self):
+        code, tool, child, err = self.stop(signal.SIGINT)
+        self.assertEqual(code, 130, err)
+        # The fake tool prints its own KeyboardInterrupt traceback on the shared stderr; game_art's file must not appear.
+        self.assertNotIn(str(SCRIPT), err)
+        self.assert_gone(tool, child)
+
+    def test_a_tool_that_ignores_sigterm_is_killed_after_a_grace_period(self):
+        code, tool, child, err = self.stop(signal.SIGTERM, FAKE_IGNORE_TERM="1")
+        self.assertEqual(code, 143, err)
+        self.assert_gone(tool, child)
+
+    def test_sighup_stops_the_tool_and_its_children_and_exits_129(self):
+        # The children have a session of their own, so a closed terminal reaches only game_art: it must stop them.
+        code, tool, child, err = self.stop(signal.SIGHUP)
+        self.assertEqual(code, 129, err)
+        self.assertNotIn("Traceback", err)
+        self.assert_gone(tool, child)
+
+    def test_sighup_left_ignored_at_start_does_not_stop_the_tool(self):
+        self.assert_stays_ignored(signal.SIGHUP)
+
+    def test_ctrl_c_left_ignored_at_start_does_not_stop_the_tool(self):
+        self.assert_stays_ignored(signal.SIGINT)
+
+
+class GroupSignalTests(unittest.TestCase):
+    """On macOS killpg answers EPERM for a group that holds only zombies: that group is gone, not an error."""
+
+    def setUp(self):
+        self.game_art = load_game_art()
+
+    def test_group_alive_treats_permission_denied_as_gone(self):
+        denied = PermissionError(1, "Operation not permitted")
+        with mock.patch.object(self.game_art.os, "killpg", side_effect=denied):
+            self.assertFalse(self.game_art.group_alive(4242))
+
+    def test_send_to_group_ignores_permission_denied(self):
+        denied = PermissionError(1, "Operation not permitted")
+        with mock.patch.object(self.game_art.os, "killpg", side_effect=denied) as killpg:
+            self.game_art.send_to_group(4242, signal.SIGTERM)
+        killpg.assert_called_once_with(4242, signal.SIGTERM)
+
+    def test_probe_treats_permission_denied_on_timeout_as_no_answer(self):
+        real_killpg = os.killpg
+
+        def denied(group, number):
+            real_killpg(group, number)  # really kill the probe, so that no process is left behind
+            raise PermissionError(1, "Operation not permitted")
+
+        with mock.patch.object(self.game_art.os, "killpg", side_effect=denied):
+            answer = self.game_art.probe([sys.executable, "-c", "import time; time.sleep(60)"], 0.5)
+        self.assertIsNone(answer)
+
+
+class WithoutBlenderTests(unittest.TestCase):
+    """The model-3d and director skills when only the bpy package is there."""
+
+    def test_the_env_file_names_the_render_script(self):
+        body = env_file_block()
+        self.assertIn('VIEWS="${CLAUDE_PLUGIN_ROOT}/skills/model-3d/scripts/render_views.py"', body)
+        self.assertIn('VIEWS="$VIEWS"', body)
+
+    def test_the_sample_script_saves_a_blend_file_for_the_vr_step(self):
+        text = skill_text("model-3d")
+        step = text.split("## Step 4")[1].split("## Step 5")[0]
+        self.assertIn("save_as_mainfile", step)
+        self.assertNotIn("LOW", step)
+        self.assertIn('"$PWD/art/WP_Sword/WP_Sword.blend"', step)
+        self.assertNotIn("Renders need Blender", text)
+        self.assertIn('blend "$VIEWS" -- assets/WP_Sword.glb', step)
+
+    def test_the_vr_version_is_exported_and_rendered_without_blender(self):
+        blocks = [block for block in bash_blocks("model-3d")
+                  if "vr_version.py" in block and "art/WP_Sword/WP_Sword.blend" in block]
+        self.assertEqual(len(blocks), 1)
+        self.assertNotIn("BLENDER_BIN", blocks[0])
+        self.assertNotIn("export_delivery.py", blocks[0])
+        for phrase in ('"$PWD/assets/WP_Sword_VR.glb"', 'blend "$VIEWS" -- assets/WP_Sword_VR.glb'):
+            self.assertIn(phrase, blocks[0])
+
+    def test_no_upstream_script_is_given_to_blend(self):
+        lines = [line for block in bash_blocks("model-3d") for line in block.replace("\\\n", " ").splitlines()]
+        via_blend = [line for line in lines if re.search(r'"\$S" blend ', line)]
+        self.assertTrue(via_blend)
+        for line in via_blend:
+            with self.subTest(line):
+                for upstream in ("$I3D", "$BS", "$RUN", "$BGS", "export_delivery", "roundtrip", "init_master"):
+                    self.assertNotIn(upstream, line)
+
+    def test_the_skill_says_upstream_scripts_need_an_installed_blender(self):
+        plain = " ".join(skill_text("model-3d").split())
+        self.assertIn("upstream scripts need an installed Blender", plain)
+
+    def test_the_bpy_exporter_writes_the_glb_with_animations_and_visible_objects(self):
+        text = skill_text("model-3d")
+        step = text.split("## Step 5")[1].split("**Look.**")[0]
+        self.assertIn("export_scene.gltf", step)
+        self.assertIn("export_animations=True", step)
+        self.assertIn("use_visible=True", step)
+
+    def test_the_vr_version_reduces_the_low_collection_or_all_scene_meshes(self):
+        script = vr_version_script()
+        self.assertIn('low = bpy.data.collections.get("LOW")', script)
+        self.assertIn("low.all_objects", script)
+        self.assertIn("bpy.context.scene.objects", script)
+        self.assertNotIn("visible_get", script)
+
+    def test_the_vr_version_unhides_each_mesh_it_reduces(self):
+        script = vr_version_script()
+        self.assertIn("hide_set(False)", script)
+        self.assertIn("obj.hide_viewport = False", script)
+        self.assertIn("obj.hide_render = False", script)
+        self.assertLess(script.index("hide_set(False)"), script.index("modifier_apply"))
+
+    def test_the_vr_glb_keeps_only_low_meshes_and_armatures_when_low_exists(self):
+        script = vr_version_script()
+        glb = script.split("if glb:")[1]
+        self.assertIn('"ARMATURE"', glb)
+        self.assertIn("hide_set(True)", glb)
+        self.assertIn("use_visible=True", glb)
+        self.assertLess(glb.index("hide_set(True)"), glb.index("export_scene.gltf"))
+
+    def test_the_director_marks_blocked_rows_and_goes_on(self):
+        plain = " ".join(skill_text("director").split())
+        self.assertIn("`blocked`", plain)
+        self.assertRegex(plain, r"`blocked[^`]*`[^.]*reason|reason[^.]*`blocked")
+        self.assertIn("go on with the next kind", plain)
+
+
+class FlatInstallTests(unittest.TestCase):
+    def test_the_installed_skills_name_a_script_that_is_there(self):
+        with tempfile.TemporaryDirectory() as target:
+            subprocess.run(["git", "init", "-q", target], check=True)
+            run = subprocess.run(["bash", str(ROOT / "scripts/install-skills.sh"), "--with-game-art", target],
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            for name in NEW_SKILLS:
+                with self.subTest(name):
+                    skill = Path(target) / f".claude/skills/game-art-{name}/SKILL.md"
+                    text = skill.read_text(encoding="utf-8")
+                    paths = set(re.findall(r"[\w./-]*game_art\.py", text)) - {"game_art.py"}
+                    self.assertEqual(paths, {".claude/skills/game-art-director/scripts/game_art.py"})
+                    self.assertTrue((Path(target) / paths.pop()).is_file())
+            model = (Path(target) / ".claude/skills/game-art-model-3d/SKILL.md").read_text(encoding="utf-8")
+            paths = set(re.findall(r"[\w./-]*render_views\.py", model)) - {"render_views.py"}
+            self.assertEqual(paths, {".claude/skills/game-art-model-3d/scripts/render_views.py"})
+            self.assertTrue((Path(target) / paths.pop()).is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,25 +1,25 @@
 ---
 name: frames
-description: Re-shoot the project's named observation set, read every frame, and report against the look contract. Does not trigger on a project with no capture endpoint yet (run render-init first), and does not trigger to change a value and compare (that is tune).
+description: Re-shoot the project's named observation set, read every frame, and report against the look contract. Does not trigger on a project with no capture endpoint yet (run game-art-init first), and does not trigger to change a value and compare (that is tune).
 ---
 
-**Usage:** `/render:frames [frame-id ...]`
+**Usage:** `/game-art:frames [frame-id ...]`
 
 Re-observe the named set before and after any change to a perceptual domain, and
 **look at every result**. A green budget table means the costs held, not that
 the output is right.
 
-> **Configuration.** Resolve `<DEV_CMD>` and `<SHOOT_CMD>` from
-> `.claude/sdd/config.json` (`commands.dev`, `commands.shoot`). If absent,
-> read `package.json` scripts — conventionally `dev` and `shoot`. The project's
-> observation set lives where its `render.framesPath` config says, defaulting to
-> `src/theme/frames.*`; its look contract is `docs/standards/art-direction/design.md`.
+> **Configuration.** The project's look contract is
+> `docs/standards/art-direction/design.md`. Its `## Screenshots` section, when there
+> is one, names the `<DEV_CMD>`, the `<SHOOT_CMD>`, the frame list, the theme file and
+> `<shots-dir>`. For anything it does not name, use the defaults: the `dev` and `shoot`
+> scripts in `package.json`, `src/theme/frames.*`, `src/theme/theme.*` and `.shots`.
 
 ---
 
 ## Step 1: Confirm the sensor exists
 
-If the project has no capture endpoint, **stop and run `/render:render-init` first.**
+If the project has no capture endpoint, **stop and run `/game-art:game-art-init` first.**
 Do not attempt a perceptual change without one — see
 `${CLAUDE_PLUGIN_ROOT}/standards/agent-graphics.md`, practice 1.
 
@@ -66,7 +66,7 @@ the strength of a passing budget table.
 ## Step 6: Record anything that threw nothing
 
 If this run found a bug that produced no error and no log — the normal case in
-this domain — run `/render:trap` to add a symptom-keyed row in the same change
+this domain — run `/game-art:trap` to add a symptom-keyed row in the same change
 that fixes it.
 
 ---

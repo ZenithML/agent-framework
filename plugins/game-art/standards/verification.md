@@ -10,8 +10,8 @@ the reason that project reaches a quality bar its owner could not have
 specified in advance.
 
 `agent-graphics.md` is the graphics-specific instance of this standard. The
-skills are `/render:render-init` (build the apparatus), `/render:frames`
-(operate it), `/render:tune` (change one value against it) and `/render:trap`
+skills are `/game-art:game-art-init` (build the apparatus), `/game-art:frames`
+(operate it), `/game-art:tune` (change one value against it) and `/game-art:trap`
 (record what it caught).
 
 ---
@@ -190,19 +190,12 @@ The claim to check for any new domain is: *what does "wrong" look like here, and
 can the agent observe it?* If the answer is no, the observation endpoint is the
 first task in the plan, ahead of the feature.
 
-Specifically for the `sdd` pipeline skills:
+In any pipeline that plans, builds and checks work:
 
-- **`/sdd:plan`** — a design doc touching a perceptual domain must declare which
-  observations verify it and which numeric proxies gate CI, in the same place it
-  declares acceptance criteria. A design that cannot say how it will be seen is
-  not ready.
-- **`/sdd:qa`** — extend from "observable behaviour" to explicitly include
-  *perceptual* observables: re-shoot the named set, read every frame, report
-  against the look contract rather than against a checklist of features.
-- **`/sdd:lint-harness`** — add checks that every standard has a traps table,
-  and that the repo's declared choke points are actually enforced by a rule.
-- **`/sdd:sdd-init`** — when it detects a rendering or UI stack, delegate to
-  `/render:render-init` so a new repo starts with the sensor already wired.
+- **Plan** — a design that touches a perceptual domain declares which observations
+  verify it and which numeric proxies gate CI, next to its acceptance criteria.
+- **Check** — "observable behaviour" includes *perceptual* observables: re-shoot the
+  named set, read every frame, report against the look contract.
 
 ### The part a human still supplies
 

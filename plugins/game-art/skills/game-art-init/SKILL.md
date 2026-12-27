@@ -1,16 +1,16 @@
 ---
-name: render-init
+name: game-art-init
 description: Give a project the sensor — capture endpoint, named observation set, determinism, budgets — before any perceptual work starts. Does not trigger on a project that already has the sensor scaffolded — use frames or tune instead.
 ---
 
-**Usage:** `/render:render-init`
+**Usage:** `/game-art:game-art-init`
 
 Scaffold the verification apparatus for a project whose output is judged by
 looking. **This is the first task in any perceptual plan, not a follow-up.**
 Until it exists, the human is the only sensor in the system and progress is
 bounded by how often they look.
 
-> Run once per project. Afterwards use `/render:frames` and `/render:tune`.
+> Run once per project. Afterwards use `/game-art:frames` and `/game-art:tune`.
 
 ---
 
@@ -77,7 +77,10 @@ exit, and put it back.
 
 - A one-command driver (`shoot` or equivalent) that runs the whole set headless
   and exits non-zero on a breach.
-- The `render.*` keys in `.claude/sdd/config.json`.
+- A `## Screenshots` section in `docs/standards/art-direction/design.md`, only for what
+  differs from the defaults: dev command, shoot command, frame list, theme file and
+  pictures folder (defaults: the `dev` and `shoot` scripts, `src/theme/frames.*`,
+  `src/theme/theme.*`, `.shots`).
 - A traps table in the project's standard, empty but present.
 - The look statement: the target, and a **reference** if one exists. "Make it
   look better" is not actionable; "like *this*" is.

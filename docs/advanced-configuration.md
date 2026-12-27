@@ -61,7 +61,6 @@ Skills use placeholders that map to config keys:
 | `<TEST_CMD>` / `<TEST_CMD> <test-file>` | `commands.test` / `commands.testOne` |
 | `<LINT_CMD>` · `<BUILD_CMD>` | `commands.lint` · `commands.build` |
 | `<DEV_CMD>` · `<DEV_HOST_CMD>` | `commands.dev` · `commands.devHost` |
-| `<SHOOT_CMD>` | `commands.shoot` |
 | `<VERIFY_CMD>` | `commands.verify` |
 | `<SOURCE_DIR>` | `source.dir` |
 | `<ADR_DIR>` | `docs.adrDir` (default `<docs.root>/decisions`) |

@@ -9,10 +9,15 @@
 # Skills install WITHOUT the sdd: namespace but with a flat prefix, so they are
 # invoked as /sdd-ship, /sdd-spec, /sdd-init, etc. and never shadow a built-in.
 #
-# Pass --with-render to additionally install the render plugin (perceptual
+# Pass --with-game-art to additionally install the game-art plugin (perceptual
 # verification: capture endpoint, named observation set, traps). Its skills also
-# install with a flat prefix, so they are invoked as /render-frames,
-# /render-tune, /render-trap, /render-init. Omit it for projects with no visual output.
+# install with a flat prefix, so they are invoked as /game-art-frames,
+# /game-art-tune, /game-art-trap, /game-art-init. Omit it for projects with no visual output.
+# --with-render is the former name of --with-game-art and still works. The game-art skills
+# are installed only when you pass the flag. A re-run without it removes the unedited game-art
+# and render-* skills (the plugin is no longer shipped to that project) and keeps any you
+# edited. A project that installed the render plugin has its render-* skills moved to
+# game-art-* only by a run with --with-game-art or --with-render.
 #
 # --harness picks which agent CLIs the project is wired for (default: claude,agy).
 # .claude/ is always the canonical copy. agy / Antigravity and Codex both read
@@ -38,17 +43,17 @@
 # harness install.
 #
 # Usage:
-#   scripts/install-skills.sh [--dry-run] [--force] [--with-render] [--overwrite-local] [--local] [--harness LIST] <target-project-dir>
-#   scripts/install-skills.sh --status [--with-render] <target-project-dir>
+#   scripts/install-skills.sh [--dry-run] [--force] [--with-game-art] [--overwrite-local] [--local] [--harness LIST] <target-project-dir>
+#   scripts/install-skills.sh --status [--with-game-art] <target-project-dir>
 
 set -euo pipefail
 
 HARNESS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PLUGIN_DIR="$HARNESS_DIR/plugins/sdd"
-RENDER_DIR="$HARNESS_DIR/plugins/render"
+GAME_ART_DIR="$HARNESS_DIR/plugins/game-art"
 DRY_RUN=false
 FORCE=false
-WITH_RENDER=false
+WITH_GAME_ART=false
 OVERWRITE_LOCAL=false
 LOCAL=false
 STATUS=false
@@ -56,13 +61,14 @@ HARNESSES="claude,agy"
 
 usage() {
   cat <<'USAGE' >&2
-Usage: scripts/install-skills.sh [--dry-run] [--force] [--with-render] [--overwrite-local] [--local] [--harness LIST] <target-project-dir>
-       scripts/install-skills.sh --status [--with-render] <target-project-dir>
+Usage: scripts/install-skills.sh [--dry-run] [--force] [--with-game-art] [--overwrite-local] [--local] [--harness LIST] <target-project-dir>
+       scripts/install-skills.sh --status [--with-game-art] <target-project-dir>
   --status          Report drift between the target's install and this checkout; writes nothing
                     (exit 0 in sync, 3 update available or merge pending, 2 no install found)
   --dry-run, -d     Show actions without copying or writing files
   --force, -f       Install even if the target .claude/ has non-harness skills/agents
-  --with-render     Also install the render plugin (perceptual verification)
+  --with-game-art   Also install the game-art plugin (perceptual verification, art director)
+  --with-render     Same as --with-game-art (its former name)
   --overwrite-local Replace harness files edited in the target with the new release
   --local           Personal trial install: git-excluded, hook in settings.local.json, nothing to commit
   --harness LIST    Comma list of claude, agy, codex (default: claude,agy; .claude/ is always installed)
@@ -74,7 +80,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run|-d) DRY_RUN=true; shift ;;
     --force|-f) FORCE=true; shift ;;
-    --with-render) WITH_RENDER=true; shift ;;
+    --with-game-art|--with-render) WITH_GAME_ART=true; shift ;;
     --overwrite-local) OVERWRITE_LOCAL=true; shift ;;
     --local) LOCAL=true; shift ;;
     --status) STATUS=true; shift ;;
@@ -299,15 +305,16 @@ if [ "$LOCAL" = true ]; then
   [ -z "$(git -C "$TARGET" ls-files -- .claude)" ] && LOCAL_PATHS+=(.claude)
 fi
 
-# --status: read-only. Needs an earlier install; picks up the render plugin when
-# that install has it, so render files are not reported as retired.
+# --status: read-only. Needs an earlier install; picks up the game-art plugin when
+# that install has it (under either the game-art or the former render names), so those
+# files are not reported as retired.
 if [ "$STATUS" = true ]; then
   if [ ! -f "$CLAUDE_DIR/sdd/.harness-version" ] && [ ! -f "$CLAUDE_DIR/sdd/.harness-manifest" ]; then
     echo "No sdd harness install found in $TARGET/.claude/ (no .harness-version or .harness-manifest)." >&2
     exit 2
   fi
-  if [ -f "$CLAUDE_DIR/sdd/.harness-manifest" ] && grep -q '"skills/render-' "$CLAUDE_DIR/sdd/.harness-manifest"; then
-    WITH_RENDER=true
+  if [ -f "$CLAUDE_DIR/sdd/.harness-manifest" ] && grep -Eq '"skills/(render|game-art)-' "$CLAUDE_DIR/sdd/.harness-manifest"; then
+    WITH_GAME_ART=true
   fi
 fi
 
@@ -317,7 +324,7 @@ if [ "$DRY_RUN" = true ] && [ "$STATUS" = false ]; then
   echo "DRY-RUN: no changes will be made."
   echo "Planned actions:"
   echo "  - copy plugins/sdd/{skills,agents,standards,scripts,templates/docs,config,hooks} into $CLAUDE_DIR/"
-  [ "$WITH_RENDER" = true ] && echo "  - copy plugins/render/{skills,standards} into $CLAUDE_DIR/"
+  [ "$WITH_GAME_ART" = true ] && echo "  - copy plugins/game-art/{skills,standards} into $CLAUDE_DIR/"
   echo "  - rewrite \${CLAUDE_PLUGIN_ROOT} -> .claude and /sdd:<skill> -> /sdd-<skill> in copied markdown"
   echo "  - keep harness files edited since the last install (manifest: $CLAUDE_DIR/sdd/.harness-manifest)"
   echo "  - declare the SessionStart hook in $SETTINGS"
@@ -379,10 +386,10 @@ cp "$PLUGIN_DIR/config/"*.json "$S/sdd/"
 cp "$PLUGIN_DIR/hooks/remote-session-start.sh" "$S/hooks/"
 cp "$HARNESS_DIR/scripts/sync_mcp.py" "$S/sdd/"
 
-# 1b. The render plugin is opt-in: most projects have nothing to look at.
-if [ "$WITH_RENDER" = true ]; then
-  cp -r "$RENDER_DIR/skills/." "$S/skills/"
-  cp -r "$RENDER_DIR/standards/." "$S/standards/"
+# 1b. The game-art plugin is opt-in: most projects have nothing to look at.
+if [ "$WITH_GAME_ART" = true ]; then
+  cp -r "$GAME_ART_DIR/skills/." "$S/skills/"
+  cp -r "$GAME_ART_DIR/standards/." "$S/standards/"
 fi
 
 # 1b1. Python bytecode a source checkout picks up from running its own tests is
@@ -392,16 +399,21 @@ find "$S" \( -name __pycache__ -type d -prune -exec rm -rf {} + \) -o \( -name '
 # 1b2. Flat skills carry their plugin prefix: <skill> -> <plugin>-<skill> (unless
 #      it already starts with it). Rename the staged dirs, set the frontmatter
 #      name:, and record the map in $S/../renames.json (never installed).
-python3 - "$S" "$STAGE/renames.json" "$WITH_RENDER" "$PLUGIN_DIR/skills" "$RENDER_DIR/skills" <<'PYEOF'
+python3 - "$S" "$STAGE/renames.json" "$WITH_GAME_ART" "$PLUGIN_DIR/skills" "$GAME_ART_DIR/skills" <<'PYEOF'
 import json, os, re, sys
-root, out, with_render, sdd_src, render_src = sys.argv[1:6]
-plugins = [('sdd', sdd_src)] + ([('render', render_src)] if with_render == 'true' else [])
+root, out, with_game_art, sdd_src, game_art_src = sys.argv[1:6]
+plugins = [('sdd', sdd_src)] + ([('game-art', game_art_src)] if with_game_art == 'true' else [])
 renames = {}
 for plugin, src in plugins:
     for skill in sorted(os.listdir(src)):
         if not os.path.isdir(os.path.join(src, skill)):
             continue
         flat = skill if skill.startswith(plugin + '-') else plugin + '-' + skill
+        if plugin == 'game-art':
+            # The former flat names of the render plugin, for the migration of an install
+            # made before the rename: render-frames -> game-art-frames, render-init -> game-art-init.
+            base = skill[len('game-art-'):] if skill.startswith('game-art-') else skill
+            renames['render-' + base] = flat
         if flat == skill:
             continue
         renames[skill] = flat
@@ -426,7 +438,8 @@ PYEOF
 #       line that becomes a copy of a line already in the same fenced block (a
 #       list naming both .claude/skills/ and the plugin's skills/) is dropped.
 #     - Skill paths .claude/skills/<skill>/ -> .claude/skills/<flat>/.
-#     - Invocations /<skill>, $<skill>, /sdd:<skill>, /render:<skill> ->
+#     - Invocations /<skill>, $<skill>, /sdd:<skill>, /game-art:<skill>, and the
+#       former /render:<skill> (former name) ->
 #       /<flat>, $<flat>: flat-installed skills carry no namespace but a prefix.
 #       A note that names the namespaced form on purpose ("or `/sdd:x` when
 #       installed as a plugin") is left as is.
@@ -438,13 +451,13 @@ with open(sys.argv[2]) as fh:
 SOURCE_SKILLS = [d for d in os.listdir(os.path.join(root, "skills")) if os.path.isdir(os.path.join(root, "skills", d))]
 _skills = sorted(set(RENAMES) | set(RENAMES.values()) | set(SOURCE_SKILLS), key=len, reverse=True)
 _alt = '|'.join(re.escape(n) for n in _skills)
-INVOKE = re.compile(r"(?<![^\s`(\['\"])([/$])(?:(?:sdd|render):)?(" + _alt + r")(?![\w/-]|\.\w)")
-PLACEHOLDER = re.compile(r"(?<![^\s`(\['\"])([/$])(sdd|render):(?=<)")
+INVOKE = re.compile(r"(?<![^\s`(\['\"])([/$])(?:(?:sdd|game-art|render):)?(" + _alt + r")(?![\w/-]|\.\w)")
+PLACEHOLDER = re.compile(r"(?<![^\s`(\['\"])([/$])(sdd|game-art|render):(?=<)")
 PATH = re.compile(r'\.claude/skills/(' + _alt + r')/')
 PLUGIN_NOTE = '` when installed as a plugin'
 
 def invoke(m, text):
-    if m.group(0)[1:].startswith(('sdd:', 'render:')) and text.startswith(PLUGIN_NOTE, m.end()):
+    if m.group(0)[1:].startswith(('sdd:', 'game-art:', 'render:')) and text.startswith(PLUGIN_NOTE, m.end()):
         return m.group(0)
     return m.group(1) + RENAMES.get(m.group(2), m.group(2))
 
@@ -516,12 +529,14 @@ if [ "$STATUS" = true ]; then
   ignore_stale=""
   cmp -s "$ignore_file" "$STAGE/ignore-check" || ignore_stale="${ignore_file#"$TARGET"/}"
   rc=0
-  python3 - "$S" "$CLAUDE_DIR" "$HARNESS_VERSION" "$WITH_RENDER" "$TARGET" "$ignore_stale" <<'PYEOF' || rc=$?
+  python3 - "$S" "$CLAUDE_DIR" "$HARNESS_VERSION" "$WITH_GAME_ART" "$TARGET" "$ignore_stale" "$STAGE/renames.json" <<'PYEOF' || rc=$?
 import hashlib, json, os, sys
-stage, dest, source_version, with_render, target, ignore_stale = sys.argv[1:7]
+stage, dest, source_version, with_game_art, target, ignore_stale, renames_path = sys.argv[1:8]
 manifest_path = os.path.join(dest, 'sdd', '.harness-manifest')
 upstream_dir = os.path.join(dest, 'sdd', 'upstream')
 stamp = os.path.join(dest, 'sdd', '.harness-version')
+with open(renames_path) as fh:
+    RENAMES = json.load(fh)
 
 def sha(path):
     with open(path, 'rb') as fh:
@@ -533,27 +548,50 @@ if os.path.isfile(manifest_path):
     with open(manifest_path, encoding='utf-8') as fh:
         old = json.load(fh).get('files', {})
 
-add, update, edited, conflict, remove = [], [], [], [], []
 staged = set()
 for dirpath, _dirs, files in os.walk(stage):
     for name in files:
-        src = os.path.join(dirpath, name)
-        rel = os.path.relpath(src, stage).replace(os.sep, '/')
-        staged.add(rel)
-        dst = os.path.join(dest, rel)
-        if not os.path.exists(dst):
-            add.append(rel)
-            continue
-        current, incoming = sha(dst), sha(src)
-        if current == incoming:
-            continue
-        if old is not None and rel in old and current != old[rel]:
-            (conflict if incoming != old[rel] else edited).append(rel)
-        else:
-            update.append(rel)
+        staged.add(os.path.relpath(os.path.join(dirpath, name), stage).replace(os.sep, '/'))
+
+# A re-run moves an installed file under a former name to its new name (step 2), when the
+# new name is not there yet. An unedited file is a rename; an edited one is kept by the move,
+# so it is reported as a conflict.
+moves, moved_from, moved_to = [], set(), set()
+for key in sorted(old or {}):
+    parts = key.split('/')
+    if len(parts) < 3 or parts[0] != 'skills' or parts[1] not in RENAMES:
+        continue
+    if os.path.islink(os.path.join(dest, 'skills', parts[1])):
+        continue
+    newrel = '/'.join(['skills', RENAMES[parts[1]]] + parts[2:])
+    src = os.path.join(dest, key)
+    if newrel not in staged or not os.path.isfile(src) or os.path.lexists(os.path.join(dest, newrel)):
+        continue
+    moved_from.add(key)
+    moved_to.add(newrel)
+    moves.append((key, newrel, sha(src) != old[key]))
+
+add, update, edited, conflict, remove = [], [], [], [], []
+for key, newrel, is_edited in moves:
+    if is_edited:
+        conflict.append(f'{key} -> {newrel}')
+for rel in sorted(staged):
+    if rel in moved_to:
+        continue
+    dst = os.path.join(dest, rel)
+    if not os.path.exists(dst):
+        add.append(rel)
+        continue
+    current, incoming = sha(dst), sha(os.path.join(stage, rel))
+    if current == incoming:
+        continue
+    if old is not None and rel in old and current != old[rel]:
+        (conflict if incoming != old[rel] else edited).append(rel)
+    else:
+        update.append(rel)
 for rel, digest in (old or {}).items():
     dst = os.path.join(dest, rel)
-    if rel in staged or not os.path.exists(dst):
+    if rel in staged or rel in moved_from or not os.path.exists(dst):
         continue
     (edited if sha(dst) != digest else remove).append(rel)
 pending = []
@@ -573,8 +611,8 @@ else:
     relation = 'behind' if a and b and a < b else 'ahead of this checkout' if a and b else 'differs'
 print(f'sdd harness status: {target}')
 print(f'  installed: {installed}   this checkout: {source_version}   ({relation})')
-if with_render == 'true':
-    print('  includes the render plugin')
+if with_game_art == 'true':
+    print('  includes the game-art plugin')
 if old is None:
     print('  no .harness-manifest: a re-run cannot tell local edits from upstream changes and overwrites them')
 
@@ -584,18 +622,19 @@ def show(label, items, note=''):
     print(f'  {label}: {len(items)}{note}')
     for rel in sorted(items):
         print(f'    {rel}')
+show('would rename', [f'{k} -> {n}' for k, n, e in moves if not e], ' (a re-run moves them to the new name)')
 show('would add', add)
 show('would update', update, ' (unedited, changed upstream)')
 show('would remove', remove, ' (no longer shipped)')
-show('conflicts', conflict, ' (edited locally and changed upstream; a re-run keeps yours and saves upstream to .claude/sdd/upstream/)')
+show('conflicts', conflict, ' (edited locally and changed upstream, or edited under a former name; a re-run keeps yours and saves upstream to .claude/sdd/upstream/)')
 show('pending merges', pending, ' in .claude/sdd/upstream/ (merge by hand, then delete)')
 show('local edits kept', edited, ' (a re-run leaves these alone)')
 if ignore_stale:
     print(f'  ignore block out of date: {ignore_stale} (a re-run rewrites the managed block)')
 
-stale = installed != source_version or add or update or remove or conflict or pending or ignore_stale
+stale = installed != source_version or add or update or remove or conflict or pending or ignore_stale or moves
 if stale:
-    flag = ' --with-render' if with_render == 'true' else ''
+    flag = ' --with-game-art' if with_game_art == 'true' else ''
     print(f'Update: scripts/install-skills.sh{flag} {target}   (then review git diff and commit)')
     sys.exit(3)
 print('In sync: a re-run would change no harness file.')
@@ -886,8 +925,8 @@ report_tracked "$TARGET" "${SHORT_LIVED[@]}"
 printf '%s\n' "$HARNESS_VERSION" > "$CLAUDE_DIR/sdd/.harness-version"
 
 echo ""
-if [ "$WITH_RENDER" = true ]; then
-  echo "Done. sdd harness v${HARNESS_VERSION} + render plugin installed into .claude/."
+if [ "$WITH_GAME_ART" = true ]; then
+  echo "Done. sdd harness v${HARNESS_VERSION} + game-art plugin installed into .claude/."
 else
   echo "Done. sdd harness v${HARNESS_VERSION} installed into .claude/ (skills, agents, standards, templates, config, hook)."
 fi
