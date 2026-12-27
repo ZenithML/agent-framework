@@ -1140,6 +1140,103 @@ class StudioDocsTests(unittest.TestCase):
         self.assertNotIn("ships no rendering code", text)
 
 
+RENDER_VIEWS = SKILLS / "model/scripts/render_views.py"
+
+
+def load_render_views():
+    spec = importlib.util.spec_from_file_location("render_views_script", RENDER_VIEWS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class RenderViewsTests(unittest.TestCase):
+    """The parts of render_views.py that need no bpy."""
+
+    def test_it_loads_without_bpy(self):
+        load_render_views()
+        self.assertNotIn("bpy", sys.modules)
+
+    def test_arguments_are_those_after_the_double_dash(self):
+        views = load_render_views()
+        for argv in (["blender", "-b", "-P", "render_views.py", "--", "a.glb", "out"],
+                     ["render_views.py", "--", "a.glb", "out"]):
+            args = views.parse_args(argv)
+            self.assertEqual((args.file, args.out_dir, args.size), ("a.glb", "out", 768))
+        self.assertEqual(views.parse_args(["x", "--", "a.glb", "out", "--size", "512"]).size, 512)
+
+    def test_wrong_arguments_exit_2(self):
+        views = load_render_views()
+        for argv in (["x"], ["x", "--", "a.glb"], ["x", "--", "a.glb", "out", "--size", "0"],
+                     ["x", "--", "a.glb", "out", "--size", "big"]):
+            with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    views.parse_args(argv)
+                self.assertEqual(raised.exception.code, 2)
+
+    def test_higher_lods_colliders_and_their_children_are_left_out(self):
+        views = load_render_views()
+        parents = {"Body_LOD0": None, "Body_LOD1": None, "Body_LOD2.001": None, "Hat": "Body_LOD1", "Gem": None,
+                   "COL_body": None, "UCX_box": None, "wall-colonly": None, "Lamp": "COL_body",
+                   "Strap": "Body_LOD0"}
+        self.assertEqual(views.left_out(parents), {"Body_LOD1", "Body_LOD2.001", "Hat", "COL_body", "UCX_box",
+                                                   "wall-colonly", "Lamp"})
+        self.assertEqual(views.left_out({"A_LOD1": None, "A_LOD2": None}), {"A_LOD2"})
+
+    def test_the_camera_distance_puts_the_outermost_point_on_the_edge(self):
+        views = load_render_views()
+        # points are (right, up, away from the camera) from the centre of the bounds
+        self.assertAlmostEqual(views.camera_distance([(1, 0, 0), (0, -2, 0)], 0.5), 4.0)
+        self.assertAlmostEqual(views.camera_distance([(1, 0, -3), (0, 0, 3)], 0.5), 5.0)
+
+    def test_the_three_views(self):
+        self.assertEqual(list(load_render_views().VIEWS), ["front", "side", "three_quarter"])
+
+    def test_a_missing_or_unreadable_file_is_said_plainly(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "text.glb").write_text("not a model", encoding="utf-8")
+            for name in ("gone.glb", "text.glb"):
+                with self.subTest(name):
+                    run = subprocess.run([sys.executable, str(RENDER_VIEWS), "--", name, "out"], cwd=folder,
+                                         capture_output=True, text=True, timeout=60)
+                    self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                    self.assertIn(name, run.stderr)
+                    self.assertNotIn("Traceback", run.stderr)
+                    self.assertFalse((Path(folder) / "out").exists())
+
+
+class WithoutBlenderTests(unittest.TestCase):
+    """The model and workshop skills when only the bpy package is there."""
+
+    def test_the_env_file_names_the_render_script(self):
+        body = env_file_block()
+        self.assertIn('VIEWS="${CLAUDE_PLUGIN_ROOT}/skills/model/scripts/render_views.py"', body)
+        self.assertIn('VIEWS="$VIEWS"', body)
+
+    def test_the_sample_script_saves_a_blend_file_with_a_low_collection(self):
+        text = skill_text("model")
+        step = text.split("## Step 4")[1].split("## Step 5")[0]
+        self.assertIn("save_as_mainfile", step)
+        self.assertIn('collections.new("LOW")', step)
+        self.assertIn('"$PWD/art/WP_Sword/WP_Sword.blend"', step)
+        self.assertNotIn("Renders need Blender", text)
+        self.assertIn('blend "$VIEWS" -- assets/WP_Sword.glb', step)
+
+    def test_the_vr_version_is_exported_and_rendered_without_blender(self):
+        blocks = [block for block in bash_blocks("model")
+                  if "vr_version.py" in block and "art/WP_Sword/WP_Sword.blend" in block]
+        self.assertEqual(len(blocks), 1)
+        self.assertNotIn("BLENDER_BIN", blocks[0])
+        for phrase in ('blend "$I3D"/scripts/export_delivery.py', 'blend "$VIEWS" -- assets/WP_Sword_VR.glb'):
+            self.assertIn(phrase, blocks[0])
+
+    def test_the_workshop_marks_blocked_rows_and_goes_on(self):
+        plain = " ".join(skill_text("workshop").split())
+        self.assertIn("`blocked`", plain)
+        self.assertRegex(plain, r"`blocked[^`]*`[^.]*reason|reason[^.]*`blocked")
+        self.assertIn("go on with the next kind", plain)
+
+
 class FlatInstallTests(unittest.TestCase):
     def test_the_installed_skills_name_a_script_that_is_there(self):
         with tempfile.TemporaryDirectory() as target:
@@ -1154,6 +1251,10 @@ class FlatInstallTests(unittest.TestCase):
                     paths = set(re.findall(r"[\w./-]*studio\.py", text)) - {"studio.py"}
                     self.assertEqual(paths, {".claude/skills/studio-workshop/scripts/studio.py"})
                     self.assertTrue((Path(target) / paths.pop()).is_file())
+            model = (Path(target) / ".claude/skills/studio-model/SKILL.md").read_text(encoding="utf-8")
+            paths = set(re.findall(r"[\w./-]*render_views\.py", model)) - {"render_views.py"}
+            self.assertEqual(paths, {".claude/skills/studio-model/scripts/render_views.py"})
+            self.assertTrue((Path(target) / paths.pop()).is_file())
 
 
 if __name__ == "__main__":
