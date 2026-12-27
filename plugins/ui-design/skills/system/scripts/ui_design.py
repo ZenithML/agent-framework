@@ -51,21 +51,64 @@ def yaml_parts(text):
         yield block.group(1)
 
 
-def is_pair(entry):
-    return all(re.search(rf"(?<![\w-])[\"']?{key}[\"']?[ \t]*:", entry) for key in ("backgroundColor", "textColor"))
+NAMED_COLOURS = frozenset("""transparent aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond
+blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue
+darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred
+darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray
+dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow
+grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral
+lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue
+lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue
+mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue
+mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen
+paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue
+saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen
+steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen""".split())
+CSS_COLOUR = re.compile(r"#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)"
+                        r"\((?!.*var\().*\)", re.IGNORECASE)
+TOKEN_COLOUR = re.compile(r"\{colors\.[^{}]+\}")
+# One YAML value: quoted, a {reference}, or plain (which cannot start with `#`, that is a comment).
+_VALUE = r"""("[^"\n]*"|'[^'\n]*'|\{[^{}\n]*\}|(?:[^,{}()\n#'"](?:[^,{}()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*)?)"""
 
 
-def count_pairs(text):
-    """The `components` entries that have both backgroundColor and textColor, block or flow style."""
-    count = 0
+def colour_of(entry, key):
+    """The value of `key` in one components entry, without quotes; None when the entry has no such key."""
+    found = re.search(rf"(?<![\w-])[\"']?{key}[\"']?[ \t]*:[ \t]*{_VALUE}", entry)
+    return found and re.split(r"\s#", found.group(1))[0].strip().strip("\"'").strip()
+
+
+def flow_entries(text):
+    """The entries of a flow mapping that starts at text[0] == "{", split at its own commas."""
+    depth, start, quote = 0, 1, None
+    for at, char in enumerate(text):
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char in "{[(":
+            depth += 1
+        elif char in "}])":
+            depth -= 1
+            if not depth:
+                yield text[start:at]
+                return
+        elif char == "," and depth == 1:
+            yield text[start:at]
+            start = at + 1
+
+
+def component_entries(text):
+    """The text of each `components` entry, block or flow style."""
     for part in yaml_parts(text):
         lines = [line for line in part.splitlines() if line.strip() and not line.lstrip().startswith("#")]
         for at, line in enumerate(lines):
             if not line.startswith("components:"):
                 continue
-            if "{" in line:  # the whole mapping in flow style
-                count += sum(is_pair(group) for group in re.findall(r"\{[^{}]*:[^{}]*(?:\{[^{}]*\}[^{}]*)*\}",
-                                                                     line.split("{", 1)[1]))
+            rest = "\n".join([line[len("components:"):], *lines[at + 1:]]).lstrip()
+            if rest.startswith("#"):
+                rest = rest.partition("\n")[2].lstrip()
+            if rest.startswith("{"):
+                yield from flow_entries(re.sub(r"(?m)\s#[^\"'\n]*$", "", rest))
                 continue
             entries, indent = [], None
             for child in lines[at + 1:]:
@@ -77,8 +120,27 @@ def count_pairs(text):
                     entries.append(child)
                 else:
                     entries[-1] += "\n" + child
-            count += sum(map(is_pair, entries))
-    return count
+            yield from entries
+
+
+def count_pairs(text):
+    """The number of text pairs that the linter can compute."""
+    return text_pairs(text)[0]
+
+
+def text_pairs(text):
+    """(number of pairs the linter can compute, names of the entries whose pair it skips)."""
+    count, skipped = 0, []
+    for entry in component_entries(text):
+        values = [colour_of(entry, key) for key in ("backgroundColor", "textColor")]
+        if None in values:
+            continue
+        if all(value.lower() in NAMED_COLOURS or CSS_COLOUR.fullmatch(value) or TOKEN_COLOUR.fullmatch(value)
+               for value in values):
+            count += 1
+        else:
+            skipped.append(entry.strip().split(":", 1)[0].strip().strip("\"'"))
+    return count, skipped
 
 
 def run_linter(npx, path):
@@ -125,7 +187,9 @@ def lint(args):
     if not any(rule == "token-summary" for _, rule, _, _ in lines):
         say(f"nothing was checked: the linter read no design tokens in {args.file} (see its message above).")
         return 2
-    pairs = count_pairs(text)
+    pairs, skipped = text_pairs(text)
+    for name in skipped:
+        print(f"not checked: components.{name}")
     print(f"text pairs checked: {pairs}" if pairs else "contrast: no pair to check")
     return int(any(severity == "error" or rule == "contrast-ratio" for severity, rule, _, _ in lines))
 
@@ -147,8 +211,16 @@ HSL = rf"(?<![\w-])hsla?\(\s*(?P<h>{_NUMBER})(?:deg)?{_SEP}(?P<s>{_NUMBER})%?{_S
 COLOUR = re.compile(f"{HEX}|{RGB}|{HSL}", re.IGNORECASE)
 
 # Strings are matched so that a `/*` or `//` inside one opens no comment. A quote after a letter is an apostrophe.
-COMMENT = re.compile(r"""(?P<string>"(?:\\.|[^"\\\n])*"|(?<![A-Za-z0-9])'(?:\\.|[^'\\\n])*')"""
-                     r"""|/\*.*?\*/|<!--.*?-->|(?<!\S)//[^\n]*""", re.DOTALL)
+_STRING = r""""(?:\\.|[^"\\\n])*"|(?<![A-Za-z0-9])'(?:\\.|[^'\\\n])*'"""
+_OTHER_COMMENTS = r"<!--.*?-->|(?<!\S)//[^\n]*"
+CSS_COMMENT = re.compile(rf"(?P<string>{_STRING})|/\*.*?\*/|{_OTHER_COMMENTS}", re.DOTALL)
+# Scripts also have template literals and regex literals (`/\/*$/`), so `/*` opens a comment only where
+# code can start one. A missed comment is better than a hidden colour.
+SCRIPT_COMMENT = re.compile(rf"(?P<string>{_STRING}|`(?:\\.|[^`\\])*`)|(?<![^\s{{(;,])/\*.*?\*/|{_OTHER_COMMENTS}",
+                            re.DOTALL)
+# `design-ok` in a comment inside a template literal (CSS in JS) still marks its line.
+TEMPLATE_MARKER = re.compile(r"(?<![^\s{(;,])/\*(?:(?!\*/)[^\n])*design-ok")
+AT_RULE_VALUE = re.compile(r"\s*@(?!(?:at-root|scope|supports|nest)\b)")
 STYLE_BLOCK = re.compile(r"<style\b[^>]*>(.*?)</style>", re.DOTALL | re.IGNORECASE)
 LINK_BEFORE = re.compile(r"""(?:\b(?:href|to)\s*=\s*\{?\s*["'`]?|\burl\(\s*["']?)$""", re.IGNORECASE)
 WORD_BEFORE = re.compile(r"(?<![\w.#-])([A-Za-z]+)[ \t]+$")
@@ -157,7 +229,7 @@ BORDER_STYLES = {"solid", "dashed", "dotted", "double", "groove", "ridge", "inse
 
 def channel(text):
     """One rgb() channel, a number or a percentage, as 0 to 255."""
-    value = float(text[:-1]) * 2.55 if text.endswith("%") else float(text)
+    value = float(text[:-1]) * 255 / 100 if text.endswith("%") else float(text)
     return min(255, max(0, int(value + 0.5)))
 
 
@@ -185,8 +257,17 @@ def blank(text):
     return re.sub(r"[^\n]", " ", text)
 
 
-def without_comments(text):
-    return COMMENT.sub(lambda m: m.group(0) if m.group("string") else blank(m.group(0)), text)
+def without_comments(text, suffix):
+    def strip(pattern, part):
+        return pattern.sub(lambda m: m.group(0) if m.group("string") else blank(m.group(0)), part)
+
+    if suffix in STYLE_SHEETS:
+        return strip(CSS_COMMENT, text)
+    parts, end = [], 0
+    for block in STYLE_BLOCK.finditer(text):
+        parts += [strip(SCRIPT_COMMENT, text[end:block.start(1)]), strip(CSS_COMMENT, block.group(1))]
+        end = block.end(1)
+    return "".join(parts) + strip(SCRIPT_COMMENT, text[end:])
 
 
 def counts_in_code(text, match, in_style):
@@ -198,7 +279,10 @@ def counts_in_code(text, match, in_style):
         return False
     if in_style:  # a selector is followed by `{` before the next `;` or `}`
         end = re.compile(r"[{;}]").search(text, match.end())
-        return not (end and end.group(0) == "{")
+        if not (end and end.group(0) == "{"):
+            return True
+        # Before that `{`, a hex in an at-rule's prelude (`@include button(#f00) {`) is still a value.
+        return bool(AT_RULE_VALUE.match(re.split(r"[;{}]", text[max(0, match.start() - 500):match.start()])[-1]))
     if before and not (before[-1].isspace() or before[-1] in "\"'`[(,:"):
         return False
     digits = match.group("hex")
@@ -211,10 +295,10 @@ def counts_in_code(text, match, in_style):
 
 def code_colours(text, suffix):
     """(line, rgb) for every colour value in one source file; `design-ok` comments skip their line."""
-    code = without_comments(text)
+    code = without_comments(text, suffix)
     code = re.sub(r"#\{[^{}\n]*\}", lambda m: blank(m.group(0)), code)  # SCSS interpolation
     skipped = {number for number, (old, new) in enumerate(zip(text.split("\n"), code.split("\n")), 1)
-               if old.count("design-ok") > new.count("design-ok")}
+               if old.count("design-ok") > new.count("design-ok") or TEMPLATE_MARKER.search(new)}
     if suffix in STYLE_SHEETS:
         styles = [(0, len(code))]
     else:
@@ -256,7 +340,7 @@ def files_under(path):
         listed = git_output(path, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
         if listed is not None:
             names = dict.fromkeys(listed.split("\0"))  # a file in a merge conflict is listed three times
-            return [path / name for name in names if name]
+            return [path / name for name in names if name and not (path / name).is_symlink()]
     found = []
     for folder, folders, names in os.walk(path):
         folders[:] = sorted(set(folders) - {"node_modules", ".git"})
@@ -337,7 +421,9 @@ def drift(args):
 # --- svg --------------------------------------------------------------------------------------
 
 SVG_NS = "http://www.w3.org/2000/svg"
-BANNED = ("script", "foreignObject", "text", "image")
+BANNED = ("script", "foreignObject", "text", "image", "set", "animate", "animateTransform", "animateMotion")
+SHAPES = ("path", "line", "polyline", "polygon", "rect", "circle", "ellipse")
+NOT_DRAWN = ("defs", "clipPath", "mask", "marker", "symbol", "pattern")
 COLOUR_PROPERTIES = ("fill", "stroke", "color", "stop-color", "flood-color", "lighting-color")
 ALLOWED_COLOUR = re.compile(r"currentcolor|none|url\(\s*[\"']?#[^)]*\)", re.IGNORECASE)
 OUTSIDE_URL = re.compile(r"url\(\s*[\"']?(?!\s*[\"']?#)|@import", re.IGNORECASE)
@@ -378,6 +464,18 @@ def width_of(value):
     return f"{float(number.group(1)):g}" if number else value.strip()
 
 
+def shape_without_width(element, stroke="none", width=None):
+    """True when a drawn shape has a stroke and neither it nor a parent sets its stroke-width."""
+    own = {name: value for name, value in element.attrib.items() if name in ("stroke", "stroke-width")}
+    own.update(declarations(element.get("style", "")))
+    stroke = own.get("stroke", stroke).strip().lower()
+    if own.get("stroke-width", "inherit").strip() != "inherit":
+        width = own["stroke-width"]
+    if local(element.tag) in SHAPES:
+        return stroke != "none" and width is None
+    return any(shape_without_width(child, stroke, width) for child in element if local(child.tag) not in NOT_DRAWN)
+
+
 def check_icon(root, stylesheet):
     """([(rule, message)], unsafe, stroke widths) for one parsed icon."""
     broken, unsafe, widths, stroked = [], [], set(), False
@@ -385,6 +483,8 @@ def check_icon(root, stylesheet):
         unsafe.append(("link", "an xml-stylesheet instruction is an outside link"))
     if local(root.tag) != "svg":
         broken.append(("root", "the root element is not svg"))
+    elif root.tag != f"{{{SVG_NS}}}svg":
+        broken.append(("xmlns", f'the root needs xmlns="{SVG_NS}", or it does not show as an image file'))
     if root.get("viewBox") != "0 0 24 24":
         broken.append(("viewBox", 'viewBox must be "0 0 24 24"'))
     if root.get("fill") is None and "fill" not in dict(declarations(root.get("style", ""))):
@@ -415,7 +515,8 @@ def check_icon(root, stylesheet):
                 stroked = stroked or (name == "stroke" and value.strip().lower() != "none")
             elif name == "stroke-width":
                 widths.add(width_of(value))
-    if stroked and not widths:
+    styled = any(local(e.tag) == "style" and "stroke-width" in "".join(e.itertext()) for e in root.iter())
+    if (stroked and not widths) or (not styled and shape_without_width(root)):
         widths.add("1")  # SVG's default
     return broken + unsafe, bool(unsafe), widths
 
@@ -438,7 +539,7 @@ def write_sheet(path, icons):
                         "</figcaption></figure>" for name, root in icons)
         sections.append(f'<section style="background:{background};color:{foreground}"><h2>{theme}</h2>'
                         f"{cells}</section>")
-    page = ('<!doctype html>\n<meta charset="utf-8">\n<title>Icons</title>\n<style>body{margin:0;font:12px sans-serif}'
+    page = ('<!doctype html>\n<meta charset="utf-8">\n<meta name="ui-design-sheet">\n<title>Icons</title>\n<style>body{margin:0;font:12px sans-serif}'
             "section{padding:16px}figure{display:inline-block;margin:8px;text-align:center}"
             "img{margin:0 6px;vertical-align:middle}</style>\n" + "\n".join(sections) + "\n")
     Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -510,7 +611,8 @@ def command_drift(tokens):
 
 def command_svg(tokens):
     parser = parser_for("svg", "Check SVG icons: viewBox 0 0 24 24, a fill on the root, only currentColor or none,\n"
-                               "one stroke-width, no script, text, image, event attribute, outside link or DOCTYPE.\n"
+                               "one stroke-width, the SVG xmlns, no script, animation, text, image, event attribute,\n"
+                               "outside link or DOCTYPE.\n"
                                "Exit 0 all pass; 1 a rule is broken; 2 no file or an unreadable one.")
     parser.add_argument("files", nargs="+", metavar="FILE")
     parser.add_argument("--sheet", metavar="OUT.html", help="write one page with every icon at 16, 24 and 48 px")

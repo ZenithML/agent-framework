@@ -27,7 +27,7 @@ the main components (button, card, input, navigation).
 - An app with a light and a dark theme gets `light` and `dark` groups under `colors`. A one-theme
   app gets no groups.
 - A value that you had to choose yourself goes in a list under `### Chosen, not found in the code`,
-  at the end of the Overview section.
+  at the end of the Overview section. Leave the `### Chosen` list out when nothing was chosen.
 - Each place where text sits on a colour becomes a `components` entry with a `backgroundColor` and a
   `textColor`, one per theme. The linter checks only these pairs.
 - **Text pairs below WCAG AA (4.5:1): keep the real values** in the file. Show each failing pair

@@ -21,10 +21,11 @@ only after a yes.
 One SVG per icon, named in lower case with dashes. Every file:
 
 - one grid, 24 by 24: `viewBox="0 0 24 24"`;
+- the SVG `xmlns` on the root element (without it the file does not show as an image);
 - one stroke width and one corner style across the set;
 - a `fill` on the root element (without one a shape is black);
 - only `currentColor` or `none` as colours;
-- no script, no text, no image, no outside link.
+- no script, no animation, no text, no image, no outside link.
 
 ```xml
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -53,7 +54,7 @@ node "$S" "${TMPDIR:-/tmp}/icons-sheet.html"
 Open the pictures of the sheet. Each icon reads at 16 px, looks the same weight as the others and
 shows on light and dark. Fix what does not, then check again.
 
-Without Node or a browser (exit 3), say that the icons were not looked at. Ask the user to install
+Without Node (`node: command not found`) or a browser (exit 3), say that the icons were not looked at. Ask the user to install
 it; do not install it yourself.
 
 ## Step 5: Show

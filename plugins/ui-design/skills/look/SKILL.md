@@ -43,7 +43,7 @@ S="${CLAUDE_PLUGIN_ROOT}/skills/look/scripts/shoot.mjs"
 node "$S" --dark-attr data-theme=dark http://localhost:3000/
 ```
 
-An app with no dark theme gives the same note; say that.
+An app with no dark theme gives the same note; say that. An icon sheet made by `icons` gets no note.
 
 ## Step 2: Open every picture
 

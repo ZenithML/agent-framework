@@ -43,7 +43,7 @@
 | harness-review: findings per gate in each ship run, numbers per gate over merged PRs, a skill that proposes what to fix, keep, scale or cut (0.31.0, bench 0.4.0) | [`requirements.md`](specs/harness-review/requirements.md), [`design.md`](specs/harness-review/design.md) | Approved |
 | fewer-checks: mutation, import-rule and test-list checks, the second reviewer and the `strict` profile removed (0.35.0) | [`requirements.md`](specs/fewer-checks/requirements.md), [`design.md`](specs/fewer-checks/design.md) | Approved |
 | game-art: the `render` plugin becomes `game-art`, a game art package: 3D in Blender, 2D, budgets for PC and VR (0.36.0, game-art 0.4.0) | [`requirements.md`](specs/game-art/requirements.md), [`design.md`](specs/game-art/design.md) | Approved |
-| ui-design: one `DESIGN.md` that every screen follows, icons and pictures of real pages (0.37.0, ui-design 0.1.0) | [`requirements.md`](specs/ui-design/requirements.md), [`design.md`](specs/ui-design/design.md) | Review |
+| ui-design: one `DESIGN.md` that every screen follows, icons and pictures of real pages (0.37.0, ui-design 0.1.0) | [`requirements.md`](specs/ui-design/requirements.md), [`design.md`](specs/ui-design/design.md) | Approved |
 | no-setup: commands and linter found by a script, built-in sensitive files, short pull request text (0.34.0) | [`requirements.md`](specs/no-setup/requirements.md), [`design.md`](specs/no-setup/design.md) | Approved |
 
 ## Research

@@ -2,7 +2,7 @@
 // Pictures of real pages at desktop and phone width, light and dark, with a report.json.
 // Opens only the pages it is given; never signs in, sends a form or installs anything.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -19,7 +19,7 @@ Options:
   --dark-class NAME       add this class to the root element before the dark picture
   --dark-attr NAME=VALUE  set this attribute on the root element before the dark picture
   --wait MS               wait this long after the page has loaded (default 0)
-  --timeout MS            load limit per page (default 30000)
+  --timeout MS            limit for loading, reading and picturing a page (default 30000)
   --help                  show this text
 
 Exit codes:
@@ -33,6 +33,8 @@ const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 const SCHEMES = ['light', 'dark'];
 const MAX_HEIGHT = 10000;
 const SAME = 'dark: same picture as light';
+const HINT = '(set the theme with --dark-class or --dark-attr)';
+const PICTURE_NAME = /^\d{2,}-[a-z0-9-]+-\d+-(light|dark)\.png$/;
 
 function fail(code, message) {
   process.stderr.write(`shoot: ${message}\n`);
@@ -146,6 +148,37 @@ function slug(url) {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50).replace(/^-|-$/g, '') || 'page';
 }
 
+// A page that blocks its main thread never answers, so every call into it has the time limit.
+function within(promise, ms) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the page did not answer in ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+// Removes the pictures that the last report in a reused folder names, and that report. Nothing else.
+function removeLastRun(out) {
+  const report = join(out, 'report.json');
+  let pictures;
+  try {
+    pictures = JSON.parse(readFileSync(report, 'utf8')).pictures;
+  } catch {
+    return;
+  }
+  if (!Array.isArray(pictures)) return;
+  for (const file of pictures.map((p) => p?.file)) {
+    if (!PICTURE_NAME.test(file ?? '') || !existsSync(join(out, file))) continue;
+    unlinkSync(join(out, file));
+  }
+  unlinkSync(report);
+}
+
+// Runs in the page.
+function isIconSheet() {
+  return Boolean(document.querySelector('meta[name="ui-design-sheet"]'));
+}
+
 // Runs in the page.
 function setDark({ className, attribute }) {
   if (className) document.documentElement.classList.add(className);
@@ -189,13 +222,14 @@ function smallTargets() {
   });
 }
 
-async function picture(browser, page, viewport, scheme, options, path) {
+async function picture(browser, page, viewport, scheme, options, path, sheets) {
   const result = {
     target: page.target, url: page.url, status: null, width: viewport.width, scheme,
     file: null, error: null, consoleErrors: [], overflow: 0, cut: false,
   };
   // A fresh context per picture: no sign-in and no stored settings.
   const context = await browser.newContext({ viewport, colorScheme: scheme, reducedMotion: 'reduce' });
+  const ask = (call) => within(call, options.timeout);
   try {
     const tab = await context.newPage();
     tab.on('console', (message) => {
@@ -205,20 +239,21 @@ async function picture(browser, page, viewport, scheme, options, path) {
     const response = await tab.goto(page.url, { waitUntil: 'load', timeout: options.timeout });
     if (response && /^https?:/.test(response.url())) result.status = response.status();
     await tab.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-    if (scheme === 'dark') await tab.evaluate(setDark, options.dark);
+    if (scheme === 'dark') await ask(tab.evaluate(setDark, options.dark));
     await tab.waitForTimeout(options.wait);
     result.url = tab.url();
-    const size = await tab.evaluate(measure);
+    const size = await ask(tab.evaluate(measure));
+    if (await ask(tab.evaluate(isIconSheet))) sheets.add(page);
     result.overflow = size.overflow;
     result.cut = size.height > MAX_HEIGHT;
-    if (viewport.width < 500) result.smallTargets = await tab.evaluate(smallTargets);
+    if (viewport.width < 500) result.smallTargets = await ask(tab.evaluate(smallTargets));
     const clip = result.cut ? { x: 0, y: 0, width: size.width, height: MAX_HEIGHT } : undefined;
-    await tab.screenshot({ path, fullPage: true, clip, animations: 'disabled' });
+    await ask(tab.screenshot({ path, fullPage: true, clip, animations: 'disabled', timeout: options.timeout }));
     result.file = basename(path);
   } catch (error) {
     result.error = error.message.split('\n')[0];
   } finally {
-    await context.close();
+    await ask(context.close()).catch(() => {});
   }
   return result;
 }
@@ -227,11 +262,13 @@ async function main() {
   const options = readArguments();
   const browser = await launch();
   const pictures = [];
+  const sheets = new Set(); // icon sheets fix their own colours, so light and dark are meant to match
   let out;
   try {
     try {
       out = options.out ? resolve(options.out) : mkdtempSync(join(tmpdir(), 'shoot-'));
       mkdirSync(out, { recursive: true });
+      removeLastRun(out);
     } catch (error) {
       process.stderr.write(`shoot: cannot write to the folder: ${error.message}\n`);
       process.exitCode = 2;
@@ -242,13 +279,13 @@ async function main() {
       const stem = `${String(index + 1).padStart(2, '0')}-${slug(page.url)}`;
       // The pictures of one page are taken side by side, so a dead page costs one load limit.
       const taken = await Promise.all(VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => picture(
-        browser, page, viewport, scheme, options, join(out, `${stem}-${viewport.width}-${scheme}.png`),
+        browser, page, viewport, scheme, options, join(out, `${stem}-${viewport.width}-${scheme}.png`), sheets,
       ))));
-      for (const light of taken.filter((p) => p.scheme === 'light' && p.file)) {
+      for (const light of taken.filter((p) => p.scheme === 'light' && p.file && !sheets.has(page))) {
         const dark = taken.find((p) => p.scheme === 'dark' && p.width === light.width);
         if (dark.file && readFileSync(join(out, light.file)).equals(readFileSync(join(out, dark.file)))) {
           dark.note = SAME;
-          console.log(`${SAME}: ${page.target} at ${dark.width}`);
+          console.log(`${SAME}: ${page.target} at ${dark.width} ${HINT}`);
         }
       }
       for (const p of taken) {
@@ -262,7 +299,8 @@ async function main() {
     writeFileSync(join(out, 'report.json'), `${JSON.stringify({ pictures }, null, 2)}\n`);
     console.log(`${pictures.filter((p) => p.file).length} pictures and report.json in ${out}`);
   } finally {
-    await browser.close();
+    // A browser that does not close is killed: Playwright does that when the process exits.
+    await within(browser.close(), options.timeout).catch(() => process.exit());
   }
 }
 
