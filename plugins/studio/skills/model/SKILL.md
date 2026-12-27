@@ -311,9 +311,6 @@ bpy.ops.object.join()
 bpy.context.object.name = "WP_Sword_LOD0"
 bpy.context.scene.cursor.location = (0, 0, 0.1)  # the grip is the origin
 bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
-low = bpy.data.collections.new("LOW")  # step 5 exports what is in LOW
-bpy.context.scene.collection.children.link(low)
-low.objects.link(bpy.context.object)
 for path in (out, blend):
     os.makedirs(os.path.dirname(path), exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=out, export_format="GLB")
@@ -371,20 +368,18 @@ import re
 import sys
 import bpy
 
-source, out, ratio = sys.argv[sys.argv.index("--") + 1:]
+source, out, ratio, *glb = sys.argv[sys.argv.index("--") + 1:]  # glb: optional GLB path
 bpy.ops.wm.open_mainfile(filepath=source)
 lower_lod = re.compile(r"_LOD[1-9]\d*(\.\d+)?$")
 for obj in list(bpy.data.objects):
     if obj.type == "MESH" and lower_lod.search(obj.name):
         bpy.data.objects.remove(obj)
-low = bpy.data.collections.get("LOW")
-for obj in list(low.all_objects if low else bpy.context.scene.objects):
-    if obj.type != "MESH" or obj.name.startswith(("COL_", "UCX_")) or float(ratio) >= 1:
+for obj in list(bpy.context.scene.objects):  # visible meshes only; the GLB keeps what is visible
+    if obj.type != "MESH" or not obj.visible_get() or obj.name.startswith(("COL_", "UCX_")) or float(ratio) >= 1:
         continue
     if obj.data.shape_keys:
         raise SystemExit(f"{obj.name} has shape keys: reduce a copy by hand")
     obj.data = obj.data.copy()
-    obj.hide_set(False)
     bpy.context.view_layer.objects.active = obj
     modifier = obj.modifiers.new("vr", "DECIMATE")
     modifier.ratio = float(ratio)
@@ -397,6 +392,8 @@ for image in bpy.data.images:
         image.scale(round(width * shrink), round(height * shrink))
         image.pack()
 bpy.ops.wm.save_as_mainfile(filepath=out)
+if glb:  # our own glTF export: animations, and only the visible objects (armatures too)
+    bpy.ops.export_scene.gltf(filepath=glb[0], export_format="GLB", export_animations=True, use_visible=True)
 ```
 
 ```bash
@@ -416,14 +413,13 @@ cp art/CH_Knight/exports-vr/CH_Knight_VR.glb assets/CH_Knight_VR.glb
 More than 3 materials: atlas them first.
 
 **Without Blender**, a `bpy` prop or weapon from step 4 goes through the same steps with `blend`.
-If it passes `--profile vr`, copy it; else make the VR version from its `.blend` (here at 0.6):
+Here upstream scripts need an installed Blender, so this path runs only our own scripts. If the
+prop passes `--profile vr`, copy it; else make the VR version from its `.blend` (here at 0.6).
+`vr_version.py` writes the GLB too, through its own glTF export:
 
 ```bash
 . art/build/env.sh
-python3 "$S" blend art/build/vr_version.py -- "$PWD/art/WP_Sword/WP_Sword.blend" "$PWD/art/WP_Sword/WP_Sword_vr.blend" 0.6
-python3 "$S" blend "$I3D"/scripts/export_delivery.py -- --blend art/WP_Sword/WP_Sword_vr.blend \
-  --out art/WP_Sword/exports-vr --name WP_Sword_VR --format GLB
-cp art/WP_Sword/exports-vr/WP_Sword_VR.glb assets/WP_Sword_VR.glb
+python3 "$S" blend art/build/vr_version.py -- "$PWD/art/WP_Sword/WP_Sword.blend" "$PWD/art/WP_Sword/WP_Sword_vr.blend" 0.6 "$PWD/assets/WP_Sword_VR.glb"
 python3 "$S" blend "$VIEWS" -- assets/WP_Sword_VR.glb art/WP_Sword/review-vr
 ```
 
