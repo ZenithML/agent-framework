@@ -1380,7 +1380,8 @@ class StopTests(ScriptCase):
     def test_ctrl_c_stops_the_tool_and_its_children_and_exits_130(self):
         code, tool, child, err = self.stop(signal.SIGINT)
         self.assertEqual(code, 130, err)
-        self.assertNotIn("Traceback", err)
+        # The fake tool prints its own KeyboardInterrupt traceback on the shared stderr; studio's file must not appear.
+        self.assertNotIn(str(SCRIPT), err)
         self.assert_gone(tool, child)
 
     def test_a_tool_that_ignores_sigterm_is_killed_after_a_grace_period(self):
