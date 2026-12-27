@@ -75,10 +75,11 @@ S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
 python3 "$S" pixel --grid art/pixel/sword.txt --out-dir art/pixel/sword
 ```
 
-The folder gets `frame-<name>.png` per frame, `preview-x16.png` and `report.json`. Read the
-preview. A broken grid exits non-zero and names the frame and row; fix that row. Copy the frames
-you use to the asset folder. `--subject "a red potion" --size 16` in place of `--grid` has Claude
-draw it in a run of its own; prefer your own grid.
+The folder gets `frame-<name>.png` per frame, `preview-x<n>.png` (enlarged n times: x16 for
+16 px, x10 for 24 px) and `report.json`. Read the preview. A broken grid exits non-zero and names
+the frame and row; fix that row. Copy the frames you use to the asset folder.
+`--subject "a red potion" --size 16` in place of `--grid` has Claude draw it in a run of its own;
+prefer your own grid.
 
 ## Step 3c: Painted
 
