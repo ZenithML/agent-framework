@@ -6,8 +6,8 @@
 #
 #   flat         scripts/install-skills.sh into an empty project: skills, agents,
 #                hook, version stamp; a re-run is idempotent and keeps local
-#                edits; --with-studio adds studio (--with-render is its alias); a render install
-#                moves to studio-* keeping edits; --dry-run writes nothing; a project's own skills survive;
+#                edits; --with-game-art adds game-art (--with-render is its alias); a render install
+#                moves to game-art-* keeping edits; --dry-run writes nothing; a project's own skills survive;
 #                --local leaves nothing to commit, even from a worktree symlinked to it;
 #                --status reports drift (add/update/remove, edits, conflicts, pending merges, MCP) read-only
 #   vendor       scripts/vendor.sh: the vendored marketplace installs sdd@<key>
@@ -94,9 +94,9 @@ PY
   find "$1/.claude/skills" -mindepth 1 -type d -empty -delete 2>/dev/null
 }
 
-# Simulate an install of the former render plugin (flat names render-*), from a studio
-# install made by the new installer: rename the studio skill dirs back to their render
-# names (render-init for studio-init), restore each SKILL.md name: and rehash it, and
+# Simulate an install of the former render plugin (flat names render-*), from a game-art
+# install made by the new installer: rename the game-art skill dirs back to their render
+# names (render-init for game-art-init), restore each SKILL.md name: and rehash it, and
 # rename the manifest keys. The body text stays as the new release wrote it, as downgrade does.
 as_render_flat() {
   python3 - "$1/.claude" <<'PY'
@@ -104,8 +104,8 @@ import hashlib, json, os, re, sys
 claude = sys.argv[1]
 mf = os.path.join(claude, 'sdd', '.harness-manifest')
 data = json.load(open(mf))
-former = {'studio-frames': 'render-frames', 'studio-tune': 'render-tune',
-          'studio-trap': 'render-trap', 'studio-dcg': 'render-dcg', 'studio-init': 'render-init'}
+former = {'game-art-frames': 'render-frames', 'game-art-tune': 'render-tune',
+          'game-art-trap': 'render-trap', 'game-art-dcg': 'render-dcg', 'game-art-init': 'render-init'}
 files = {}
 for key, h in data['files'].items():
     parts = key.split('/')
@@ -202,9 +202,9 @@ test_flat() {
   check "no source-form skill invocations left in installed markdown" python3 - "$ROOT/plugins/sdd/skills" "$p/.claude" <<'PY'
 import os, re, sys
 src, root = sys.argv[1:3]
-names = sorted((n for d in (src, os.path.join(os.path.dirname(os.path.dirname(src)), 'studio', 'skills')) for n in os.listdir(d)
-                if not n.startswith(('sdd-', 'studio-'))), key=len, reverse=True)
-rx = re.compile(r"(?<![^\s`(\['\"])([/$])(?:(?:sdd|studio|render):)?(" + '|'.join(map(re.escape, names)) + r")(?![\w/-]|\.\w)")
+names = sorted((n for d in (src, os.path.join(os.path.dirname(os.path.dirname(src)), 'game-art', 'skills')) for n in os.listdir(d)
+                if not n.startswith(('sdd-', 'game-art-'))), key=len, reverse=True)
+rx = re.compile(r"(?<![^\s`(\['\"])([/$])(?:(?:sdd|game-art|render):)?(" + '|'.join(map(re.escape, names)) + r")(?![\w/-]|\.\w)")
 bad = []
 for base in ('skills', 'agents', 'standards', 'templates/agent-routing.md'):
     path = os.path.join(root, base)
@@ -260,19 +260,19 @@ PY
   check "docs give /sdd-ship for flat installs" \
     bash -c "grep -q '/sdd-ship' '$ROOT/docs/installation.md' && grep -q '/sdd-ship' '$ROOT/docs/plugins.md'"
   check "plugin source keeps name: ship" bash -c "head -3 '$ROOT/plugins/sdd/skills/ship/SKILL.md' | grep -qx 'name: ship'"
-  # The prefix arrived in sdd 0.20.0 / render 0.3.0 (studio 0.4.0 is the render plugin renamed);
+  # The prefix arrived in sdd 0.20.0 / render 0.3.0 (game-art 0.4.0 is the render plugin renamed);
   # both manifests must agree on a version at least that.
-  check "sdd >= 0.20.0 and studio >= 0.4.0, same in both manifests" python3 - "$ROOT" <<'PY'
+  check "sdd >= 0.20.0 and game-art >= 0.4.0, same in both manifests" python3 - "$ROOT" <<'PY'
 import json, sys
 root = sys.argv[1]
 v = lambda s: tuple(int(x) for x in s.split("."))
 m = {x['name']: x['version'] for x in json.load(open(f'{root}/.claude-plugin/marketplace.json'))['plugins']}
 sdd = json.load(open(f'{root}/plugins/sdd/.claude-plugin/plugin.json'))['version']
-studio = json.load(open(f'{root}/plugins/studio/.claude-plugin/plugin.json'))['version']
-sys.exit(not (m['sdd'] == sdd and m['studio'] == studio and v(sdd) >= (0, 20, 0) and v(studio) >= (0, 4, 0)))
+game_art = json.load(open(f'{root}/plugins/game-art/.claude-plugin/plugin.json'))['version']
+sys.exit(not (m['sdd'] == sdd and m['game-art'] == game_art and v(sdd) >= (0, 20, 0) and v(game_art) >= (0, 4, 0)))
 PY
-  check "marketplace renames.render is studio" \
-    bash -c "python3 -c \"import json,sys; sys.exit(json.load(open('$MARKETPLACE')).get('renames',{}).get('render') != 'studio')\""
+  check "marketplace renames.render is game-art" \
+    bash -c "python3 -c \"import json,sys; sys.exit(json.load(open('$MARKETPLACE')).get('renames',{}).get('render') != 'game-art')\""
 
   git -C "$p" add -A && git -C "$p" -c user.name=t -c user.email=t@t commit -qm installed
   "$install" "$p" >/dev/null 2>&1
@@ -320,19 +320,19 @@ PY
   check "gate scripts installed" test -x "$p/.claude/scripts/gate-design.py"
   check "gate-review installed" test -x "$p/.claude/scripts/gate-review.py"
 
-  local r; r="$(new_project studio)"
-  "$install" --with-studio "$r" >/dev/null 2>&1
-  check "--with-studio adds studio skills" test -f "$r/.claude/skills/studio-frames/SKILL.md"
-  check "--with-studio adds dcg skill" test -f "$r/.claude/skills/studio-dcg/SKILL.md"
-  check "--with-studio names: studio-frames, studio-init, no double prefix" \
-    bash -c "grep -qx 'name: studio-frames' '$r/.claude/skills/studio-frames/SKILL.md' && grep -qx 'name: studio-init' '$r/.claude/skills/studio-init/SKILL.md' && test ! -e '$r/.claude/skills/studio-studio-init' && test ! -e '$r/.claude/skills/frames' && test ! -e '$r/.claude/skills/render-frames'"
-  check "--with-studio: no source-form studio invocations or paths" \
-    bash -c "! grep -rnE '[/$](studio:)?(frames|tune|trap|dcg)([^[:alnum:]/._-]|\$)|\.claude/skills/(frames|tune|trap|dcg)/' '$r/.claude' | grep -v 'when installed as a plugin'"
-  check "--with-studio: /studio-frames and /studio-tune referenced" \
-    bash -c "grep -rqF '/studio-frames' '$r/.claude/skills' && grep -rqF '/studio-tune' '$r/.claude/skills'"
-  check "--with-studio: no /studio:, /sdd: or /render: invocation left (except plugin notes)" python3 - "$r/.claude" <<'PY'
+  local r; r="$(new_project game-art)"
+  "$install" --with-game-art "$r" >/dev/null 2>&1
+  check "--with-game-art adds game-art skills" test -f "$r/.claude/skills/game-art-frames/SKILL.md"
+  check "--with-game-art adds dcg skill" test -f "$r/.claude/skills/game-art-dcg/SKILL.md"
+  check "--with-game-art names: game-art-frames, game-art-init, no double prefix" \
+    bash -c "grep -qx 'name: game-art-frames' '$r/.claude/skills/game-art-frames/SKILL.md' && grep -qx 'name: game-art-init' '$r/.claude/skills/game-art-init/SKILL.md' && test ! -e '$r/.claude/skills/game-art-game-art-init' && test ! -e '$r/.claude/skills/frames' && test ! -e '$r/.claude/skills/render-frames'"
+  check "--with-game-art: no source-form game-art invocations or paths" \
+    bash -c "! grep -rnE '[/$](game-art:)?(frames|tune|trap|dcg|director|model-3d|draw-2d)([^[:alnum:]/._-]|\$)|\.claude/skills/(frames|tune|trap|dcg|director|model-3d|draw-2d|game-art-init)/' '$r/.claude' | grep -v 'when installed as a plugin'"
+  check "--with-game-art: /game-art-frames and /game-art-tune referenced" \
+    bash -c "grep -rqF '/game-art-frames' '$r/.claude/skills' && grep -rqF '/game-art-tune' '$r/.claude/skills'"
+  check "--with-game-art: no /game-art:, /sdd: or /render: invocation left (except plugin notes)" python3 - "$r/.claude" <<'PY'
 import os, re, sys
-rx = re.compile(r"(?<![^\s`(\['\"])[/$](?:sdd|studio|render):[a-z][\w-]*")
+rx = re.compile(r"(?<![^\s`(\['\"])[/$](?:sdd|game-art|render):[a-z][\w-]*")
 bad = []
 for d, _, fs in os.walk(sys.argv[1]):
     for f in fs:
@@ -346,12 +346,14 @@ for d, _, fs in os.walk(sys.argv[1]):
 print('\n'.join(bad))
 sys.exit(1 if bad else 0)
 PY
-  check "--with-studio adds dcg standard" test -f "$r/.claude/standards/digital-content-generation.md"
-  # --with-render is the former name of the flag: it still installs studio, and no render- dir.
+  check "--with-game-art names: director, model-3d, draw-2d carry the prefix" \
+    bash -c "for n in game-art-director game-art-model-3d game-art-draw-2d; do grep -qx \"name: \$n\" '$r/.claude/skills/'\$n/SKILL.md || exit 1; done; grep -qF '/game-art-model-3d' '$r/.claude/skills/game-art-director/SKILL.md' && grep -qF '/game-art-draw-2d' '$r/.claude/skills/game-art-director/SKILL.md'"
+  check "--with-game-art adds dcg standard" test -f "$r/.claude/standards/digital-content-generation.md"
+  # --with-render is the former name of the flag: it still installs game-art, and no render- dir.
   local ra; ra="$(new_project render-alias)"
   "$install" --with-render "$ra" >/dev/null 2>&1
-  check "--with-render (alias) installs studio-frames and studio-init" \
-    bash -c "test -f '$ra/.claude/skills/studio-frames/SKILL.md' && test -f '$ra/.claude/skills/studio-init/SKILL.md'"
+  check "--with-render (alias) installs game-art-frames and game-art-init" \
+    bash -c "test -f '$ra/.claude/skills/game-art-frames/SKILL.md' && test -f '$ra/.claude/skills/game-art-init/SKILL.md'"
   check "--with-render (alias) creates no render- skill dir" bash -c "! ls '$ra/.claude/skills' | grep -q '^render-'"
 
   local d; d="$(new_project dry)"
@@ -555,43 +557,43 @@ PY
   check "pending upstream copy does not overwrite an existing flat copy" \
     grep -qx newer "$m4/.claude/sdd/upstream/skills/sdd-ship/x.md"
 
-  # Render upgrade: an install of the former render plugin (render-* names) moves to studio-*.
-  local r1 r2 r3; r1="$(new_project up-render)"; "$install" --with-studio "$r1" >/dev/null 2>&1; as_render_flat "$r1"
+  # Render upgrade: an install of the former render plugin (render-* names) moves to game-art-*.
+  local r1 r2 r3; r1="$(new_project up-render)"; "$install" --with-game-art "$r1" >/dev/null 2>&1; as_render_flat "$r1"
   check "simulated old render install has render-frames/ and render-init/" \
-    bash -c "test -f '$r1/.claude/skills/render-frames/SKILL.md' && test -f '$r1/.claude/skills/render-init/SKILL.md' && test ! -e '$r1/.claude/skills/studio-frames'"
-  "$install" --with-studio "$r1" >"$WORK/r1.out" 2>"$WORK/r1.err"
-  check "studio upgrade: render-* moved to studio-*, Renamed printed" \
-    bash -c "test ! -e '$r1/.claude/skills/render-frames' && test -f '$r1/.claude/skills/studio-frames/SKILL.md' && grep -qxF '  Renamed skills/render-frames/ -> skills/studio-frames/' '$WORK/r1.out' && grep -qxF 'name: studio-frames' '$r1/.claude/skills/studio-frames/SKILL.md'"
-  check "studio upgrade: render-init/ moved to studio-init/" \
-    bash -c "test ! -e '$r1/.claude/skills/render-init' && grep -qxF 'name: studio-init' '$r1/.claude/skills/studio-init/SKILL.md' && grep -qxF '  Renamed skills/render-init/ -> skills/studio-init/' '$WORK/r1.out'"
-  check "studio upgrade: no render- dir and no render- manifest key left" \
+    bash -c "test -f '$r1/.claude/skills/render-frames/SKILL.md' && test -f '$r1/.claude/skills/render-init/SKILL.md' && test ! -e '$r1/.claude/skills/game-art-frames'"
+  "$install" --with-game-art "$r1" >"$WORK/r1.out" 2>"$WORK/r1.err"
+  check "game-art upgrade: render-* moved to game-art-*, Renamed printed" \
+    bash -c "test ! -e '$r1/.claude/skills/render-frames' && test -f '$r1/.claude/skills/game-art-frames/SKILL.md' && grep -qxF '  Renamed skills/render-frames/ -> skills/game-art-frames/' '$WORK/r1.out' && grep -qxF 'name: game-art-frames' '$r1/.claude/skills/game-art-frames/SKILL.md'"
+  check "game-art upgrade: render-init/ moved to game-art-init/" \
+    bash -c "test ! -e '$r1/.claude/skills/render-init' && grep -qxF 'name: game-art-init' '$r1/.claude/skills/game-art-init/SKILL.md' && grep -qxF '  Renamed skills/render-init/ -> skills/game-art-init/' '$WORK/r1.out'"
+  check "game-art upgrade: no render- dir and no render- manifest key left" \
     bash -c "! ls '$r1/.claude/skills' | grep -q '^render-' && ! grep -q 'skills/render-' '$r1/.claude/sdd/.harness-manifest'"
 
   # An edited render skill keeps its edit under the new name; upstream's copy is named for a merge.
-  r3="$(new_project up-render-edited)"; "$install" --with-studio "$r3" >/dev/null 2>&1; as_render_flat "$r3"
+  r3="$(new_project up-render-edited)"; "$install" --with-game-art "$r3" >/dev/null 2>&1; as_render_flat "$r3"
   echo "local edit" >> "$r3/.claude/skills/render-tune/SKILL.md"
-  "$install" --with-studio "$r3" >"$WORK/r3.out" 2>"$WORK/r3.err"
-  check "studio upgrade keeps an edited render skill as studio-tune with its edit" \
-    bash -c "grep -qx 'local edit' '$r3/.claude/skills/studio-tune/SKILL.md' && grep -qx 'name: studio-tune' '$r3/.claude/skills/studio-tune/SKILL.md' && test ! -e '$r3/.claude/skills/render-tune'"
-  check "studio upgrade names the conflict and saves upstream to .claude/sdd/upstream/" \
-    bash -c "grep -qF 'skills/studio-tune/SKILL.md' '$WORK/r3.err' && test -f '$r3/.claude/sdd/upstream/skills/studio-tune/SKILL.md'"
+  "$install" --with-game-art "$r3" >"$WORK/r3.out" 2>"$WORK/r3.err"
+  check "game-art upgrade keeps an edited render skill as game-art-tune with its edit" \
+    bash -c "grep -qx 'local edit' '$r3/.claude/skills/game-art-tune/SKILL.md' && grep -qx 'name: game-art-tune' '$r3/.claude/skills/game-art-tune/SKILL.md' && test ! -e '$r3/.claude/skills/render-tune'"
+  check "game-art upgrade names the conflict and saves upstream to .claude/sdd/upstream/" \
+    bash -c "grep -qF 'skills/game-art-tune/SKILL.md' '$WORK/r3.err' && test -f '$r3/.claude/sdd/upstream/skills/game-art-tune/SKILL.md'"
 
   # A run stopped half way through the move leaves both names. The next run removes the
   # unedited old file, keeps the edited one with a warning, and writes the release copy.
-  local h1; h1="$(new_project half-moved)"; "$install" --with-studio "$h1" >/dev/null 2>&1; as_render_flat "$h1"
-  mkdir -p "$h1/.claude/skills/studio-frames" && cp "$h1/.claude/skills/render-frames/SKILL.md" "$h1/.claude/skills/studio-frames/SKILL.md"
-  cp -r "$h1/.claude/skills/render-tune" "$h1/.claude/skills/studio-tune"
+  local h1; h1="$(new_project half-moved)"; "$install" --with-game-art "$h1" >/dev/null 2>&1; as_render_flat "$h1"
+  mkdir -p "$h1/.claude/skills/game-art-frames" && cp "$h1/.claude/skills/render-frames/SKILL.md" "$h1/.claude/skills/game-art-frames/SKILL.md"
+  cp -r "$h1/.claude/skills/render-tune" "$h1/.claude/skills/game-art-tune"
   echo "local edit" >> "$h1/.claude/skills/render-tune/SKILL.md"
-  "$install" --with-studio "$h1" >"$WORK/h1.out" 2>"$WORK/h1.err"
-  check "half-moved: unedited render-frames/ removed, studio-frames/ is the release copy" \
-    bash -c "test ! -e '$h1/.claude/skills/render-frames' && grep -qxF 'name: studio-frames' '$h1/.claude/skills/studio-frames/SKILL.md'"
+  "$install" --with-game-art "$h1" >"$WORK/h1.out" 2>"$WORK/h1.err"
+  check "half-moved: unedited render-frames/ removed, game-art-frames/ is the release copy" \
+    bash -c "test ! -e '$h1/.claude/skills/render-frames' && grep -qxF 'name: game-art-frames' '$h1/.claude/skills/game-art-frames/SKILL.md'"
   check "half-moved: edited render-tune/ kept, named in a warning" \
     bash -c "grep -qx 'local edit' '$h1/.claude/skills/render-tune/SKILL.md' && grep -qF 'legacy skill directory .claude/skills/render-tune/' '$WORK/h1.err'"
 
-  r2="$(new_project up-render-noflag)"; "$install" --with-studio "$r2" >/dev/null 2>&1; as_render_flat "$r2"
+  r2="$(new_project up-render-noflag)"; "$install" --with-game-art "$r2" >/dev/null 2>&1; as_render_flat "$r2"
   "$install" "$r2" >/dev/null 2>"$WORK/r2.err"
-  check "render upgrade without --with-studio retires unedited render files" \
-    bash -c "test ! -e '$r2/.claude/skills/render-frames' && test ! -e '$r2/.claude/skills/studio-frames' && test ! -e '$r2/.claude/skills/render-dcg' && test -f '$r2/.claude/skills/sdd-ship/SKILL.md'"
+  check "render upgrade without --with-game-art retires unedited render files" \
+    bash -c "test ! -e '$r2/.claude/skills/render-frames' && test ! -e '$r2/.claude/skills/game-art-frames' && test ! -e '$r2/.claude/skills/render-dcg' && test -f '$r2/.claude/skills/sdd-ship/SKILL.md'"
 
   # --status: read-only drift report. 0 in sync, 3 update available, 2 no install.
   local s0 rc; s0="$(new_project status-none)"
@@ -648,23 +650,23 @@ PY2
   check "--status: a --local install is in sync without a .gitignore" test "$rc" -eq 0
   local s3; s3="$(new_project status-render)"; "$install" --with-render "$s3" >/dev/null 2>&1
   "$install" --status "$s3" >"$WORK/s3.out" 2>&1; rc=$?
-  check "--status: a studio install (via the --with-render alias) is detected and in sync" \
-    bash -c "test $rc -eq 0 && grep -qF 'includes the studio plugin' '$WORK/s3.out'"
+  check "--status: a game-art install (via the --with-render alias) is detected and in sync" \
+    bash -c "test $rc -eq 0 && grep -qF 'includes the game-art plugin' '$WORK/s3.out'"
 
   # --status on a former render install: renames are listed, not as added, removed or kept.
-  local s7; s7="$(new_project status-render-flat)"; "$install" --with-studio "$s7" >/dev/null 2>&1; as_render_flat "$s7"
+  local s7; s7="$(new_project status-render-flat)"; "$install" --with-game-art "$s7" >/dev/null 2>&1; as_render_flat "$s7"
   "$install" --status "$s7" >"$WORK/s7.out" 2>&1; rc=$?
   check "--status: a former render install exits 3" test "$rc" -eq 3
   check "--status: lists the renames under would rename" \
-    bash -c "grep -qF 'would rename: ' '$WORK/s7.out' && grep -qxF '    skills/render-frames/SKILL.md -> skills/studio-frames/SKILL.md' '$WORK/s7.out' && grep -qxF '    skills/render-init/SKILL.md -> skills/studio-init/SKILL.md' '$WORK/s7.out'"
+    bash -c "grep -qF 'would rename: ' '$WORK/s7.out' && grep -qxF '    skills/render-frames/SKILL.md -> skills/game-art-frames/SKILL.md' '$WORK/s7.out' && grep -qxF '    skills/render-init/SKILL.md -> skills/game-art-init/SKILL.md' '$WORK/s7.out'"
   check "--status: renamed files are not reported as added, removed or kept" \
     bash -c "! grep -qE 'would add|would remove|local edits kept' '$WORK/s7.out'"
-  check "--status: the update hint says --with-studio" grep -qF "Update: scripts/install-skills.sh --with-studio $s7" "$WORK/s7.out"
-  local s8; s8="$(new_project status-render-edited)"; "$install" --with-studio "$s8" >/dev/null 2>&1; as_render_flat "$s8"
+  check "--status: the update hint says --with-game-art" grep -qF "Update: scripts/install-skills.sh --with-game-art $s7" "$WORK/s7.out"
+  local s8; s8="$(new_project status-render-edited)"; "$install" --with-game-art "$s8" >/dev/null 2>&1; as_render_flat "$s8"
   echo "local edit" >> "$s8/.claude/skills/render-tune/SKILL.md"
   "$install" --status "$s8" >"$WORK/s8.out" 2>&1; rc=$?
   check "--status: an edited former file is a conflict, not a rename" \
-    bash -c "test $rc -eq 3 && grep -A1 -F 'conflicts: 1' '$WORK/s8.out' | grep -qF 'skills/render-tune/SKILL.md -> skills/studio-tune/SKILL.md'"
+    bash -c "test $rc -eq 3 && grep -A1 -F 'conflicts: 1' '$WORK/s8.out' | grep -qF 'skills/render-tune/SKILL.md -> skills/game-art-tune/SKILL.md'"
   local s4; s4="$(new_project status-codex)"
   printf '%s\n' '{"mcpServers":{"ok":{"url":"https://o.test/mcp"}}}' > "$s4/.mcp.json"
   "$install" --harness codex "$s4" >/dev/null 2>&1

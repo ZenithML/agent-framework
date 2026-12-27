@@ -1,6 +1,6 @@
-"""Guard the rename of the render plugin to studio (docs/specs/studio-art, Architecture 1, 4 and 5).
+"""Guard the rename of the render plugin to game-art (docs/specs/game-art, Architecture 1, 4 and 5).
 
-(a) The marketplace lists studio, maps the old name, and the plugin manifest agrees with its listing.
+(a) The marketplace lists game-art, maps the old name, and the plugin manifest agrees with its listing.
 (b) No live document, skill, standard or script names the old invocation `/render:` or the old
     path `plugins/render/`. A line that names the former name (it says "former" or "renames") is allowed.
 (c) The `render` config key stays: a config with a `render` section matches the schema's property names.
@@ -8,7 +8,7 @@
 
 The installer's migration of an installed render plugin is in tests/install-paths.sh.
 
-(e) The workshop script, studio.py (Architecture 2, the failure matrix and the test scenarios). Its
+(e) The director script, game_art.py (Architecture 2, the failure matrix and the test scenarios). Its
     upstream tools are fakes on a temporary PATH that record their arguments and environment; a local
     git repository stands in for the pinned skill sets. No test needs the network.
 """
@@ -32,12 +32,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKETPLACE = ROOT / ".claude-plugin/marketplace.json"
-STUDIO = ROOT / "plugins/studio"
+GAME_ART = ROOT / "plugins/game-art"
 SDD = ROOT / "plugins/sdd"
 SCHEMA = SDD / "config/config.schema.json"
 
-OLD_INVOCATION = re.compile(r"/render:[a-z<]")
-OLD_PATH = re.compile(r"plugins/render/")
+OLD_INVOCATION = re.compile(r"/(?:render|studio):[a-z<]")
+OLD_PATH = re.compile(r"plugins/(?:render|studio)/")
 FORMER = re.compile(r"former|formerly|renames", re.IGNORECASE)
 LIVE_DIRS = {"docs", "plugins", "scripts", ".claude-plugin", ".github"}
 LIVE_FILES = {"README.md", "CONTRIBUTING.md"}
@@ -65,19 +65,19 @@ class MarketplaceTests(unittest.TestCase):
         self.market = json.loads(MARKETPLACE.read_text(encoding="utf-8"))
         self.entries = {p["name"]: p for p in self.market["plugins"]}
 
-    def test_renames_map_render_to_studio(self):
-        self.assertEqual(self.market.get("renames", {}).get("render"), "studio")
+    def test_renames_map_render_to_game_art(self):
+        self.assertEqual(self.market.get("renames", {}).get("render"), "game-art")
 
-    def test_studio_is_listed_and_render_is_not(self):
-        self.assertIn("studio", self.entries)
-        self.assertEqual(self.entries["studio"]["source"], "./plugins/studio")
+    def test_game_art_is_listed_and_render_is_not(self):
+        self.assertIn("game-art", self.entries)
+        self.assertEqual(self.entries["game-art"]["source"], "./plugins/game-art")
         self.assertNotIn("render", self.entries)
 
-    def test_studio_manifest_agrees_with_its_listing(self):
-        manifest = json.loads((STUDIO / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["name"], "studio")
+    def test_game_art_manifest_agrees_with_its_listing(self):
+        manifest = json.loads((GAME_ART / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "game-art")
         self.assertEqual(manifest["version"], "0.4.0")
-        self.assertEqual(self.entries["studio"]["version"], manifest["version"])
+        self.assertEqual(self.entries["game-art"]["version"], manifest["version"])
 
     def test_sdd_is_0_36_0_everywhere(self):
         sdd = json.loads((SDD / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
@@ -96,12 +96,12 @@ class NoOldNameTests(unittest.TestCase):
                     hits.append(f"{rel}:{number}: {line.strip()[:120]}")
         self.assertEqual(hits, [], "\n".join(hits[:20]))
 
-    def test_studio_skills_are_invoked_under_studio(self):
-        names = sorted(p.parent.name for p in (STUDIO / "skills").glob("*/SKILL.md"))
-        self.assertEqual(names, ["art", "dcg", "frames", "model", "studio-init", "trap", "tune", "workshop"])
-        init = (STUDIO / "skills/studio-init/SKILL.md").read_text(encoding="utf-8")
-        self.assertRegex(init, r"(?m)^name: studio-init$")
-        self.assertIn("/studio:frames", (STUDIO / "skills/frames/SKILL.md").read_text(encoding="utf-8"))
+    def test_game_art_skills_are_invoked_under_game_art(self):
+        names = sorted(p.parent.name for p in (GAME_ART / "skills").glob("*/SKILL.md"))
+        self.assertEqual(names, ["dcg", "director", "draw-2d", "frames", "game-art-init", "model-3d", "trap", "tune"])
+        init = (GAME_ART / "skills/game-art-init/SKILL.md").read_text(encoding="utf-8")
+        self.assertRegex(init, r"(?m)^name: game-art-init$")
+        self.assertIn("/game-art:frames", (GAME_ART / "skills/frames/SKILL.md").read_text(encoding="utf-8"))
 
 
 class ConfigKeyTests(unittest.TestCase):
@@ -120,28 +120,28 @@ class ConfigKeyTests(unittest.TestCase):
         self.assertEqual(set(config["render"]) - set(props), set())
         self.assertIs(render.get("additionalProperties"), False)
 
-    def test_descriptions_name_the_studio_plugin(self):
+    def test_descriptions_name_the_game_art_plugin(self):
         text = SCHEMA.read_text(encoding="utf-8")
-        self.assertIn("read by the studio plugin (formerly render)", text)
+        self.assertIn("read by the game-art plugin (formerly render)", text)
         self.assertNotIn("read by the render plugin", text)
 
 
 class DevScriptTests(unittest.TestCase):
-    def test_dev_takes_the_studio_flag_and_the_old_alias(self):
+    def test_dev_takes_the_game_art_flag_and_the_old_alias(self):
         with tempfile.TemporaryDirectory() as fake_dir:
             fake = Path(fake_dir) / "claude"
             fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n', encoding="utf-8")
             fake.chmod(0o755)
             env = dict(os.environ, PATH=f"{fake_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-            for flag in ("--with-studio", "--with-render"):
+            for flag in ("--with-game-art", "--with-render"):
                 run = subprocess.run(["bash", str(ROOT / "scripts/dev.sh"), flag], env=env,
                                      capture_output=True, text=True)
                 self.assertEqual(run.returncode, 0, run.stderr)
-                self.assertIn(f"{ROOT}/plugins/studio", run.stdout.splitlines(), flag)
+                self.assertIn(f"{ROOT}/plugins/game-art", run.stdout.splitlines(), flag)
 
 
-SCRIPT = STUDIO / "skills/workshop/scripts/studio.py"
-ART = STUDIO / "standards/art.md"
+SCRIPT = GAME_ART / "skills/director/scripts/game_art.py"
+ART = GAME_ART / "standards/art.md"
 MAC_BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
 BASE = ("https://raw.githubusercontent.com/gamedev-skills/awesome-gamedev-agent-skills/"
         "2edd54a2af7234030770e862b155057df79988be/skills/disciplines/create-game-assets/scripts")
@@ -170,8 +170,8 @@ sys.exit(code)
 """
 
 
-def load_studio():
-    spec = importlib.util.spec_from_file_location("studio_script", SCRIPT)
+def load_game_art():
+    spec = importlib.util.spec_from_file_location("game_art_script", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -203,7 +203,7 @@ class ScriptCase(unittest.TestCase):
     def remove(self, name):
         (self.bin / name).unlink()
 
-    def run_studio(self, *args, **env):
+    def run_game_art(self, *args, **env):
         return subprocess.run([sys.executable, str(SCRIPT), *args], env=dict(self.env, **env),
                               cwd=str(self.tmp), capture_output=True, text=True, timeout=60,
                               stdin=subprocess.DEVNULL)
@@ -226,14 +226,14 @@ class ScriptCase(unittest.TestCase):
 
 class PassThroughTests(ScriptCase):
     def test_pixel_grid_goes_to_the_pinned_sprite_gen(self):
-        run = self.run_studio("pixel", "--grid", "p.txt", "--out-dir", "out")
+        run = self.run_game_art("pixel", "--grid", "p.txt", "--out-dir", "out")
         self.assertEqual(run.returncode, 0, run.stderr)
         call = self.only_call()
         self.assertEqual(call["prog"], "uvx")
         self.assertEqual(call["argv"], SPRITE + ["pixel-draw", "--grid", "p.txt", "--out-dir", "out"])
 
     def test_pixel_subject_passes_through(self):
-        run = self.run_studio("pixel", "--subject", "a red potion", "--size", "16", "--out-dir", "out")
+        run = self.run_game_art("pixel", "--subject", "a red potion", "--size", "16", "--out-dir", "out")
         self.assertEqual(run.returncode, 0, run.stderr)
         calls = self.calls()
         self.assertEqual([(c["prog"], c["argv"]) for c in calls], [
@@ -241,7 +241,7 @@ class PassThroughTests(ScriptCase):
             ("uvx", SPRITE + ["pixel-draw", "--subject", "a red potion", "--size", "16", "--out-dir", "out"])])
 
     def test_pixel_subject_takes_a_token_sign_in(self):
-        run = self.run_studio("pixel", "--subject", "x", "--out-dir", "o",
+        run = self.run_game_art("pixel", "--subject", "x", "--out-dir", "o",
                               FAKE_CLAUDE='{"loggedIn": true, "authMethod": "oauth_token"}')
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual([c["prog"] for c in self.calls()], ["claude", "uvx"])
@@ -251,7 +251,7 @@ class PassThroughTests(ScriptCase):
                        '{"loggedIn": true, "authMethod": "api_key_helper"}', "not json"):
             with self.subTest(answer):
                 self.log.unlink() if self.log.exists() else None
-                run = self.run_studio("pixel", "--subject", "x", "--out-dir", "o", FAKE_CLAUDE=answer,
+                run = self.run_game_art("pixel", "--subject", "x", "--out-dir", "o", FAKE_CLAUDE=answer,
                                       ANTHROPIC_API_KEY="secret")
                 self.assertEqual(run.returncode, 1, run.stderr)
                 self.assertIn("subscription", run.stderr)
@@ -262,13 +262,13 @@ class PassThroughTests(ScriptCase):
 
     def test_pixel_subject_without_claude_starts_nothing(self):
         self.remove("claude")
-        run = self.run_studio("pixel", "--subject", "x", "--out-dir", "o")
+        run = self.run_game_art("pixel", "--subject", "x", "--out-dir", "o")
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertIn("--grid", run.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_pixel_subject_dry_run_starts_nothing(self):
-        run = self.run_studio("--dry-run", "pixel", "--subject", "x", "--out-dir", "o")
+        run = self.run_game_art("--dry-run", "pixel", "--subject", "x", "--out-dir", "o")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("pixel-draw", run.stdout)
         self.assertEqual(self.calls(), [])
@@ -276,14 +276,14 @@ class PassThroughTests(ScriptCase):
     def test_pixel_needs_exactly_one_of_grid_and_subject(self):
         for args in (["--out-dir", "out"], ["--grid", "p.txt", "--subject", "x", "--out-dir", "out"],
                      ["--grid=p.txt", "--subject=x", "--out-dir", "out"]):
-            run = self.run_studio("pixel", *args)
+            run = self.run_game_art("pixel", *args)
             self.assertEqual(run.returncode, 2, args)
             self.assertIn("--grid", run.stderr)
             self.assertIn("--subject", run.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_paint_names_antigravity_and_writes_the_report_beside_the_output(self):
-        run = self.run_studio("paint", "--prompt", "a sword", "--out", "art/sword.png", "--transparent")
+        run = self.run_game_art("paint", "--prompt", "a sword", "--out", "art/sword.png", "--transparent")
         self.assertEqual(run.returncode, 0, run.stderr)
         call = self.only_call()
         self.assertEqual(call["prog"], "uvx")
@@ -292,18 +292,18 @@ class PassThroughTests(ScriptCase):
             "--prompt", "a sword", "--out", "art/sword.png", "--transparent"])
 
     def test_paint_takes_the_output_in_the_equals_form(self):
-        self.run_studio("paint", "--prompt=a sword", "--out=sword.png")
+        self.run_game_art("paint", "--prompt=a sword", "--out=sword.png")
         self.assertIn("sword.report.json", self.only_call()["argv"])
 
     def test_paint_without_out_exits_2(self):
-        run = self.run_studio("paint", "--prompt", "a sword")
+        run = self.run_game_art("paint", "--prompt", "a sword")
         self.assertEqual(run.returncode, 2)
         self.assertIn("--out", run.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_paint_without_agy_says_how_to_get_it_and_starts_nothing(self):
         self.remove("agy")
-        run = self.run_studio("paint", "--prompt", "a sword", "--out", "a.png")
+        run = self.run_game_art("paint", "--prompt", "a sword", "--out", "a.png")
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertIn("antigravity.google", run.stderr)
         self.assertIn("sign in", run.stderr)
@@ -312,7 +312,7 @@ class PassThroughTests(ScriptCase):
 
     def test_prompts_pass_unchanged(self):
         prompt = "a \"red\" knight's sword\n$(touch owned) ; `id` | cat"
-        self.run_studio("paint", "--prompt", prompt, "--out", "a.png")
+        self.run_game_art("paint", "--prompt", prompt, "--out", "a.png")
         argv = self.only_call()["argv"]
         self.assertEqual(argv[argv.index("--prompt") + 1], prompt)
         self.assertFalse((self.tmp / "owned").exists())
@@ -320,39 +320,39 @@ class PassThroughTests(ScriptCase):
     def test_a_value_with_a_leading_dash_is_joined_to_its_option(self):
         for prompt in ("-glowing", "--yes", "--provider=openai"):
             self.log.unlink() if self.log.exists() else None
-            run = self.run_studio("paint", "--prompt", prompt, "--out", "a.png")
+            run = self.run_game_art("paint", "--prompt", prompt, "--out", "a.png")
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertIn(f"--prompt={prompt}", self.only_call()["argv"])
 
     def test_edit_runs_each_local_verb(self):
         for verb in ("cutout", "slice-sheet", "recolor", "recolor-palette", "background-tile", "shadow"):
             self.log.unlink() if self.log.exists() else None
-            run = self.run_studio("edit", verb, "in.png", "--out", "out.png")
+            run = self.run_game_art("edit", verb, "in.png", "--out", "out.png")
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(self.only_call()["argv"], SPRITE + [verb, "in.png", "--out", "out.png"])
 
     def test_edit_refuses_a_verb_that_generates_or_is_unknown(self):
         for args in (["gen"], ["pixel-draw"], ["video"], ["nonsense"], []):
-            run = self.run_studio("edit", *args)
+            run = self.run_game_art("edit", *args)
             self.assertEqual(run.returncode, 2, args)
             self.assertIn("cutout", run.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_check_and_sheet_run_the_pinned_scripts(self):
         check = ["a.png", "b.png", "--expect-size", "16x16", "--require-alpha", "--max-colors", "8", "--json"]
-        self.assertEqual(self.run_studio("check", *check).returncode, 0)
+        self.assertEqual(self.run_game_art("check", *check).returncode, 0)
         self.assertEqual(self.only_call()["prog"], "uv")
         self.assertEqual(self.only_call()["argv"], ["run", f"{BASE}/asset_report.py", *check])
         self.log.unlink()
         sheet = ["a.png", "b.png", "--out", "sheet.png"]
-        self.assertEqual(self.run_studio("sheet", *sheet).returncode, 0)
+        self.assertEqual(self.run_game_art("sheet", *sheet).returncode, 0)
         self.assertEqual(self.only_call()["argv"], ["run", f"{BASE}/build_preview_sheet.py", *sheet])
 
     def test_an_upstream_failure_is_passed_on_after_one_call(self):
         for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["paint", "--prompt", "x", "--out", "a.png"],
                      ["edit", "cutout", "a.png"], ["check", "a.png"], ["sheet", "a.png", "--out", "s.png"]):
             self.log.unlink() if self.log.exists() else None
-            run = self.run_studio(*args, FAKE_EXIT="7")
+            run = self.run_game_art(*args, FAKE_EXIT="7")
             self.assertEqual(run.returncode, 7, args)
             self.assertIn("upstream says no", run.stderr)
             self.only_call()
@@ -366,19 +366,19 @@ class PassThroughTests(ScriptCase):
                      ["blend", "s.py"]):
             if args[0] == "blend" and os.path.exists(MAC_BLENDER):
                 continue
-            run = self.run_studio(*args)
+            run = self.run_game_art(*args)
             self.assertEqual(run.returncode, 1, args)
             self.assertIn("astral.sh/uv", run.stderr)
 
     def test_dry_run_prints_one_shell_line_and_runs_nothing(self):
         prompt = "two\nwords 'quoted'"
-        run = self.run_studio("--dry-run", "paint", "--prompt", prompt, "--out", "a.png")
+        run = self.run_game_art("--dry-run", "paint", "--prompt", prompt, "--out", "a.png")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(shlex.split(run.stdout), ["uvx", *SPRITE, "gen", "--provider", "antigravity", "--report",
                                                    "a.report.json", "--prompt", prompt, "--out", "a.png"])
         for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["check", "a.png"], ["doctor"],
                      ["upstream", "blender-skills"]):
-            run = self.run_studio("--dry-run", *args)
+            run = self.run_game_art("--dry-run", *args)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertTrue(run.stdout.strip(), args)
         self.assertEqual(self.calls(), [])
@@ -386,28 +386,28 @@ class PassThroughTests(ScriptCase):
 
     def test_help_is_given_for_every_command_and_starts_nothing(self):
         for command in ("doctor", "pixel", "paint", "edit", "check", "sheet", "glb", "upstream", "blend"):
-            run = self.run_studio(command, "--help")
+            run = self.run_game_art(command, "--help")
             self.assertEqual(run.returncode, 0, command)
-            self.assertIn(f"studio.py {command}", run.stdout)
+            self.assertIn(f"game_art.py {command}", run.stdout)
         self.assertEqual(self.calls(), [])
 
     def test_no_command_prints_help_and_exits_2(self):
-        run = self.run_studio()
+        run = self.run_game_art()
         self.assertEqual(run.returncode, 2)
         self.assertIn("doctor", run.stdout + run.stderr)
-        self.assertEqual(self.run_studio("nonsense").returncode, 2)
+        self.assertEqual(self.run_game_art("nonsense").returncode, 2)
 
 
 class ChildEnvTests(unittest.TestCase):
     def test_provider_keys_are_cleared_whatever_the_case(self):
-        studio = load_studio()
+        game_art = load_game_art()
         cleared = ("REPLICATE_API_TOKEN", "replicate_api_token", "Replicate_Api_Token", "OPENAI_API_KEY",
                    "openai_api_key", "HF_API_KEY_SECRET", "ANTHROPIC_AUTH_TOKEN", "anthropic_auth_token",
                    "sprite_gen_provider", "claude_code_use_bedrock", "aws_bearer_token_bedrock", "agy_adc_auth")
         kept = ("CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN", "UNRELATED", "PATH")
         environ = {name: "value" for name in cleared + kept}
         with mock.patch.dict(os.environ, environ, clear=True):
-            env = studio.child_env()
+            env = game_art.child_env()
         self.assertEqual([name for name in cleared if name in env], [])
         self.assertEqual(sorted(name for name in kept if name in env), sorted(kept))
 
@@ -425,7 +425,7 @@ class NoPaidRouteTests(ScriptCase):
         for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["paint", "--prompt", "x", "--out", "a.png"],
                      ["edit", "cutout", "a.png"], ["check", "a.png"], ["sheet", "a.png", "--out", "s.png"],
                      ["blend", "s.py"], ["doctor"]):
-            self.assertEqual(self.run_studio(*args, **env).returncode, 0, args)
+            self.assertEqual(self.run_game_art(*args, **env).returncode, 0, args)
         calls = self.calls()
         self.assertEqual({c["prog"] for c in calls}, {"uvx", "uv", "agy", "claude", "blender"})
         for call in calls:
@@ -442,7 +442,7 @@ class NoPaidRouteTests(ScriptCase):
         for command in commands:
             for form in forms:
                 with self.subTest(command=command[0], form=form):
-                    self.assert_refused(self.run_studio(*command, *form), form[0].split("=")[0])
+                    self.assert_refused(self.run_game_art(*command, *form), form[0].split("=")[0])
 
     def test_a_short_prefix_of_only_a_refused_option_is_refused(self):
         cases = ((["pixel", "--grid", "p.txt", "--out-dir", "o"], "--r"),
@@ -451,32 +451,32 @@ class NoPaidRouteTests(ScriptCase):
                  (["edit", "cutout", "a.png"], "--r"), (["edit", "cutout", "a.png"], "--y"))
         for command, option in cases:
             with self.subTest(command=command[0], option=option):
-                self.assert_refused(self.run_studio(*command, option), option)
-                self.assert_refused(self.run_studio(*command, f"{option}=v"), option)
+                self.assert_refused(self.run_game_art(*command, option), option)
+                self.assert_refused(self.run_game_art(*command, f"{option}=v"), option)
 
     def test_a_short_prefix_that_an_allowed_option_shares_is_left_to_upstream(self):
-        run = self.run_studio("paint", "--prompt", "x", "--out", "a.png", "--r", "ref.png")
+        run = self.run_game_art("paint", "--prompt", "x", "--out", "a.png", "--r", "ref.png")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("--r", self.only_call()["argv"])
 
     def test_a_refused_option_is_refused_in_a_dry_run_too(self):
-        self.assert_refused(self.run_studio("--dry-run", "paint", "--out", "a.png", "--provider", "x"), "--provider")
+        self.assert_refused(self.run_game_art("--dry-run", "paint", "--out", "a.png", "--provider", "x"), "--provider")
 
     def test_a_flag_before_a_paid_option_does_not_hide_it(self):
-        self.assert_refused(self.run_studio("paint", "--transparent", "--yes", "--out", "a.png"), "--yes")
+        self.assert_refused(self.run_game_art("paint", "--transparent", "--yes", "--out", "a.png"), "--yes")
 
     def test_a_prefix_of_an_allowed_option_is_left_to_upstream(self):
         for command, option in (("paint", "--pro"), ("paint", "--ch"), ("paint", "--re"), ("pixel", "--p")):
             self.log.unlink() if self.log.exists() else None
             base = ["--out", "a.png"] if command == "paint" else ["--grid", "p.txt", "--out-dir", "o"]
-            run = self.run_studio(command, *base, option, "v")
+            run = self.run_game_art(command, *base, option, "v")
             self.assertEqual(run.returncode, 0, (option, run.stderr))
             self.assertIn(option, self.only_call()["argv"])
 
     def test_script_arguments_of_blend_are_never_refused(self):
         self.fake("blender")
         (self.tmp / "s.py").write_text("", encoding="utf-8")
-        run = self.run_studio("blend", "s.py", "--", "--provider", "x", "--yes")
+        run = self.run_game_art("blend", "s.py", "--", "--provider", "x", "--yes")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.only_call()["argv"][-4:], ["--", "--provider", "x", "--yes"])
 
@@ -489,7 +489,7 @@ class DoctorTests(ScriptCase):
 
     def test_all_routes_ready(self):
         self.fake("blender")
-        run = self.run_studio("doctor")
+        run = self.run_game_art("doctor")
         self.assertEqual(run.returncode, 0, run.stderr)
         lines = self.lines(run)
         for line in lines.values():
@@ -504,7 +504,7 @@ class DoctorTests(ScriptCase):
     def test_missing_routes_say_what_to_do(self):
         self.remove("agy")
         self.remove("claude")
-        run = self.run_studio("doctor")
+        run = self.run_game_art("doctor")
         self.assertEqual(run.returncode, 0, run.stderr)
         lines = self.lines(run)
         self.assertIn("5.2", lines["blender"])
@@ -516,30 +516,30 @@ class DoctorTests(ScriptCase):
     def test_signed_out_routes_say_sign_in(self):
         for claude in ('{"loggedIn": false, "authMethod": "none"}', '{"loggedIn": true, "authMethod": "api_key"}',
                        "not json"):
-            lines = self.lines(self.run_studio("doctor", FAKE_CLAUDE=claude, FAKE_AGY="1"))
+            lines = self.lines(self.run_game_art("doctor", FAKE_CLAUDE=claude, FAKE_AGY="1"))
             self.assertIn("sign in", lines["claude"], claude)
             self.assertNotIn("ready", lines["claude"])
             self.assertIn("open `agy` once to sign in", lines["antigravity"])
 
     def test_a_token_sign_in_is_ready(self):
-        lines = self.lines(self.run_studio("doctor", FAKE_CLAUDE='{"loggedIn": true, "authMethod": "oauth_token"}'))
+        lines = self.lines(self.run_game_art("doctor", FAKE_CLAUDE='{"loggedIn": true, "authMethod": "oauth_token"}'))
         self.assertIn("ready", lines["claude"])
 
     def test_an_old_blender_is_asked_for_5_2(self):
         self.fake("blender")
-        lines = self.lines(self.run_studio("doctor", FAKE_BLENDER="Blender 4.5.1 LTS"))
+        lines = self.lines(self.run_game_art("doctor", FAKE_BLENDER="Blender 4.5.1 LTS"))
         self.assertIn("4.5.1", lines["blender"])
         self.assertIn("5.2 or newer", lines["blender"])
         self.assertNotIn("ready", lines["blender"])
 
     def test_without_uv_it_exits_1(self):
         self.remove("uv")
-        run = self.run_studio("doctor")
+        run = self.run_game_art("doctor")
         self.assertEqual(run.returncode, 1)
         self.assertIn("astral.sh/uv", self.lines(run)["local"])
 
     def test_a_hanging_check_is_cut_off_and_reported(self):
-        studio = load_studio()
+        game_art = load_game_art()
         out = io.StringIO()
         saved = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
@@ -547,7 +547,7 @@ class DoctorTests(ScriptCase):
         os.environ.update(self.env, FAKE_HANG="agy")
         start = time.monotonic()
         with contextlib.redirect_stdout(out):
-            code = studio.doctor(timeout=1)
+            code = game_art.doctor(timeout=1)
         self.assertLess(time.monotonic() - start, 10)
         self.assertEqual(code, 0)
         self.assertIn("no answer, try again", out.getvalue().splitlines()[3])
@@ -563,7 +563,7 @@ class BlendTests(ScriptCase):
 
     def test_blender_on_path_runs_the_script_and_passes_the_exit_code(self):
         self.fake("blender")
-        run = self.run_studio("blend", "s.py", "--", "out.glb", "two words", FAKE_EXIT="3")
+        run = self.run_game_art("blend", "s.py", "--", "out.glb", "two words", FAKE_EXIT="3")
         self.assertEqual(run.returncode, 3)
         self.assertIn("Blender", run.stderr)
         call = self.only_call()
@@ -575,20 +575,20 @@ class BlendTests(ScriptCase):
         other = self.tmp / "other"
         other.mkdir()
         chosen = self.fake("Blender", other)
-        run = self.run_studio("blend", "s.py", BLENDER_BIN=str(chosen))
+        run = self.run_game_art("blend", "s.py", BLENDER_BIN=str(chosen))
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.only_call()["prog"], "Blender")
         self.assertIn(str(chosen), run.stderr)
 
     def test_a_blender_bin_that_is_not_there_is_named(self):
-        run = self.run_studio("blend", "s.py", BLENDER_BIN=str(self.tmp / "gone"))
+        run = self.run_game_art("blend", "s.py", BLENDER_BIN=str(self.tmp / "gone"))
         self.assertEqual(run.returncode, 1)
         self.assertIn("BLENDER_BIN", run.stderr)
         self.assertEqual(self.calls(), [])
 
     @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
     def test_without_blender_the_bpy_package_runs_it(self):
-        run = self.run_studio("blend", "s.py", "--", "out.glb")
+        run = self.run_game_art("blend", "s.py", "--", "out.glb")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("bpy", run.stderr)
         call = self.only_call()
@@ -598,14 +598,14 @@ class BlendTests(ScriptCase):
 
     @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
     def test_the_bpy_run_ignores_the_project_in_the_working_folder(self):
-        run = self.run_studio("blend", "s.py")
+        run = self.run_game_art("blend", "s.py")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("--no-project", self.only_call()["argv"])
 
     def test_no_uv_run_with_a_package_builds_the_project(self):
         # uv run --with installs the packages and, without --no-project, builds and installs the
         # project in the working folder (a .venv appears there). Every instruction and script must say so.
-        paths = [*STUDIO.rglob("*.md"), *STUDIO.rglob("*.py"), ROOT / "docs/specs/studio-art/design.md"]
+        paths = [*GAME_ART.rglob("*.md"), *GAME_ART.rglob("*.py"), ROOT / "docs/specs/game-art/design.md"]
         offenders = []
         for path in paths:
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -615,21 +615,21 @@ class BlendTests(ScriptCase):
         self.assertEqual(offenders, [])
 
     def test_a_missing_script_starts_nothing(self):
-        run = self.run_studio("blend", "gone.py")
+        run = self.run_game_art("blend", "gone.py")
         self.assertEqual(run.returncode, 1)
         self.assertIn("gone.py", run.stderr)
         self.assertEqual(self.calls(), [])
 
 
-# Runs studio.py with its table of skill sets pointed at a local repository.
+# Runs game_art.py with its table of skill sets pointed at a local repository.
 UPSTREAM_RUNNER = """
 import importlib.util, json, sys
-spec = importlib.util.spec_from_file_location("studio_script", sys.argv[1])
-studio = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(studio)
-studio.UPSTREAM.clear()
-studio.UPSTREAM.update(json.loads(sys.argv[2]))
-sys.exit(studio.main(["upstream", *sys.argv[3:]]))
+spec = importlib.util.spec_from_file_location("game_art_script", sys.argv[1])
+game_art = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(game_art)
+game_art.UPSTREAM.clear()
+game_art.UPSTREAM.update(json.loads(sys.argv[2]))
+sys.exit(game_art.main(["upstream", *sys.argv[3:]]))
 """
 
 
@@ -650,7 +650,7 @@ class UpstreamTests(unittest.TestCase):
         self.commit = self.git("rev-parse", "HEAD")
         (self.repo / "skills/blender-image-to-3d/SKILL.md").write_text("newer\n", encoding="utf-8")
         self.git("commit", "-q", "-am", "two")
-        self.folder = self.tmp / "cache/studio/demo" / self.commit
+        self.folder = self.tmp / "cache/game-art/demo" / self.commit
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env, check=True,
@@ -701,7 +701,7 @@ class UpstreamTests(unittest.TestCase):
 
 class PinTests(unittest.TestCase):
     def test_the_two_skill_sets_are_pinned(self):
-        table = load_studio().UPSTREAM
+        table = load_game_art().UPSTREAM
         self.assertEqual({name: tuple(pin) for name, pin in table.items()}, {
             "blender-game-skills": ("https://github.com/majidmanzarpour/blender-game-skills",
                                     "f5a1a73aad4a75911185df76dcafd60b1a506c6d"),
@@ -776,7 +776,7 @@ class GlbTests(ScriptCase):
         return name
 
     def glb(self, data, profile="vr", kind="prop"):
-        run = self.run_studio("glb", self.write(data), "--profile", profile, "--kind", kind, "--json")
+        run = self.run_game_art("glb", self.write(data), "--profile", profile, "--kind", kind, "--json")
         self.assertIn(run.returncode, (0, 1), run.stderr)
         report = json.loads(run.stdout)
         self.assertEqual(report["ok"], run.returncode == 0)
@@ -870,7 +870,7 @@ class GlbTests(ScriptCase):
     def test_a_texture_that_cannot_be_read_is_unknown_and_passes(self):
         code, report = self.glb(textured(b"\xabKTX 20\xbb\r\n\x1a\n" + b"\0" * 40))
         self.assertEqual((code, report["largest_texture"], report["unknown_textures"]), (0, None, 1))
-        run = self.run_studio("glb", "a.glb", "--profile", "vr", "--kind", "prop")
+        run = self.run_game_art("glb", "a.glb", "--profile", "vr", "--kind", "prop")
         self.assertIn("unknown", run.stdout)
 
     def test_bones_are_distinct_joints_and_clips_are_named_animations(self):
@@ -885,7 +885,7 @@ class GlbTests(ScriptCase):
         doc = model(10001, 1, 1, 1, materials=[{}, {}, {}, {}])
         for index, mesh in enumerate(doc["meshes"]):
             mesh["primitives"][0]["material"] = index
-        run = self.run_studio("glb", self.write(doc), "--profile", "vr", "--kind", "prop")
+        run = self.run_game_art("glb", self.write(doc), "--profile", "vr", "--kind", "prop")
         self.assertEqual(run.returncode, 1)
         self.assertIn("10,004", run.stdout)
         failures = [line for line in run.stdout.splitlines() if "over the limit" in line]
@@ -894,16 +894,16 @@ class GlbTests(ScriptCase):
     def test_a_scene_is_summed_with_counts(self):
         self.write(model(1300), "a.glb")
         self.write(model(100000), "b.glb")
-        run = self.run_studio("glb", "--scene", "a.glb:199", "b.glb", "--profile", "vr", "--json")
+        run = self.run_game_art("glb", "--scene", "a.glb:199", "b.glb", "--profile", "vr", "--json")
         report = json.loads(run.stdout)
         self.assertEqual((run.returncode, report["scene"]), (0, {"triangles": 358700, "draw_calls": 200}), run.stderr)
         self.write(model(1300000), "c.glb")
-        self.assertEqual(self.run_studio("glb", "--scene", "c.glb", "--profile", "vr").returncode, 0)
+        self.assertEqual(self.run_game_art("glb", "--scene", "c.glb", "--profile", "vr").returncode, 0)
         self.write(model(1300001), "c.glb")
-        run = self.run_studio("glb", "--scene", "c.glb", "--profile", "vr")
+        run = self.run_game_art("glb", "--scene", "c.glb", "--profile", "vr")
         self.assertEqual(run.returncode, 1)
         self.assertIn("triangles", [l for l in run.stdout.splitlines() if "over the limit" in l][0])
-        run = self.run_studio("glb", "--scene", "a.glb:201", "--profile", "vr", "--json")
+        run = self.run_game_art("glb", "--scene", "a.glb:201", "--profile", "vr", "--json")
         failures = json.loads(run.stdout)["failures"]
         self.assertEqual(run.returncode, 1)
         self.assertEqual(len(failures), 1)
@@ -912,7 +912,7 @@ class GlbTests(ScriptCase):
     def test_a_repeated_scene_option_counts_every_file(self):
         self.write(model(1), "a.glb")
         self.write(model(10), "b.glb")
-        run = self.run_studio("glb", "--scene", "a.glb:2", "--scene", "b.glb", "--profile", "vr", "--json")
+        run = self.run_game_art("glb", "--scene", "a.glb:2", "--scene", "b.glb", "--profile", "vr", "--json")
         report = json.loads(run.stdout)
         self.assertEqual(report["scene"], {"triangles": 12, "draw_calls": 3}, run.stderr)
         self.assertEqual([entry["path"] for entry in report["files"]], ["a.glb", "b.glb"])
@@ -923,15 +923,15 @@ class GlbTests(ScriptCase):
                                              "Guard"]):
             node["name"] = name
         self.assertEqual(self.glb(doc)[1]["lods"], [0, 1, 2])
-        run = self.run_studio("glb", "a.glb", "--profile", "vr", "--kind", "prop")
+        run = self.run_game_art("glb", "a.glb", "--profile", "vr", "--kind", "prop")
         self.assertIn("lods: 0, 1, 2", run.stdout)
         self.assertEqual(self.glb(model(1))[1]["lods"], [])
-        run = self.run_studio("glb", "a.glb", "--profile", "vr", "--kind", "prop")
+        run = self.run_game_art("glb", "a.glb", "--profile", "vr", "--kind", "prop")
         self.assertIn("lods: none", run.stdout)
 
     def test_a_scene_has_no_material_or_texture_limit(self):
         self.write(textured(png(8192, 8192)), "a.glb")
-        self.assertEqual(self.run_studio("glb", "--scene", "a.glb", "--profile", "vr").returncode, 0)
+        self.assertEqual(self.run_game_art("glb", "--scene", "a.glb", "--profile", "vr").returncode, 0)
 
     def test_wrong_arguments_exit_2(self):
         self.write(model(1))
@@ -939,7 +939,7 @@ class GlbTests(ScriptCase):
                      ["--profile", "vr", "--kind", "prop"], ["a.glb", "--kind", "prop"],
                      ["--scene", "a.glb:0", "--profile", "vr"],
                      ["a.glb", "--scene", "a.glb", "--profile", "vr", "--kind", "prop"]):
-            self.assertEqual(self.run_studio("glb", *args).returncode, 2, args)
+            self.assertEqual(self.run_game_art("glb", *args).returncode, 2, args)
 
     def test_a_broken_glb_is_refused_by_name(self):
         good = pack_glb(model(1))
@@ -954,22 +954,22 @@ class GlbTests(ScriptCase):
             with self.subTest(label):
                 name = self.write(data, f"{label}.glb")
                 for args in ([name, "--kind", "prop"], ["--scene", name]):
-                    run = self.run_studio("glb", *args, "--profile", "vr")
+                    run = self.run_game_art("glb", *args, "--profile", "vr")
                     self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
                     self.assertIn(name, run.stderr)
                     self.assertNotIn("Traceback", run.stderr)
 
     def test_a_missing_file_is_named(self):
-        run = self.run_studio("glb", "gone.glb", "--profile", "vr", "--kind", "prop")
+        run = self.run_game_art("glb", "gone.glb", "--profile", "vr", "--kind", "prop")
         self.assertEqual(run.returncode, 2)
         self.assertIn("gone.glb", run.stderr)
 
 
-# --- the workshop, model and art skills, and the art standard ---------------------------------
+# --- the director, model-3d and draw-2d skills, and the art standard ---------------------------------
 
-SKILLS = STUDIO / "skills"
-NEW_SKILLS = ("workshop", "model", "art")
-STUDIO_PY = "${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
+SKILLS = GAME_ART / "skills"
+NEW_SKILLS = ("director", "model-3d", "draw-2d")
+SCRIPT_PY = "${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
 KINDS = ("hero character", "creature", "weapon", "prop", "environment kit", "animation set", "texture",
          "icon", "UI frame")
 ASSET_HEADER = ["name", "kind", "route", "platform", "status"]
@@ -1004,7 +1004,7 @@ class SkillTests(unittest.TestCase):
         for name in NEW_SKILLS:
             with self.subTest(name):
                 self.assertRegex(skill_text(name), rf"(?m)^name: {name}$")
-                self.assertIn(STUDIO_PY, skill_text(name))
+                self.assertIn(SCRIPT_PY, skill_text(name))
 
     def test_each_new_skill_has_three_scenarios(self):
         for name in NEW_SKILLS:
@@ -1018,39 +1018,39 @@ class SkillTests(unittest.TestCase):
                 for scenario in data["scenarios"]:
                     self.assertTrue(scenario["query"] and scenario["expected_behavior"])
 
-    def test_the_workshop_skill_covers_its_steps(self):
-        text = skill_text("workshop")
+    def test_the_director_skill_covers_its_steps(self):
+        text = skill_text("director")
         self.assert_says(text, "docs/art/bible.md", "docs/art/assets.md", "one finished asset of each kind",
                          "stop", "`planned`", "`concept`", "`built`", "`checked`", "`approved`", "VR version",
-                         "/studio:model", "/studio:art", "/studio:dcg", "scale", "camera", "budget", "skeleton",
+                         "/game-art:model-3d", "/game-art:draw-2d", "/game-art:dcg", "art director", "final approval", "scale", "camera", "budget", "skeleton",
                          "naming", "palette", "defaults", "doctor")
 
     def test_the_asset_list_has_an_example_row_for_every_kind(self):
-        rows = table_rows(skill_text("workshop"), ASSET_HEADER)
+        rows = table_rows(skill_text("director"), ASSET_HEADER)
         self.assertEqual([kind for kind in KINDS if kind not in {row[1] for row in rows}], [])
 
     def test_every_3d_example_row_has_a_vr_version(self):
-        rows = table_rows(skill_text("workshop"), ASSET_HEADER)
-        solid = [row for row in rows if row[2] in ("model", "dcg")]
+        rows = table_rows(skill_text("director"), ASSET_HEADER)
+        solid = [row for row in rows if row[2] in ("model-3d", "dcg")]
         self.assertGreaterEqual(len(solid), 5)
         self.assertEqual([row for row in solid if "VR" not in row[3]], [])
 
-    def test_the_model_skill_covers_its_steps(self):
-        self.assert_says(skill_text("model"), "concept", "bible", "blender-game-skills", "blender-skills",
+    def test_the_model_3d_skill_covers_its_steps(self):
+        self.assert_says(skill_text("model-3d"), "concept", "bible", "blender-game-skills", "blender-skills",
                          "blender-image-to-3d", "blender-character-rigging", "blender-animation",
                          "blender-environment-kits", "blender-game-optimization", "blender-texture-baking",
                          "blender-export-pipelines", "retarget", "kit_check", "make_lods",
                          "art/rig/humanoid.blend", "Rigify", "_LOD0", "GLB", "render", "glb", "--profile vr",
                          "ASSETS.md", "install Blender")
 
-    def test_the_art_skill_does_not_promise_one_preview_scale(self):
+    def test_the_draw_2d_skill_does_not_promise_one_preview_scale(self):
         # pixel-draw picks the scale from the size: x16 for 16 px, x10 for 24, x5 for 48
-        text = skill_text("art")
+        text = skill_text("draw-2d")
         self.assertNotIn("`preview-x16.png`", text)
         self.assertRegex(text, r"preview-x<\w+>\.png")
 
-    def test_the_art_skill_covers_its_steps(self):
-        self.assert_says(skill_text("art"), "style brief", "SVG", "pixel", "paint", "at most two images",
+    def test_the_draw_2d_skill_covers_its_steps(self):
+        self.assert_says(skill_text("draw-2d"), "style brief", "SVG", "pixel", "paint", "at most two images",
                          "edit", "check", "sheet", "1.1.1", "1.4.5", "1.4.11", "real screen", "ASSETS.md",
                          "Antigravity is the agent", "PALETTE", "FRAME", "END", "seamless", "icon", "sprite")
 
@@ -1060,8 +1060,8 @@ def bash_blocks(name):
 
 
 def vr_version_script():
-    """The bpy script the model skill tells the user to save as art/build/vr_version.py."""
-    after = skill_text("model").split("save this as `art/build/vr_version.py`")[1]
+    """The bpy script the model-3d skill tells the user to save as art/build/vr_version.py."""
+    after = skill_text("model-3d").split("save this as `art/build/vr_version.py`")[1]
     return re.search(r"(?ms)^```python\n(.*?)^```", after).group(1)
 
 
@@ -1072,9 +1072,9 @@ FROM_OUTSIDE = {"CLAUDE_PLUGIN_ROOT", "PWD", "HOME"}
 
 
 def env_file_block():
-    """The block of the model skill that writes the file the other blocks source."""
-    blocks = [block for block in bash_blocks("model") if f"cat > {ENV_FILE}" in block]
-    assert len(blocks) == 1, "one block of the model skill writes " + ENV_FILE
+    """The block of the model-3d skill that writes the file the other blocks source."""
+    blocks = [block for block in bash_blocks("model-3d") if f"cat > {ENV_FILE}" in block]
+    assert len(blocks) == 1, "one block of the model-3d skill writes " + ENV_FILE
     return blocks[0]
 
 
@@ -1086,7 +1086,7 @@ class ShellBlockTests(unittest.TestCase):
         for name in NEW_SKILLS:
             for number, block in enumerate(bash_blocks(name), 1):
                 defined, shared = set(FROM_OUTSIDE), set()
-                if name == "model" and f"cat > {ENV_FILE}" in "".join(bash_blocks(name)):
+                if name == "model-3d" and f"cat > {ENV_FILE}" in "".join(bash_blocks(name)):
                     body = env_file_block().split("<<EOF\n", 1)[1].split("\nEOF", 1)[0]
                     shared = set(ASSIGNED.findall(body))
                 for line in block.splitlines():
@@ -1110,7 +1110,7 @@ class ShellBlockTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             values = run.stdout.splitlines()[-6:]
             self.assertEqual(values[:4], [
-                "/plugin/skills/workshop/scripts/studio.py",
+                "/plugin/skills/director/scripts/game_art.py",
                 "/cache dir/blender-game-skills/skills/blender-image-to-3d",
                 "/cache dir/blender-skills/skills/blender-core/scripts/run_in_blender.py",
                 "/cache dir/blender-skills/skills"])
@@ -1143,18 +1143,18 @@ class EnvFileWithoutFetchTests(unittest.TestCase):
                 has_game = "blender-game-skills" not in failing
                 has_skills = "blender-skills" not in failing
                 self.assertEqual(run.stdout.splitlines()[-5:], [
-                    "S=/plugin/skills/workshop/scripts/studio.py",
+                    "S=/plugin/skills/director/scripts/game_art.py",
                     f"I3D={game + '/blender-image-to-3d' if has_game else ''}",
                     f"RUN={skills + '/blender-core/scripts/run_in_blender.py' if has_skills else ''}",
                     f"BS={skills if has_skills else ''}",
-                    "VIEWS=/plugin/skills/model/scripts/render_views.py"])
+                    "VIEWS=/plugin/skills/model-3d/scripts/render_views.py"])
 
 
 class ModelCommandTests(unittest.TestCase):
-    """The model skill's commands against what the pinned upstream scripts do."""
+    """The model-3d skill's commands against what the pinned upstream scripts do."""
 
     def commands(self, tool):
-        joined = [line for block in bash_blocks("model") for line in block.replace("\\\n", " ").splitlines()]
+        joined = [line for block in bash_blocks("model-3d") for line in block.replace("\\\n", " ").splitlines()]
         return [line for line in joined if f"--tool {tool} " in line]
 
     def test_loop_check_names_the_action_as_retarget_does(self):
@@ -1175,12 +1175,12 @@ class ModelCommandTests(unittest.TestCase):
         self.assertTrue(any("--game-skeleton" in line for line in commands))
 
     def test_hidden_lods_are_shown_before_the_export(self):
-        export = [block for block in bash_blocks("model") if "export_delivery.py" in block and "--split-lods" in block]
+        export = [block for block in bash_blocks("model-3d") if "export_delivery.py" in block and "--split-lods" in block]
         self.assertTrue(export)
         for block in export:
             if "-vr" not in block:
                 self.assertIn("show_lods.py", block.split("export_delivery.py")[0])
-        self.assertIn("lods: 0, 1, 2", skill_text("model"))
+        self.assertIn("lods: 0, 1, 2", skill_text("model-3d"))
 
 
 class UpstreamTableTests(unittest.TestCase):
@@ -1211,15 +1211,15 @@ class UpstreamTableTests(unittest.TestCase):
             self.assertIn(project, cited[commit])
 
 
-class StudioDocsTests(unittest.TestCase):
+class GameArtDocsTests(unittest.TestCase):
     def test_plugins_page_lists_the_new_skills(self):
         text = (ROOT / "docs/plugins.md").read_text(encoding="utf-8")
         for name in NEW_SKILLS:
-            self.assertIn(f"`/studio:{name}`", text)
+            self.assertIn(f"`/game-art:{name}`", text)
         self.assertNotIn("ships no rendering code", text)
 
 
-RENDER_VIEWS = SKILLS / "model/scripts/render_views.py"
+RENDER_VIEWS = SKILLS / "model-3d/scripts/render_views.py"
 
 
 def load_render_views():
@@ -1321,19 +1321,19 @@ def section_of(name, start, end):
 class NoPaintedConceptTests(unittest.TestCase):
     """Without agy there is no painted concept: a written brief or the user's own picture stands in."""
 
-    def test_model_step_one_takes_a_brief_or_a_picture_without_agy(self):
-        step = section_of("model", "## Step 1", "## Step 2")
+    def test_model_3d_step_one_takes_a_brief_or_a_picture_without_agy(self):
+        step = section_of("model-3d", "## Step 1", "## Step 2")
         for phrase in ("art/<Name>/ref/brief.md", "silhouette", "parts", "sizes", "materials", "colours",
                        "reference picture", "agy", "yes"):
             self.assertIn(phrase, step)
 
-    def test_workshop_step_four_takes_the_brief_or_a_picture_without_agy(self):
-        step = section_of("workshop", "## Step 4", "## Step 5")
+    def test_director_step_four_takes_the_brief_or_a_picture_without_agy(self):
+        step = section_of("director", "## Step 4", "## Step 5")
         for phrase in ("art/<Name>/ref/brief.md", "silhouette", "reference picture", "agy", "yes"):
             self.assertIn(phrase, step)
 
     def test_the_vr_version_looks_at_hard_surface_edges_after_a_reduction(self):
-        step = section_of("model", "**VR version.**", "```python")
+        step = section_of("model-3d", "**VR version.**", "```python")
         sentences = re.split(r"(?<=\.) ", step)
         self.assertTrue(any("hard-surface" in s and "tear" in s and "by hand" in s for s in sentences), step)
 
@@ -1363,7 +1363,7 @@ time.sleep(600)
 
 
 class StopTests(ScriptCase):
-    """SIGTERM and Ctrl-C stop the upstream tool studio started, and the tool's children, then exit 143 or 130."""
+    """SIGTERM and Ctrl-C stop the upstream tool game_art started, and the tool's children, then exit 143 or 130."""
 
     def setUp(self):
         super().setUp()
@@ -1388,7 +1388,7 @@ class StopTests(ScriptCase):
         self.fail("the fake tool never started")
 
     def launch(self, ignore=(), **env):
-        """Start studio on the fake tool; `ignore` lists the signals it starts with ignored, as nohup does."""
+        """Start game_art on the fake tool; `ignore` lists the signals it starts with ignored, as nohup does."""
         def ignore_signals():
             for number in ignore:
                 signal.signal(number, signal.SIG_IGN)
@@ -1406,13 +1406,13 @@ class StopTests(ScriptCase):
         return process.returncode, tool, child, err
 
     def assert_stays_ignored(self, number):
-        """A signal studio was started with ignored does not stop the tool; SIGTERM still does."""
+        """A signal game_art was started with ignored does not stop the tool; SIGTERM still does."""
         process, tool, child = self.launch(ignore=(number,))
         try:
             process.send_signal(number)
             time.sleep(1)
-            self.assertIsNone(process.poll(), f"studio stopped on signal {number}, which it started with ignored")
-            self.assertTrue(alive(tool), "the tool stopped on a signal studio should ignore")
+            self.assertIsNone(process.poll(), f"game_art stopped on signal {number}, which it started with ignored")
+            self.assertTrue(alive(tool), "the tool stopped on a signal game_art should ignore")
         finally:
             process.send_signal(signal.SIGTERM)
             process.communicate(timeout=60)
@@ -1434,7 +1434,7 @@ class StopTests(ScriptCase):
     def test_ctrl_c_stops_the_tool_and_its_children_and_exits_130(self):
         code, tool, child, err = self.stop(signal.SIGINT)
         self.assertEqual(code, 130, err)
-        # The fake tool prints its own KeyboardInterrupt traceback on the shared stderr; studio's file must not appear.
+        # The fake tool prints its own KeyboardInterrupt traceback on the shared stderr; game_art's file must not appear.
         self.assertNotIn(str(SCRIPT), err)
         self.assert_gone(tool, child)
 
@@ -1444,7 +1444,7 @@ class StopTests(ScriptCase):
         self.assert_gone(tool, child)
 
     def test_sighup_stops_the_tool_and_its_children_and_exits_129(self):
-        # The children have a session of their own, so a closed terminal reaches only studio: it must stop them.
+        # The children have a session of their own, so a closed terminal reaches only game_art: it must stop them.
         code, tool, child, err = self.stop(signal.SIGHUP)
         self.assertEqual(code, 129, err)
         self.assertNotIn("Traceback", err)
@@ -1461,17 +1461,17 @@ class GroupSignalTests(unittest.TestCase):
     """On macOS killpg answers EPERM for a group that holds only zombies: that group is gone, not an error."""
 
     def setUp(self):
-        self.studio = load_studio()
+        self.game_art = load_game_art()
 
     def test_group_alive_treats_permission_denied_as_gone(self):
         denied = PermissionError(1, "Operation not permitted")
-        with mock.patch.object(self.studio.os, "killpg", side_effect=denied):
-            self.assertFalse(self.studio.group_alive(4242))
+        with mock.patch.object(self.game_art.os, "killpg", side_effect=denied):
+            self.assertFalse(self.game_art.group_alive(4242))
 
     def test_send_to_group_ignores_permission_denied(self):
         denied = PermissionError(1, "Operation not permitted")
-        with mock.patch.object(self.studio.os, "killpg", side_effect=denied) as killpg:
-            self.studio.send_to_group(4242, signal.SIGTERM)
+        with mock.patch.object(self.game_art.os, "killpg", side_effect=denied) as killpg:
+            self.game_art.send_to_group(4242, signal.SIGTERM)
         killpg.assert_called_once_with(4242, signal.SIGTERM)
 
     def test_probe_treats_permission_denied_on_timeout_as_no_answer(self):
@@ -1481,21 +1481,21 @@ class GroupSignalTests(unittest.TestCase):
             real_killpg(group, number)  # really kill the probe, so that no process is left behind
             raise PermissionError(1, "Operation not permitted")
 
-        with mock.patch.object(self.studio.os, "killpg", side_effect=denied):
-            answer = self.studio.probe([sys.executable, "-c", "import time; time.sleep(60)"], 0.5)
+        with mock.patch.object(self.game_art.os, "killpg", side_effect=denied):
+            answer = self.game_art.probe([sys.executable, "-c", "import time; time.sleep(60)"], 0.5)
         self.assertIsNone(answer)
 
 
 class WithoutBlenderTests(unittest.TestCase):
-    """The model and workshop skills when only the bpy package is there."""
+    """The model-3d and director skills when only the bpy package is there."""
 
     def test_the_env_file_names_the_render_script(self):
         body = env_file_block()
-        self.assertIn('VIEWS="${CLAUDE_PLUGIN_ROOT}/skills/model/scripts/render_views.py"', body)
+        self.assertIn('VIEWS="${CLAUDE_PLUGIN_ROOT}/skills/model-3d/scripts/render_views.py"', body)
         self.assertIn('VIEWS="$VIEWS"', body)
 
     def test_the_sample_script_saves_a_blend_file_for_the_vr_step(self):
-        text = skill_text("model")
+        text = skill_text("model-3d")
         step = text.split("## Step 4")[1].split("## Step 5")[0]
         self.assertIn("save_as_mainfile", step)
         self.assertNotIn("LOW", step)
@@ -1504,7 +1504,7 @@ class WithoutBlenderTests(unittest.TestCase):
         self.assertIn('blend "$VIEWS" -- assets/WP_Sword.glb', step)
 
     def test_the_vr_version_is_exported_and_rendered_without_blender(self):
-        blocks = [block for block in bash_blocks("model")
+        blocks = [block for block in bash_blocks("model-3d")
                   if "vr_version.py" in block and "art/WP_Sword/WP_Sword.blend" in block]
         self.assertEqual(len(blocks), 1)
         self.assertNotIn("BLENDER_BIN", blocks[0])
@@ -1513,7 +1513,7 @@ class WithoutBlenderTests(unittest.TestCase):
             self.assertIn(phrase, blocks[0])
 
     def test_no_upstream_script_is_given_to_blend(self):
-        lines = [line for block in bash_blocks("model") for line in block.replace("\\\n", " ").splitlines()]
+        lines = [line for block in bash_blocks("model-3d") for line in block.replace("\\\n", " ").splitlines()]
         via_blend = [line for line in lines if re.search(r'"\$S" blend ', line)]
         self.assertTrue(via_blend)
         for line in via_blend:
@@ -1522,11 +1522,11 @@ class WithoutBlenderTests(unittest.TestCase):
                     self.assertNotIn(upstream, line)
 
     def test_the_skill_says_upstream_scripts_need_an_installed_blender(self):
-        plain = " ".join(skill_text("model").split())
+        plain = " ".join(skill_text("model-3d").split())
         self.assertIn("upstream scripts need an installed Blender", plain)
 
     def test_the_bpy_exporter_writes_the_glb_with_animations_and_visible_objects(self):
-        text = skill_text("model")
+        text = skill_text("model-3d")
         step = text.split("## Step 5")[1].split("**Look.**")[0]
         self.assertIn("export_scene.gltf", step)
         self.assertIn("export_animations=True", step)
@@ -1554,8 +1554,8 @@ class WithoutBlenderTests(unittest.TestCase):
         self.assertIn("use_visible=True", glb)
         self.assertLess(glb.index("hide_set(True)"), glb.index("export_scene.gltf"))
 
-    def test_the_workshop_marks_blocked_rows_and_goes_on(self):
-        plain = " ".join(skill_text("workshop").split())
+    def test_the_director_marks_blocked_rows_and_goes_on(self):
+        plain = " ".join(skill_text("director").split())
         self.assertIn("`blocked`", plain)
         self.assertRegex(plain, r"`blocked[^`]*`[^.]*reason|reason[^.]*`blocked")
         self.assertIn("go on with the next kind", plain)
@@ -1565,19 +1565,19 @@ class FlatInstallTests(unittest.TestCase):
     def test_the_installed_skills_name_a_script_that_is_there(self):
         with tempfile.TemporaryDirectory() as target:
             subprocess.run(["git", "init", "-q", target], check=True)
-            run = subprocess.run(["bash", str(ROOT / "scripts/install-skills.sh"), "--with-studio", target],
+            run = subprocess.run(["bash", str(ROOT / "scripts/install-skills.sh"), "--with-game-art", target],
                                  capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             for name in NEW_SKILLS:
                 with self.subTest(name):
-                    skill = Path(target) / f".claude/skills/studio-{name}/SKILL.md"
+                    skill = Path(target) / f".claude/skills/game-art-{name}/SKILL.md"
                     text = skill.read_text(encoding="utf-8")
-                    paths = set(re.findall(r"[\w./-]*studio\.py", text)) - {"studio.py"}
-                    self.assertEqual(paths, {".claude/skills/studio-workshop/scripts/studio.py"})
+                    paths = set(re.findall(r"[\w./-]*game_art\.py", text)) - {"game_art.py"}
+                    self.assertEqual(paths, {".claude/skills/game-art-director/scripts/game_art.py"})
                     self.assertTrue((Path(target) / paths.pop()).is_file())
-            model = (Path(target) / ".claude/skills/studio-model/SKILL.md").read_text(encoding="utf-8")
+            model = (Path(target) / ".claude/skills/game-art-model-3d/SKILL.md").read_text(encoding="utf-8")
             paths = set(re.findall(r"[\w./-]*render_views\.py", model)) - {"render_views.py"}
-            self.assertEqual(paths, {".claude/skills/studio-model/scripts/render_views.py"})
+            self.assertEqual(paths, {".claude/skills/game-art-model-3d/scripts/render_views.py"})
             self.assertTrue((Path(target) / paths.pop()).is_file())
 
 
