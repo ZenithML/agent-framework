@@ -53,7 +53,7 @@
 
    A value at the limit passes. Triangles count primitives of modes 4 (also when no mode is given), 5 and 6 per mesh node of the default scene (all
    root nodes when none is named), instances included. When a file has nodes named `*_LOD<n>`, only `_LOD0`
-   and nodes without the suffix count; nodes named `COL_*`, `UCX_*` or `*-colonly` never do; a left-out node leaves out its children too. Draw calls are the counted primitives. Materials
+   and nodes without the suffix count; a Blender copy suffix such as `.001` is ignored in names; nodes named `COL_*`, `UCX_*` or `*-colonly` never do; a left-out node leaves out its children too. Draw calls are the counted primitives. Materials
    and textures are those the counted primitives use. Bones are the distinct joints of all skins; clips are the named animations. A scene is compared
    with the low end of Meta's Quest 3 range: 1,300,000 triangles and 200 draw calls: over either exits 1 and names it; material and texture limits do not apply. `--scene` with `pc` exits 2. Texture size is read from PNG,
    JPEG or WebP headers inside the file; one it cannot read is reported as unknown and does not fail.
@@ -110,7 +110,7 @@ Cleared variables: names ending in `_API_KEY`, `_API_KEY_ID`, `_API_KEY_SECRET` 
 `SPRITE_GEN_`, names starting with
 `CLAUDE_CODE_USE_`, `AWS_BEARER_TOKEN_BEDROCK` and `AGY_ADC_AUTH`. Refused options apply to `pixel`, `paint` and `edit` only, never to the script arguments of `blend`.
 The wrapper reads tokens left to right: `--opt=value`, or `--opt value`, where the token after an option that takes a value is
-data and is not scanned (`--prompt --yes` is a prompt). A token refuses when it equals a refused option or is a prefix of one, 4 characters or more, and is not a
+data and is not scanned (`--prompt --yes` is a prompt). A token refuses when it equals a refused option or is a prefix of one (`--r`, `--y` too), and is not a
 prefix of an allowed option of that command (`--prov` refuses, `--pro` is left to upstream as ambiguous). Values that start with a dash are joined as
 `--prompt=-glowing`, which upstream accepts. Refused: `--provider`,
 `--batch`, `--batch-wait`, `--yes`, `--character`, `--idempotency-key`, `--resume` (a resumed run may hold a batch).
@@ -134,7 +134,7 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 
 ### Unit Tests
 
-`tests/test_studio_studio.py`, with fake `uvx`, `uv`, `agy` and `claude` on PATH that record arguments and environment:
+`tests/test_studio.py`, with fake `uvx`, `uv`, `agy` and `claude` on PATH that record arguments and environment:
 
 - keys are not passed on; paid options are refused (each form); prompts pass unchanged; upstream failure is passed on
 - paint always names antigravity and writes the report beside the output; without `--out` it exits 2
