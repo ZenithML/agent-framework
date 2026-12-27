@@ -593,7 +593,26 @@ class BlendTests(ScriptCase):
         self.assertIn("bpy", run.stderr)
         call = self.only_call()
         self.assertEqual(call["prog"], "uv")
-        self.assertEqual(call["argv"], ["run", "--python", "3.13", "--with", "bpy==5.3.1", "s.py", "--", "out.glb"])
+        self.assertEqual(call["argv"], ["run", "--no-project", "--python", "3.13", "--with", "bpy==5.3.1",
+                                        "s.py", "--", "out.glb"])
+
+    @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
+    def test_the_bpy_run_ignores_the_project_in_the_working_folder(self):
+        run = self.run_studio("blend", "s.py")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("--no-project", self.only_call()["argv"])
+
+    def test_no_uv_run_with_a_package_builds_the_project(self):
+        # uv run --with installs the packages and, without --no-project, builds and installs the
+        # project in the working folder (a .venv appears there). Every instruction and script must say so.
+        paths = [*STUDIO.rglob("*.md"), *STUDIO.rglob("*.py"), ROOT / "docs/specs/studio-art/design.md"]
+        offenders = []
+        for path in paths:
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if re.search(r"\buv\b[ \",]+run\b.*--with\b", line) and "--no-project" not in line:
+                    offenders.append(f"{path.relative_to(ROOT)}:{number}")
+        self.assertTrue(paths)
+        self.assertEqual(offenders, [])
 
     def test_a_missing_script_starts_nothing(self):
         run = self.run_studio("blend", "gone.py")
