@@ -152,6 +152,19 @@ class NoBrowserTest(Folder):
         self.assertIn(INSTALL, result.stderr)
         self.assertEqual((project / "launches").read_text().split(), ["own", "chrome"])
 
+    def test_a_browser_that_dies_is_reported_for_every_page(self):
+        project = self.tmp / "dies"
+        pages = [self.write("dies/%s.html" % name, "<p>x</p>") for name in "ab"]
+        self.write("dies/node_modules/playwright/index.js",
+                   "exports.chromium = { launch: async () => ({\n"
+                   "  newContext: async () => { throw new Error('browser has been closed'); },\n"
+                   "  close: async () => {} }) };\n")
+        result = run([*pages, "--out", project / "out"], project)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("browser has been closed"), 8, result.stdout + result.stderr)
+        report = json.loads((project / "out" / "report.json").read_text())
+        self.assertEqual([p["error"] for p in report["pictures"]], ["browser has been closed"] * 8)
+
 
 class Handler(BaseHTTPRequestHandler):
     release = threading.Event()
