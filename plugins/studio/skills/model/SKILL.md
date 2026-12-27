@@ -18,22 +18,33 @@ evidence. Open one pinned `blender-skills` skill where it adds a tool. Rules and
 
 ## Step 2: Tools
 
+Shell variables do not survive between tool calls. Write them once to `art/build/env.sh`; every
+later block starts by sourcing it. First run `doctor`:
+
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
 python3 "$S" doctor
-python3 "$S" upstream blender-game-skills
-python3 "$S" upstream blender-skills
 ```
 
-Each `upstream` prints a folder. Below, `$BGS` is the first and `$BS` the second; set both at the
-top of each command that uses them, with the Blender path `doctor` printed:
+Then write the file, with the Blender path `doctor` printed in both `export` lines (without
+Blender, leave them empty):
 
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
-BGS="$(python3 "$S" upstream blender-game-skills)"; BS="$(python3 "$S" upstream blender-skills)"
-export BLENDER_BIN="/path/doctor/printed"; export BLENDER_EXE="$BLENDER_BIN"
-I3D="$BGS"/blender-image-to-3d; RUN="$BS"/blender-core/scripts/run_in_blender.py
+mkdir -p art/build
+BGS="$(python3 "$S" upstream blender-game-skills)" && BS="$(python3 "$S" upstream blender-skills)" &&
+cat > art/build/env.sh <<EOF
+S="$S"
+I3D="$BGS/blender-image-to-3d"
+BS="$BS"
+RUN="$BS/blender-core/scripts/run_in_blender.py"
+export BLENDER_BIN="/path/doctor/printed"
+export BLENDER_EXE="/path/doctor/printed"
+EOF
 ```
+
+`$I3D` is the spine skill and `$BS` the folder of `blender-skills`. The paths belong to this
+machine: write the file again on another one.
 
 **Without Blender 5.2 or newer:** do not build a character or creature; tell the user to install
 Blender from blender.org. Simple props and weapons can still be made with a `bpy` script (below);
@@ -43,7 +54,13 @@ there are then no upstream gates, so say that in your report.
 
 Read `$I3D/SKILL.md` and, for the asset's category, its section in `$I3D/references/categories.md`.
 Work in `art/<Name>/`. The bible's budgets win over the upstream table. Pillow is needed only by
-the compare sheet: `uv run --with pillow "$I3D"/scripts/compose_review.py --help`.
+the compare sheet. The spine's `scripts/...` commands run like this:
+
+```bash
+. art/build/env.sh
+"$BLENDER_BIN" --background --python "$I3D"/scripts/init_master.py -- --help
+uv run --with pillow "$I3D"/scripts/compose_review.py --help
+```
 
 | Phase | Script in `$I3D/scripts` | Also open |
 |---|---|---|
@@ -61,6 +78,7 @@ Props, weapons and kit pieces with nothing that moves skip phases 6 to 8. The sk
 folders in `$BS`; read its `SKILL.md` before using its tools. Tools run as:
 
 ```bash
+. art/build/env.sh
 python3 "$RUN" --blend art/<Name>/file.blend --tool <tool> -- <options>
 ```
 
@@ -69,61 +87,99 @@ python3 "$RUN" --blend art/<Name>/file.blend --tool <tool> -- <options>
 At each gate, show the compare sheet for the first asset of its kind; for later ones tell the
 user nothing until the end unless a gate fails.
 
-### LODs (phase 4)
+### LODs (static meshes, after phase 5)
+
+Make them on the baked file, so the copies carry the UVs and material:
 
 ```bash
-python3 "$RUN" --blend art/PR_Barrel/PR_Barrel_master.blend --tool make_lods -- \
+. art/build/env.sh
+python3 "$RUN" --blend art/PR_Barrel/PR_Barrel_baked.blend --tool make_lods -- \
   --objects PR_Barrel_Body_LOD0 --mode collapse --ratios 0.5 0.25 --rename \
-  --save art/PR_Barrel/PR_Barrel_master.blend
+  --save art/PR_Barrel/PR_Barrel_baked.blend
 ```
 
-`--rename` gives `_LOD0`, `_LOD1`, `_LOD2`. These copies are static: for a rigged mesh, make the
-LODs as phase 4 of the spine says and check them in poses.
+It makes `_LOD1` and `_LOD2` and hides them, also from rendering; the export leaves such objects
+out until step 5 shows them. These copies are static: for a rigged mesh, make the LODs as phase 4
+of the spine says and check them in poses.
 
 ### Humanoid skeleton (phase 6)
 
 All humanoids share `art/rig/humanoid.blend`. Make it once.
 
-- The user has downloaded the Quaternius Universal Animation Library (CC0, 120+ clips; ask for
-  the path of its GLB or FBX): save `art/build/save_rig.py`, then run it.
+Save this as `art/build/save_rig.py`; both sources below use it:
 
 ```python
 import sys
 import bpy
 
 source, out = sys.argv[sys.argv.index("--") + 1:]
-bpy.ops.wm.read_factory_settings(use_empty=True)
-if source.lower().endswith(".fbx"):
-    bpy.ops.import_scene.fbx(filepath=source)
+rigify = source.lower().endswith(".blend")  # holds the GAME_<rig> skeleton of rigify_build
+if rigify:
+    bpy.ops.wm.open_mainfile(filepath=source)
 else:
-    bpy.ops.import_scene.gltf(filepath=source)
-for obj in list(bpy.data.objects):
-    if obj.type != "ARMATURE":
-        bpy.data.objects.remove(obj)
-rigs = [obj for obj in bpy.data.objects if obj.type == "ARMATURE"]
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if source.lower().endswith(".fbx"):
+        bpy.ops.import_scene.fbx(filepath=source)
+    else:
+        bpy.ops.import_scene.gltf(filepath=source)
+rigs = [obj for obj in bpy.data.objects
+        if obj.type == "ARMATURE" and (not rigify or obj.name.startswith("GAME_"))]
 if len(rigs) != 1:
     raise SystemExit(f"expected one armature, found {len(rigs)}")
-rigs[0].name = "Humanoid"
+rig = rigs[0]
+world = rig.matrix_world.copy()
+rig.parent = None
+rig.matrix_world = world
+for bone in rig.pose.bones:  # they follow the Rigify control rig, which is not kept
+    for constraint in list(bone.constraints):
+        bone.constraints.remove(constraint)
+for obj in list(bpy.data.objects):
+    if obj != rig:
+        bpy.data.objects.remove(obj)
+rig.name = "Humanoid"
 for action in bpy.data.actions:
     action.use_fake_user = True
 bpy.ops.wm.save_as_mainfile(filepath=out)
-print("bones:", len(rigs[0].data.bones), "clips:", sorted(action.name for action in bpy.data.actions))
+print("bones:", len(rig.data.bones), "clips:", sorted(action.name for action in bpy.data.actions))
 ```
 
+**With the library** (the user has downloaded the Quaternius Universal Animation Library, CC0,
+120+ clips; ask for the path of its GLB or FBX):
+
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
+. art/build/env.sh
 mkdir -p art/rig
 python3 "$S" blend art/build/save_rig.py -- /path/to/library.glb "$PWD/art/rig/humanoid.blend"
 ```
 
-- Not downloaded: use a Rigify rig instead, as `blender-character-rigging` describes
-  (`rigify_build --add basic_human --fit <mesh>`, check the joints, `--generate`, then
-  `--game-skeleton`), and save the game skeleton as `art/rig/humanoid.blend`. It has no clips.
+**Without it**, fit a Rigify metarig to the first character (read `blender-character-rigging`):
+
+```bash
+. art/build/env.sh
+python3 "$RUN" --blend art/CH_Knight/CH_Knight_baked.blend --tool rigify_build -- --add basic_human --fit CH_Knight_Body_LOD0 --save art/build/metarig.blend
+```
+
+`--fit` only scales. Check each joint of `META_CH_Knight_Body_LOD0` against the mesh, move the
+edit bones with a `bpy` script that saves the same file, then generate and keep the game skeleton:
+
+```bash
+. art/build/env.sh
+python3 "$RUN" --blend art/build/metarig.blend --tool rigify_build -- --metarig META_CH_Knight_Body_LOD0 --generate --game-skeleton --save art/build/rigify.blend
+mkdir -p art/rig
+python3 "$S" blend art/build/save_rig.py -- "$PWD/art/build/rigify.blend" "$PWD/art/rig/humanoid.blend"
+```
+
+The shared rig then has the first character's proportions and no clips. It is not fitted again
+with Rigify: later characters move the joints of their copy, as below.
 
 Write which one in the bible. For a character, `build/06_rig.py` takes a copy of the shared rig,
-keeps every bone name and moves the joints (in edit mode) to the character's proportions:
+keeps every bone name and moves the joints (in edit mode) to the character's proportions. Run it
+with `--master art/<Name>/<Name>_baked.blend`:
 
 ```python
+library = os.path.abspath("art/rig/humanoid.blend")  # the template imports os
+if "Rig" in bpy.data.objects:  # a rerun replaces the copy
+    bpy.data.objects.remove(bpy.data.objects["Rig"])
 with bpy.data.libraries.load(library) as (stored, loaded):
     loaded.objects = ["Humanoid"]
 rig = loaded.objects[0]
@@ -137,6 +193,7 @@ bpy.data.collections["RIG_DEF"].objects.link(rig)
 Then bind and check:
 
 ```bash
+. art/build/env.sh
 python3 "$RUN" --blend art/CH_Knight/CH_Knight_baked.blend --tool bind_mesh -- --armature Rig --meshes CH_Knight_Body_LOD0 --limit 4 --save art/CH_Knight/CH_Knight_baked.blend
 python3 "$RUN" --blend art/CH_Knight/CH_Knight_baked.blend --tool rig_check -- --armature Rig --meshes CH_Knight_Body_LOD0 --profile game
 python3 "$RUN" --blend art/CH_Knight/CH_Knight_baked.blend --tool stress_poses -- --armature Rig --save art/CH_Knight/stress.blend
@@ -151,7 +208,8 @@ Save this as `art/build/clips.py`:
 
 ```python
 """clips.py -- LIBRARY_BLEND CHARACTER_BLEND CLIP      load the shared rig, make CLIP its active action
-clips.py -- LIBRARY_BLEND CHARACTER_BLEND --finish  remove the shared rig and the library's clips"""
+clips.py -- LIBRARY_BLEND CHARACTER_BLEND --finish  remove the shared rig and the library's clips,
+                                                     and drop retarget's `Rig|` from the new ones"""
 import sys
 import bpy
 
@@ -164,6 +222,11 @@ if clip == "--finish":
         for block in (bpy.data.objects, bpy.data.actions):
             if name in block:
                 block.remove(block[name])
+    for action in [action for action in bpy.data.actions if action.name.startswith("Rig|")]:
+        name = action.name.removeprefix("Rig|")
+        if name in bpy.data.actions:  # an earlier take of this clip
+            bpy.data.actions.remove(bpy.data.actions[name])
+        action.name = name
 else:
     if "Humanoid" not in bpy.data.objects:
         with bpy.data.libraries.load(library) as (stored, loaded):
@@ -185,16 +248,18 @@ For each clip the game needs (the printed list has the names), load, retarget, t
 Name every result `<Name>_<Clip>`, never the library's own name:
 
 ```bash
+. art/build/env.sh
 C="$PWD/art/CH_Knight/CH_Knight_baked.blend"; LIB="$PWD/art/rig/humanoid.blend"
 python3 "$S" blend art/build/clips.py -- "$LIB" "$C" Walk
 python3 "$RUN" --blend "$C" --tool retarget -- --source Humanoid --target Rig --show-map
 python3 "$RUN" --blend "$C" --tool retarget -- --source Humanoid --target Rig --name CH_Knight_Walk_loop --save "$C"
-python3 "$RUN" --blend "$C" --tool loop_check -- --object Rig --action CH_Knight_Walk_loop
+python3 "$RUN" --blend "$C" --tool loop_check -- --object Rig --action "Rig|CH_Knight_Walk_loop"
 python3 "$S" blend art/build/clips.py -- "$LIB" "$C" --finish
 ```
 
 `--show-map` must report no `unmapped_key_parts`; else pass `--map bones.json`
-(`{"target bone": "source bone"}`). Run `--finish` once, after the last clip and before export.
+(`{"target bone": "source bone"}`). `retarget` names the action `Rig|<clip>`; `--finish` renames
+it to `<clip>`. Run `--finish` once, after the last clip and before export.
 
 ### Environment kit
 
@@ -202,6 +267,7 @@ Read `blender-environment-kits` in `$BS`. Build two neighbouring pieces first, t
 before making more:
 
 ```bash
+. art/build/env.sh
 python3 "$RUN" --blend art/AR_Dungeon/kit.blend --tool kit_check --require-pass -- \
   --objects AR_Dungeon_Wall AR_Dungeon_Floor --prefix AR_ --grid 0.5 --pivot corner --texture 2048
 ```
@@ -246,7 +312,7 @@ bpy.ops.export_scene.gltf(filepath=out, export_format="GLB")
 ```
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
+. art/build/env.sh
 python3 "$S" blend art/build/WP_Sword.py -- "$PWD/assets/WP_Sword.glb"
 ```
 
@@ -255,9 +321,31 @@ game's own screen.
 
 ## Step 5: Export, VR version, look, check
 
-Export with phase 9 of the spine, check the round trip, and copy the combined GLB:
+The exporter leaves out what is hidden from rendering, LODs from `make_lods` among them. Save
+this as `art/build/show_lods.py`:
+
+```python
+import re
+import sys
+import bpy
+
+bpy.ops.wm.open_mainfile(filepath=sys.argv[sys.argv.index("--") + 1])
+lower_lod = re.compile(r"_LOD[1-9]\d*$")
+shown = []
+for obj in bpy.context.view_layer.objects:
+    if obj.type == "MESH" and lower_lod.search(obj.name):
+        obj.hide_render = False
+        obj.hide_set(False)
+        shown.append(obj.name)
+bpy.ops.wm.save_mainfile()
+print("LODs shown:", sorted(shown))
+```
+
+Show the LODs, export with phase 9 of the spine, check the round trip and copy the combined GLB:
 
 ```bash
+. art/build/env.sh
+python3 "$S" blend art/build/show_lods.py -- "$PWD/art/CH_Knight/CH_Knight_baked.blend"
 "$BLENDER_BIN" --background --python "$I3D"/scripts/export_delivery.py -- --blend art/CH_Knight/CH_Knight_baked.blend \
   --out art/CH_Knight/exports --name CH_Knight --format GLB --split-lods
 "$BLENDER_BIN" --background --python "$I3D"/scripts/roundtrip.py -- --file art/CH_Knight/exports/CH_Knight.glb \
@@ -303,16 +391,25 @@ bpy.ops.wm.save_as_mainfile(filepath=out)
 ```
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
+. art/build/env.sh
 python3 "$S" blend art/build/vr_version.py -- "$PWD/art/CH_Knight/CH_Knight_baked.blend" "$PWD/art/CH_Knight/CH_Knight_vr.blend" 0.6
 ```
 
-Export that file the same way with `--blend ..._vr.blend --out art/<Name>/exports-vr --name <Name>_VR`
-and copy it to the asset folder. More than 3 materials: atlas them first.
+Export that file too (its lower LODs are removed):
+
+```bash
+. art/build/env.sh
+"$BLENDER_BIN" --background --python "$I3D"/scripts/export_delivery.py -- --blend art/CH_Knight/CH_Knight_vr.blend \
+  --out art/CH_Knight/exports-vr --name CH_Knight_VR --format GLB
+cp art/CH_Knight/exports-vr/CH_Knight_VR.glb assets/CH_Knight_VR.glb
+```
+
+More than 3 materials: atlas them first.
 
 **Look.** Render the exported result from front, side and three-quarter and read the images:
 
 ```bash
+. art/build/env.sh
 python3 "$RUN" --blend art/CH_Knight/CH_Knight_baked.blend --tool review_shots -- \
   --objects CH_Knight_Body_LOD0 --mode material --views front right three_quarter --out "$PWD/art/CH_Knight/review/final.png"
 ```
@@ -320,13 +417,15 @@ python3 "$RUN" --blend art/CH_Knight/CH_Knight_baked.blend --tool review_shots -
 **Check** both files; `--kind character` for characters and creatures, `prop` for the rest:
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
+. art/build/env.sh
 python3 "$S" glb assets/CH_Knight.glb --profile pc --kind character
 python3 "$S" glb assets/CH_Knight_VR.glb --profile vr --kind character
 ```
 
 Exit 1 names each limit passed; fix the asset, not the limit. Exit 2 means the file cannot be
-read. For an animated asset the report must list the clips.
+read. For an animated asset the report must list the clips. Compare its `lods:` with the levels
+you made: an asset with two lower levels reads `lods: 0, 1, 2` (the VR file of a mesh with LODs
+`lods: 0`). A missing level was hidden at export.
 
 ## Step 6: Record
 

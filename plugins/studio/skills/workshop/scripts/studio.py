@@ -38,6 +38,7 @@ GET_UV = ("uv is not installed. Install it (brew install uv, or "
 GET_AGY = ("agy (the Antigravity CLI) is not installed. Install it from https://antigravity.google, "
            "then open `agy` once to sign in.")
 GET_GIT = "git is not installed. Install it, then run this again."
+CLAUDE_AUTH = ["claude", "auth", "status", "--json"]
 CREDITS = " (AI credits may be spent after the quota if that is switched on in your account)"
 
 
@@ -164,6 +165,15 @@ def sprite_gen(verb, tokens, dry_run, before=()):
     return run_tool(["uvx", "--from", SPRITE_GEN, "sprite-gen", verb, *before, *tokens], dry_run, GET_UV)
 
 
+def claude_ready(answer):
+    """True when `claude auth status --json` (a probe result) shows a subscription sign-in."""
+    try:
+        status = json.loads(answer[1])
+        return status["loggedIn"] is True and status["authMethod"] in ("claude.ai", "oauth_token")
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 def pixel(tokens, dry_run):
     passed, options = scan("pixel-draw", tokens)
     if "--help" in options:
@@ -172,6 +182,11 @@ def pixel(tokens, dry_run):
     if ("--grid" in options) == ("--subject" in options):
         say("pixel needs exactly one of --grid FILE (a grid you wrote) or --subject TEXT (Claude draws it).")
         return 2
+    # Any other sign-in (a Console login, an apiKeyHelper) would bill the nested `claude` run.
+    if "--subject" in options and not dry_run and not claude_ready(probe(CLAUDE_AUTH, 20)):
+        say("pixel --subject needs Claude signed in with a subscription (run `claude`, then /login). "
+            "Sign in, or write the grid yourself and use --grid.")
+        return 1
     return sprite_gen("pixel-draw", passed, dry_run)
 
 
@@ -281,15 +296,10 @@ def blender_status(timeout):
 def claude_status(timeout):
     if not shutil.which("claude"):
         return "not found: install Claude Code to use `pixel --subject`"
-    answer = probe(["claude", "auth", "status", "--json"], timeout)
+    answer = probe(CLAUDE_AUTH, timeout)
     if answer is None:
         return NO_ANSWER
-    try:
-        status = json.loads(answer[1])
-        ready = status["loggedIn"] is True and status["authMethod"] in ("claude.ai", "oauth_token")
-    except (ValueError, KeyError, TypeError):
-        ready = False
-    if ready:
+    if claude_ready(answer):
         return "ready (`pixel --subject`)"
     return "sign in with your Claude plan (run `claude`, then /login) to use `pixel --subject`"
 
@@ -308,7 +318,7 @@ def doctor(timeout=20, dry_run=False):
     if dry_run:
         blender = find_blender()[0] or "blender"
         print("; ".join(shlex.join(argv) for argv in (
-            ["uv", "--version"], [blender, "--version"], ["claude", "auth", "status", "--json"], ["agy", "models"])))
+            ["uv", "--version"], [blender, "--version"], CLAUDE_AUTH, ["agy", "models"])))
         return 0
     uv_ready, uv_line = uv_status(timeout)
     print(f"Local tools:  {uv_line}")
@@ -483,6 +493,18 @@ def walk_scene(document, keep):
         yield node
 
 
+def lod_of(node):
+    """The number of a node named `*_LOD<n>`, else None."""
+    match = LOD.search(COPY_SUFFIX.sub("", node.get("name", "")))
+    return int(match.group(1)) if match else None
+
+
+def lod_levels(document):
+    """The LOD numbers among the meshes of the default scene, colliders left out."""
+    return sorted({level for node in walk_scene(document, lambda name: True)
+                   if "mesh" in node and (level := lod_of(node)) is not None})
+
+
 def counted_nodes(document):
     """The nodes of the default scene that are rendered up close: the lowest LOD in the scene, and nodes without a LOD."""
     lods = [int(match.group(1)) for node in walk_scene(document, lambda name: True)
@@ -546,6 +568,7 @@ def measure(path):
     sizes = [image_size(texture_bytes(document, binary, index)) for index in sorted(textures)]
     return {
         "path": str(path),
+        "lods": lod_levels(document),
         "triangles": triangles,
         "draw_calls": draw_calls,
         "materials": len(materials),
@@ -601,7 +624,8 @@ def glb_assets(files, profile, kind, as_json):
             print(f"{'FAIL' if report['failures'] else 'PASS'} {report['path']} ({profile} {kind}): "
                   f"{report['triangles']:,} triangles, {report['draw_calls']} draw calls, "
                   f"{report['materials']} materials, largest texture {texture}, {report['bones']} bones, "
-                  f"clips: {', '.join(report['clips']) or 'none'}")
+                  f"clips: {', '.join(report['clips']) or 'none'}, "
+                  f"lods: {', '.join(map(str, report['lods'])) or 'none'}")
             for failure in report["failures"]:
                 print(f"  - {failure}")
     return 2 if broken else int(failed)
@@ -670,11 +694,11 @@ def command_doctor(tokens, dry_run):
 
 
 def command_glb(tokens, dry_run):
-    parser = parser_for("glb", "Count triangles (most detailed LOD), draw calls, materials, texture size, bones "
-                               "and clips.\nExits 0 within budget, 1 over it (naming each limit), 2 for a file "
+    parser = parser_for("glb", "Count triangles (most detailed LOD), draw calls, materials, texture size, bones, "
+                               "clips and LOD levels.\nExits 0 within budget, 1 over it (naming each limit), 2 for a file "
                                "that cannot be read.")
     parser.add_argument("files", nargs="*", metavar="FILE", help="GLB files, each checked on its own")
-    parser.add_argument("--scene", nargs="+", type=scene_entry, metavar="FILE[:COUNT]",
+    parser.add_argument("--scene", nargs="+", action="extend", type=scene_entry, metavar="FILE[:COUNT]",
                         help="sum these files, each COUNT times, against a VR scene budget")
     parser.add_argument("--profile", required=True, choices=sorted(LIMITS))
     parser.add_argument("--kind", choices=("prop", "character"), help="needed without --scene")

@@ -99,17 +99,25 @@ report the message and stop painting. Do not retry a used-up quota.
 - **Icon set:** one image saves quota. Ask for a 3 x 2 grid of objects on flat magenta, then:
 
 ```bash
+S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
 python3 "$S" edit slice-sheet --sheet art/concept/icons.png --out-dir assets/icons --chroma-key magenta \
   --grid 3x2 --names sword,potion,key,coin,map,ring --cell-width 128 --cell-height 128 \
   --target-height 112 --baseline-y 120 --fit contain
 ```
 
-- **One cut-out:** `python3 "$S" edit cutout art/concept/shield.png --out assets/shield.png`
+- **One cut-out:**
+
+```bash
+S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
+python3 "$S" edit cutout art/concept/shield.png --out assets/shield.png
+```
+
 - **Seamless texture:** ask for "seamless tileable <material>, flat light, no shadows, top
   view", then join both axes. For a 1024 input, period 896 and overlap 128 give 896 x 896; resize
   to a power of two:
 
 ```bash
+S="${CLAUDE_PLUGIN_ROOT}/skills/workshop/scripts/studio.py"
 python3 "$S" edit background-tile --source art/concept/floor.png --out art/concept/floor-x.png --period 896 --overlap 128 --axis x
 python3 "$S" edit background-tile --source art/concept/floor-x.png --out art/concept/floor-xy.png --period 896 --overlap 128 --axis y
 uv run --with pillow python -c "from PIL import Image; Image.open('art/concept/floor-xy.png').resize((1024, 1024), Image.LANCZOS).save('assets/stone-floor.png')"

@@ -56,7 +56,8 @@
    and nodes without the suffix count; a Blender copy suffix such as `.001` is ignored in names; nodes named `COL_*`, `UCX_*` or `*-colonly` never do; a left-out node leaves out its children too. Draw calls are the counted primitives. Materials
    and textures are those the counted primitives use. Bones are the distinct joints of all skins; clips are the named animations. A scene is compared
    with the low end of Meta's Quest 3 range: 1,300,000 triangles and 200 draw calls: over either exits 1 and names it; material and texture limits do not apply. `--scene` with `pc` exits 2. Texture size is read from PNG,
-   JPEG or WebP headers inside the file; one it cannot read is reported as unknown and does not fail.
+   JPEG or WebP headers inside the file; one it cannot read is reported as unknown and does not fail. The report of a file also
+   lists the LOD numbers of its meshes (`lods: 0, 1, 2`, or `none`; `lods` in JSON), so that a level lost at export is seen.
 3. **`plugins/studio/standards/art.md`**: the style brief, scale and naming, the PC and VR rules (one master, a lighter VR version, real depth in
    geometry where a player looks closely, few transparent surfaces), CC0 sources (Poly Haven, Quaternius animations, MakeHuman bases), image-to-3D notes, how to choose a route, the image quota rule, the checks, the
    source record, and an **Upstream** table with project, author, licence, pinned commit and what is used.
