@@ -42,7 +42,7 @@
 | run-effort: one effort setting for ship, enforced fix-round and time limits, cost on the PR (0.30.0) | [`requirements.md`](specs/run-effort/requirements.md), [`design.md`](specs/run-effort/design.md) | Approved |
 | harness-review: findings per gate in each ship run, numbers per gate over merged PRs, a skill that proposes what to fix, keep, scale or cut (0.31.0, bench 0.4.0) | [`requirements.md`](specs/harness-review/requirements.md), [`design.md`](specs/harness-review/design.md) | Approved |
 | fewer-checks: mutation, import-rule and test-list checks, the second reviewer and the `strict` profile removed (0.35.0) | [`requirements.md`](specs/fewer-checks/requirements.md), [`design.md`](specs/fewer-checks/design.md) | Approved |
-| studio-art: the `render` plugin becomes `studio` and gains 2D art through pinned upstream tools (0.36.0, studio 0.4.0) | [`requirements.md`](specs/studio-art/requirements.md), [`design.md`](specs/studio-art/design.md) | Approved |
+| studio-art: the `render` plugin becomes `studio`, a game art workshop: 3D in Blender, 2D, budgets for PC and VR (0.36.0, studio 0.4.0) | [`requirements.md`](specs/studio-art/requirements.md), [`design.md`](specs/studio-art/design.md) | Approved |
 | no-setup: commands and linter found by a script, built-in sensitive files, short pull request text (0.34.0) | [`requirements.md`](specs/no-setup/requirements.md), [`design.md`](specs/no-setup/design.md) | Approved |
 
 ## Research
