@@ -233,8 +233,43 @@ class PassThroughTests(ScriptCase):
     def test_pixel_subject_passes_through(self):
         run = self.run_studio("pixel", "--subject", "a red potion", "--size", "16", "--out-dir", "out")
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(self.only_call()["argv"],
-                         SPRITE + ["pixel-draw", "--subject", "a red potion", "--size", "16", "--out-dir", "out"])
+        calls = self.calls()
+        self.assertEqual([(c["prog"], c["argv"]) for c in calls], [
+            ("claude", ["auth", "status", "--json"]),
+            ("uvx", SPRITE + ["pixel-draw", "--subject", "a red potion", "--size", "16", "--out-dir", "out"])])
+
+    def test_pixel_subject_takes_a_token_sign_in(self):
+        run = self.run_studio("pixel", "--subject", "x", "--out-dir", "o",
+                              FAKE_CLAUDE='{"loggedIn": true, "authMethod": "oauth_token"}')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([c["prog"] for c in self.calls()], ["claude", "uvx"])
+
+    def test_pixel_subject_starts_nothing_without_a_subscription_sign_in(self):
+        for answer in ('{"loggedIn": false, "authMethod": "none"}', '{"loggedIn": true, "authMethod": "console"}',
+                       '{"loggedIn": true, "authMethod": "api_key_helper"}', "not json"):
+            with self.subTest(answer):
+                self.log.unlink() if self.log.exists() else None
+                run = self.run_studio("pixel", "--subject", "x", "--out-dir", "o", FAKE_CLAUDE=answer,
+                                      ANTHROPIC_API_KEY="secret")
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertIn("subscription", run.stderr)
+                self.assertIn("--grid", run.stderr)
+                call = self.only_call()
+                self.assertEqual(call["prog"], "claude")
+                self.assertNotIn("ANTHROPIC_API_KEY", call["env"])
+
+    def test_pixel_subject_without_claude_starts_nothing(self):
+        self.remove("claude")
+        run = self.run_studio("pixel", "--subject", "x", "--out-dir", "o")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("--grid", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_pixel_subject_dry_run_starts_nothing(self):
+        run = self.run_studio("--dry-run", "pixel", "--subject", "x", "--out-dir", "o")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("pixel-draw", run.stdout)
+        self.assertEqual(self.calls(), [])
 
     def test_pixel_needs_exactly_one_of_grid_and_subject(self):
         for args in (["--out-dir", "out"], ["--grid", "p.txt", "--subject", "x", "--out-dir", "out"],
@@ -839,6 +874,26 @@ class GlbTests(ScriptCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("draw calls", failures[0])
 
+    def test_a_repeated_scene_option_counts_every_file(self):
+        self.write(model(1), "a.glb")
+        self.write(model(10), "b.glb")
+        run = self.run_studio("glb", "--scene", "a.glb:2", "--scene", "b.glb", "--profile", "vr", "--json")
+        report = json.loads(run.stdout)
+        self.assertEqual(report["scene"], {"triangles": 12, "draw_calls": 3}, run.stderr)
+        self.assertEqual([entry["path"] for entry in report["files"]], ["a.glb", "b.glb"])
+
+    def test_the_report_names_the_lod_levels_in_the_file(self):
+        doc = model(1, 2, 4, 8, 16)
+        for node, name in zip(doc["nodes"], ["Sword_LOD2", "Sword_LOD0", "Sword_LOD1.001", "COL_Sword_LOD3",
+                                             "Guard"]):
+            node["name"] = name
+        self.assertEqual(self.glb(doc)[1]["lods"], [0, 1, 2])
+        run = self.run_studio("glb", "a.glb", "--profile", "vr", "--kind", "prop")
+        self.assertIn("lods: 0, 1, 2", run.stdout)
+        self.assertEqual(self.glb(model(1))[1]["lods"], [])
+        run = self.run_studio("glb", "a.glb", "--profile", "vr", "--kind", "prop")
+        self.assertIn("lods: none", run.stdout)
+
     def test_a_scene_has_no_material_or_texture_limit(self):
         self.write(textured(png(8192, 8192)), "a.glb")
         self.assertEqual(self.run_studio("glb", "--scene", "a.glb", "--profile", "vr").returncode, 0)
@@ -957,6 +1012,96 @@ class SkillTests(unittest.TestCase):
         self.assert_says(skill_text("art"), "style brief", "SVG", "pixel", "paint", "at most two images",
                          "edit", "check", "sheet", "1.1.1", "1.4.5", "1.4.11", "real screen", "ASSETS.md",
                          "Antigravity is the agent", "PALETTE", "FRAME", "END", "seamless", "icon", "sprite")
+
+
+def bash_blocks(name):
+    return re.findall(r"(?ms)^```bash\n(.*?)^```", skill_text(name))
+
+
+ENV_FILE = "art/build/env.sh"
+ASSIGNED = re.compile(r"(?:^|;|&&)[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)=", re.MULTILINE)
+USED = re.compile(r"(?<!\\)\$\{?([A-Za-z_]\w*)")
+FROM_OUTSIDE = {"CLAUDE_PLUGIN_ROOT", "PWD", "HOME"}
+
+
+def env_file_block():
+    """The block of the model skill that writes the file the other blocks source."""
+    blocks = [block for block in bash_blocks("model") if f"cat > {ENV_FILE}" in block]
+    assert len(blocks) == 1, "one block of the model skill writes " + ENV_FILE
+    return blocks[0]
+
+
+class ShellBlockTests(unittest.TestCase):
+    """Shell variables do not survive between tool calls, so every block stands on its own."""
+
+    def test_every_block_defines_or_sources_what_it_uses(self):
+        missing = []
+        for name in NEW_SKILLS:
+            for number, block in enumerate(bash_blocks(name), 1):
+                defined, shared = set(FROM_OUTSIDE), set()
+                if name == "model" and f"cat > {ENV_FILE}" in "".join(bash_blocks(name)):
+                    body = env_file_block().split("<<EOF\n", 1)[1].split("\nEOF", 1)[0]
+                    shared = set(ASSIGNED.findall(body))
+                for line in block.splitlines():
+                    defined |= set(ASSIGNED.findall(line))
+                    if re.match(rf"\. {ENV_FILE}$", line):
+                        defined |= shared
+                    missing += [f"{name} block {number}: ${used}: {line}" for used in USED.findall(line)
+                                if used not in defined]
+        self.assertEqual(missing, [], "\n".join(missing[:20]))
+
+    def test_the_setup_block_writes_a_file_that_gives_the_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder) / "python3"
+            fake.write_text('#!/bin/sh\n[ "$2" = upstream ] && echo "/cache dir/$3/skills"\nexit 0\n',
+                            encoding="utf-8")
+            fake.chmod(0o755)
+            env = {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}", "CLAUDE_PLUGIN_ROOT": "/plugin"}
+            script = env_file_block() + (f'unset S I3D RUN BS BLENDER_BIN BLENDER_EXE\n. {ENV_FILE}\n'
+                                         'printf "%s\\n" "$S" "$I3D" "$RUN" "$BS" "$BLENDER_BIN" "$BLENDER_EXE"\n')
+            run = subprocess.run(["bash", "-eu", "-c", script], cwd=folder, env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            values = run.stdout.splitlines()[-6:]
+            self.assertEqual(values[:4], [
+                "/plugin/skills/workshop/scripts/studio.py",
+                "/cache dir/blender-game-skills/skills/blender-image-to-3d",
+                "/cache dir/blender-skills/skills/blender-core/scripts/run_in_blender.py",
+                "/cache dir/blender-skills/skills"])
+            self.assertEqual(values[4], values[5])
+            self.assertTrue(values[4])
+
+
+class ModelCommandTests(unittest.TestCase):
+    """The model skill's commands against what the pinned upstream scripts do."""
+
+    def commands(self, tool):
+        joined = [line for block in bash_blocks("model") for line in block.replace("\\\n", " ").splitlines()]
+        return [line for line in joined if f"--tool {tool} " in line]
+
+    def test_loop_check_names_the_action_as_retarget_does(self):
+        check = self.commands("loop_check")
+        self.assertEqual(len(check), 1)
+        self.assertIn('--action "Rig|CH_Knight_Walk_loop"', check[0])
+
+    def test_rigify_commands_carry_the_arguments_the_script_requires(self):
+        commands = self.commands("rigify_build")
+        self.assertGreaterEqual(len(commands), 2)
+        for line in commands:
+            with self.subTest(line):
+                self.assertIn(" --save ", line)
+                if "--generate" in line:
+                    self.assertIn("--metarig META_", line)
+                if "--game-skeleton" in line:
+                    self.assertTrue("--generate" in line or "--rig " in line)
+        self.assertTrue(any("--game-skeleton" in line for line in commands))
+
+    def test_hidden_lods_are_shown_before_the_export(self):
+        export = [block for block in bash_blocks("model") if "export_delivery.py" in block and "--split-lods" in block]
+        self.assertTrue(export)
+        for block in export:
+            if "-vr" not in block:
+                self.assertIn("show_lods.py", block.split("export_delivery.py")[0])
+        self.assertIn("lods: 0, 1, 2", skill_text("model"))
 
 
 class UpstreamTableTests(unittest.TestCase):
