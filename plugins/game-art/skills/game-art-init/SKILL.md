@@ -104,55 +104,54 @@ that lies is worse than no sensor: it produces confident wrong answers.
 
 ## Step 8: Connect the pipeline (optional)
 
-This step writes one standard into the repository. A pipeline that follows the
-`## Stage rules` of the repository's standards then plans and checks art with each feature.
-
-1. Find the repository's standards folder. The default is `docs/standards/`.
-2. Ask the user: do features here go through a pipeline that follows the
-   `## Stage rules` in that folder? Show the file name, `game-art.md`, and the full text
-   below, with its paths filled in.
+This step writes one standard, `game-art.md`. A pipeline that follows the `## Stage rules`
+of the repository's standards then plans and checks art with each feature. Its text:
 
    ```markdown
    # Game art
 
-   The look of the world is in `ART.md`, the screens in `DESIGN.md` when there is one, and
-   every asset is a row in `docs/art/assets.md`.
+   The look of the world is in `ART.md`, the screens in `DESIGN.md` when there is one, and every asset is a row in
+   `docs/art/assets.md`.
 
    ## Stage rules
 
-   - **Spec**: add a section `Art` that lists each asset the feature needs and its kind, or
-     says "no new art". When `ART.md` is missing, or no row of that kind is `approved` in the
-     asset list, say in the section that the user must first approve one example, made with
+   - **Spec**: add a section `Art` that lists each asset the feature needs with its kind and route, or says "no new
+     art". A humanoid is a character, any other living thing a creature. When `ART.md` is missing, or a kind has no
+     `approved` row in the asset list, say that the user must first approve one example of it, made with
      `${CLAUDE_PLUGIN_ROOT}/skills/director/SKILL.md`.
-   - **Plan**: add one task per asset, plus its row in the asset list. The task names the asset,
-     the skill file to read in full and follow, and the check command that must exit 0:
+   - **Plan**: add one task per asset of an approved kind. An asset of a kind with no approved example gets no task, only a row
+     `blocked: needs an approved first example`. The task names the asset, the skill file to read in full and follow,
+     its row in the asset list (the task adds it), and the check command that must exit 0:
      - 3D: `${CLAUDE_PLUGIN_ROOT}/skills/model-3d/SKILL.md`;
-       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py glb <file> --profile pc --kind <prop or character>`,
+       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py glb <file> --profile pc --kind <kind>`,
        and the same with `--profile vr` for the VR file.
+       `--kind` is `character` for characters and creatures, `prop` for the rest.
+       For animations the task lists the clips that the report must name.
      - Images, icons and UI: `${CLAUDE_PLUGIN_ROOT}/skills/draw-2d/SKILL.md`;
        `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py check <file>` for a PNG.
-       An SVG has no check command: look at it on the screen.
-
-     An art task has no unit test: its check fails before the file exists and passes after. It
-     leaves pictures of the asset, and its row says `checked`. Only the user writes `approved`.
-     Code tasks use a placeholder, so they do not wait for art.
-   - **Publish**: every asset of the feature is `checked` or `approved` in the asset list, or
-     `blocked` with the reason. The pull request description shows a picture of each new asset
-     and names the blocked ones.
+       An SVG has no check command: open it in a browser and look at it.
+     An art task has no unit test: its check fails before the file exists and passes after. It leaves pictures of the
+     asset, and its row says `checked`.
+     Only the user writes `approved`. Code tasks use a placeholder, so they do not wait for art.
+   - **Publish**: every asset of the feature is `checked` or `approved` in the asset list, or `blocked` with the
+     reason. The pull request description shows a picture of each new asset and names the blocked ones.
    ```
 
-3. A no, or no such pipeline: write nothing. Every art skill works as before.
-4. A yes and no `game-art.md` yet: Write it only after a yes to the text you showed.
-5. The file already exists: show a diff between the file and the text below.
-   Change nothing without a yes. The user's own edits stay unless they say otherwise.
-6. If the repository has a docs index that lists standards, add the file to it.
-7. Tell the user how to undo it: Deleting the file disconnects the art skills.
+Fill in the paths. One outside the repository (a plugin install) differs per machine
+and version, so do not write it. Write the skill's name (`director`, `draw-2d`, `model-3d`) and `game_art.py`
+instead, and add this line under `## Stage rules`: "The plan puts the full path of the
+skill file, and of the plugin folder, in each art task."
 
-The paths in the text must work for everyone who clones the repository. When they come
-out as a path outside the repository (a plugin install), do not write that path: it
-differs per machine and version. Write the skill's name (`director`, `draw-2d`,
-`model-3d`) and `game_art.py` instead. Add this line under `## Stage rules`: "The plan
-puts the full path of the skill file, and of the plugin folder, in each art task."
+1. Find the repository's standards folder (default `docs/standards/`, created when there
+   is none). A folder of an installed tool is not it.
+2. The file is there: if identical to that text, say it is up to date and stop. Otherwise
+   show a diff. Change nothing without a yes, and keep the user's edits.
+3. It is not: show the name and full text, and ask whether features here go through a
+   pipeline that follows these Stage rules. Write it only after a yes. After a no, write
+   nothing: every art skill works as before.
+
+After writing, add the file to a docs index that lists standards, and say how to undo:
+Deleting the file disconnects the art skills.
 
 ---
 
