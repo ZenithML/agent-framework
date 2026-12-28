@@ -31,7 +31,7 @@
       "name": "game-art",
       "source": "./plugins/game-art",
       "description": "Game art package: art direction, assets and verification for perceptual work: an art director (art direction, asset list, 3D models in Blender, 2D and UI art, PC and VR budgets), and a verification harness with a capture endpoint, named observation set, numeric proxies, symptom-keyed traps, and programmatic 3D/audio asset pipelines (DCG). For domains where a failure is something you see rather than something that throws.",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "author": {
         "name": "zenithml"
       },

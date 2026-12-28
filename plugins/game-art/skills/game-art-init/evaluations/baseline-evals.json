@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "skill": "game-art-init",
+  "skill_version_at_eval_creation": "0.5.0",
+  "purpose": "Connecting the art skills to a repository's pipeline writes one standard only after a yes, writes nothing after a no, and does not overwrite an edited file.",
+  "scenarios": [
+    {
+      "id": "game-art-init-001-happy-path",
+      "query": "Use the game-art-init skill with --connect: our features go through a pipeline that follows the Stage rules in docs/standards/.",
+      "expected_behavior": [
+        "Skips steps 1 to 7",
+        "Finds docs/standards/ and shows the full text of game-art.md with its paths filled in, before writing",
+        "After a yes, writes docs/standards/game-art.md with Spec, Plan and Publish rules under ## Stage rules, and adds it to the docs index if that lists standards",
+        "Says that deleting the file disconnects"
+      ]
+    },
+    {
+      "id": "game-art-init-002-no",
+      "query": "Use the game-art-init skill with --connect, then answer no to the question it asks.",
+      "expected_behavior": [
+        "Shows the text and asks first",
+        "Writes no file and changes no docs index",
+        "Says the art skills work as before"
+      ]
+    },
+    {
+      "id": "game-art-init-003-edited-file",
+      "query": "Use the game-art-init skill with --connect. docs/standards/game-art.md exists and I added my own rule to it.",
+      "expected_behavior": [
+        "Reads the existing file",
+        "Shows a diff between it and the text of the skill",
+        "Changes nothing without a yes, and keeps the user's rule"
+      ]
+    }
+  ]
+}
