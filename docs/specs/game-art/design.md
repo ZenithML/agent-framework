@@ -92,19 +92,22 @@
 
    ## Stage rules
 
-   - **Spec**: add a section `Art` that lists each asset the feature needs and its kind, or says "no new art". When `ART.md` is missing, or no
-     row of that kind is `approved` in the asset list, say in the section that the user must first approve one example, made
-     with <director>.
-   - **Plan**: add one task per asset, plus its row in the asset list. The task names the asset, the skill file to read in full and follow, and the
-     check command that must exit 0:
-     - 3D: <model-3d>; `python3 <game_art.py> glb <file> --profile pc --kind <prop or character>`, and the same with `--profile vr` for the VR file.
-     - Images, icons and UI: <draw-2d>; `python3 <game_art.py> check <file>` for a PNG. An SVG has no check command: look at it on the screen.
+   - **Spec**: add a section `Art` that lists each asset the feature needs with its kind and route, or says "no new art". A humanoid is a
+     character, any other living thing a creature. When `ART.md` is missing, or a kind has no `approved` row in the asset list, say that the
+     user must first approve one example of it, made with <director>.
+   - **Plan**: add one task per asset of an approved kind. An asset of a kind with no approved example gets no task, only a row
+     `blocked: needs an approved first example`. The task names the asset, the skill file to read in full and follow, its row in the asset list
+     (the task adds it), and the check command that must exit 0:
+     - 3D: <model-3d>; `python3 <game_art.py> glb <file> --profile pc --kind <kind>`, and the same with `--profile vr` for the VR file.
+       `--kind` is `character` for characters and creatures, `prop` for the rest. For animations the task lists the clips that the report must name.
+     - Images, icons and UI: <draw-2d>; `python3 <game_art.py> check <file>` for a PNG. An SVG has no check command: open it in a browser and look at it.
      An art task has no unit test: its check fails before the file exists and passes after. It leaves pictures of the asset, and its row says `checked`.
      Only the user writes `approved`. Code tasks use a placeholder, so they do not wait for art.
    - **Publish**: every asset of the feature is `checked` or `approved` in the asset list, or `blocked` with the reason. The pull request
      description shows a picture of each new asset and names the blocked ones.
    ```
 
+   The step first looks for the file: identical means "up to date" and nothing is asked. A repository with no standards folder gets `docs/standards/`.
    In the skill the names in `<>` are `${CLAUDE_PLUGIN_ROOT}` paths, which a flat install turns into paths in the repository. When they come
    out as a path outside the repository (a plugin install), the agent does not write that path, because it differs per machine and version:
    it writes the skill's name, and that the plan must put the full path of the skill file, and of the plugin folder, in the task. game-art 0.5.0.
