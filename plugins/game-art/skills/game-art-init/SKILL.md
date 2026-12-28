@@ -130,6 +130,7 @@ of the repository's standards then plans and checks art with each feature. Its t
      - Images, icons and UI: `${CLAUDE_PLUGIN_ROOT}/skills/draw-2d/SKILL.md`;
        `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py check <file>` for a PNG.
        An SVG has no check command: open it in a browser and look at it.
+
      An art task has no unit test: its check fails before the file exists and passes after. It leaves pictures of the
      asset, and its row says `checked`.
      Only the user writes `approved`. Code tasks use a placeholder, so they do not wait for art.
