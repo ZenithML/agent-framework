@@ -1731,7 +1731,8 @@ class FlatInstallTests(unittest.TestCase):
             text = (Path(target) / ".claude/skills/game-art-init/SKILL.md").read_text(encoding="utf-8")
             self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", text)
             paths = {p.rstrip(".") for p in re.findall(r"\.claude/[\w./-]+", standard_block(text))}
-            self.assertEqual(paths, {".claude/skills/game-art-director/SKILL.md",
+            self.assertEqual(paths, {".claude/skills/game-art-dcg/SKILL.md",
+                                 ".claude/skills/game-art-director/SKILL.md",
                                      ".claude/skills/game-art-director/scripts/game_art.py",
                                      ".claude/skills/game-art-draw-2d/SKILL.md",
                                      ".claude/skills/game-art-model-3d/SKILL.md"})
