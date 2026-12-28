@@ -130,6 +130,8 @@ of the repository's standards then plans and checks art with each feature. Its t
      - Images, icons and UI: `${CLAUDE_PLUGIN_ROOT}/skills/draw-2d/SKILL.md`;
        `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py check <file>` for a PNG.
        An SVG has no check command: open it in a browser and look at it.
+     - Simple shapes and sound made in code (route `dcg`): `${CLAUDE_PLUGIN_ROOT}/skills/dcg/SKILL.md`.
+       A GLB takes the 3D check. A sound has no check command: the user listens to it.
 
      An art task has no unit test: its check fails before the file exists and passes after. It leaves pictures of the
      asset, and its row says `checked`.
@@ -138,10 +140,12 @@ of the repository's standards then plans and checks art with each feature. Its t
      reason. The pull request description shows a picture of each new asset and names the blocked ones.
    ```
 
-Fill in the paths. One outside the repository (a plugin install) differs per machine
-and version, so do not write it. Write the skill's name (`director`, `draw-2d`, `model-3d`) and `game_art.py`
-instead, and add this line under `## Stage rules`: "The plan puts the full path of the
-skill file, and of the plugin folder, in each art task."
+Fill in the paths, relative to the repository. One outside the repository (a plugin
+install) differs per machine and version, so do not write it. Write the skill's name
+(`director`, `draw-2d`, `model-3d`, `dcg`) and `game_art.py` instead, and add this line
+under `## Stage rules`: "In the folder of the game-art plugin, a skill is
+`skills/<name>/SKILL.md` and the script `skills/director/scripts/game_art.py`. The task
+gives their full path on this machine."
 
 1. Find the repository's standards folder (default `docs/standards/`, created when there
    is none). A folder of an installed tool is not it.

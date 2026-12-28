@@ -101,6 +101,7 @@
      - 3D: <model-3d>; `python3 <game_art.py> glb <file> --profile pc --kind <kind>`, and the same with `--profile vr` for the VR file.
        `--kind` is `character` for characters and creatures, `prop` for the rest. For animations the task lists the clips that the report must name.
      - Images, icons and UI: <draw-2d>; `python3 <game_art.py> check <file>` for a PNG. An SVG has no check command: open it in a browser and look at it.
+     - Simple shapes and sound made in code (route `dcg`): <dcg>. A GLB takes the 3D check. A sound has no check command: the user listens to it.
      An art task has no unit test: its check fails before the file exists and passes after. It leaves pictures of the asset, and its row says `checked`.
      Only the user writes `approved`. Code tasks use a placeholder, so they do not wait for art.
    - **Publish**: every asset of the feature is `checked` or `approved` in the asset list, or `blocked` with the reason. The pull request
@@ -110,7 +111,7 @@
    The step first looks for the file: identical means "up to date" and nothing is asked. A repository with no standards folder gets `docs/standards/`.
    In the skill the names in `<>` are `${CLAUDE_PLUGIN_ROOT}` paths, which a flat install turns into paths in the repository. When they come
    out as a path outside the repository (a plugin install), the agent does not write that path, because it differs per machine and version:
-   it writes the skill's name, and that the plan must put the full path of the skill file, and of the plugin folder, in the task. game-art 0.5.0.
+   it writes the skill's name, where the files are inside the plugin folder, and that the task gives their full path (tasks are local, not committed). game-art 0.5.0.
 
 ### Data Model
 
