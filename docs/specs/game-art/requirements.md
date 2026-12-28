@@ -1,7 +1,7 @@
 # game-art: a game art package — Requirements
 
 **Status:** Approved
-**Last Updated:** 2026-12-27
+**Last Updated:** 2026-12-28
 
 ## Problem Statement
 
@@ -22,6 +22,8 @@ checking half. Good open-source tools for the missing parts exist and need no ex
 - Our commands never use a provider API key and never start a paid route.
 - Every raster asset passes a check command before it is used, and every asset, SVG included, has a row in `ASSETS.md`.
 - Upstream tools run at pinned commits and are cited in one table; none of their code is copied here.
+- A game repository can connect these skills to the pipeline that builds its features, through one standard that it owns.
+  Neither side names the other, and deleting that file disconnects them.
 - The plugin is called `game-art`. An existing `render` install is moved over and keeps its local edits.
 
 ## Out of Scope
@@ -139,6 +141,21 @@ that is passed, else 0. A file that is not a readable GLB exits 2.
 **Given** a Python script that uses `bpy`
 **When** the agent runs the blend command
 **Then** an installed Blender runs it when there is one, else the Blender Foundation's `bpy` package does, and the command says which. The script's exit code is returned.
+
+### Story 13: connect to the repository's pipeline
+**Given** a game repository whose features go through a pipeline that follows the `## Stage rules` in its standards folder
+**When** the user runs `game-art-init`, or `game-art-init --connect` for this step alone
+**Then** the agent shows `docs/standards/game-art.md` and writes it after a yes. It says where the look and the asset list
+are, and gives three rules: the spec lists the art a feature needs, or "no new art"; the plan has one task per asset with
+the skill file to follow and the check that must pass, and code tasks use a placeholder; the pull request shows pictures.
+
+**Given** the file already exists
+**When** the step runs again
+**Then** the agent shows what a newer version would change, and changes nothing without a yes.
+
+**Given** a no, or no such pipeline
+**When** the step runs
+**Then** no file is written, and every art skill works as before.
 
 ## Constraints
 

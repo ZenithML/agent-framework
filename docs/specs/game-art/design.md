@@ -1,7 +1,7 @@
 # game-art: a game art package — Design
 
 **Status:** Approved
-**Last Updated:** 2026-12-27
+**Last Updated:** 2026-12-28
 
 ## Architecture
 
@@ -81,6 +81,34 @@
 5. **Docs**: README, `docs/plugins.md`, `docs/installation.md`, `docs/INDEX.md`, the art settings leave
    `config.schema.json`. sdd goes to 0.36.0 because the installer and schema text ship with its release.
 
+6. **`game-art-init`, Step 8 (Story 13)**: the last step, or the only one with `--connect`. It holds the text of the standard in one
+   `markdown` block; there is no script and no setting. The standards folder is the repository's own (default `docs/standards/`). The text:
+
+   ```markdown
+   # Game art
+
+   The look of the world is in `ART.md`, the screens in `DESIGN.md` when there is one, and every asset is a row in
+   `docs/art/assets.md`.
+
+   ## Stage rules
+
+   - **Spec**: add a section `Art` that lists each asset the feature needs and its kind, or says "no new art". When `ART.md` is missing, or no
+     row of that kind is `approved` in the asset list, say in the section that the user must first approve one example, made
+     with <director>.
+   - **Plan**: add one task per asset, plus its row in the asset list. The task names the asset, the skill file to read in full and follow, and the
+     check command that must exit 0:
+     - 3D: <model-3d>; `python3 <game_art.py> glb <file> --profile pc --kind <prop or character>`, and the same with `--profile vr` for the VR file.
+     - Images, icons and UI: <draw-2d>; `python3 <game_art.py> check <file>` for a PNG. An SVG has no check command: look at it on the screen.
+     An art task has no unit test: its check fails before the file exists and passes after. It leaves pictures of the asset, and its row says `checked`.
+     Only the user writes `approved`. Code tasks use a placeholder, so they do not wait for art.
+   - **Publish**: every asset of the feature is `checked` or `approved` in the asset list, or `blocked` with the reason. The pull request
+     description shows a picture of each new asset and names the blocked ones.
+   ```
+
+   In the skill the names in `<>` are `${CLAUDE_PLUGIN_ROOT}` paths, which a flat install turns into paths in the repository. When they come
+   out as a path outside the repository (a plugin install), the agent does not write that path, because it differs per machine and version:
+   it writes the skill's name, and that the plan must put the full path of the skill file, and of the plugin folder, in the task. game-art 0.5.0.
+
 ### Data Model
 
 No new configuration and no stored state. Each painted image has upstream's report beside it; pixel art has
@@ -108,6 +136,7 @@ look at it in the running screen -> `ASSETS.md`
 | 4 | Pixel art inside a session | always a nested `claude` run; the session writes the grid | the session writes the grid, nested run optional | no second sign-in, works in any agent, upstream still checks the grid |
 | 5 | Keep keys away from upstream | trust upstream's order; clear the environment | clear variables and refuse options | upstream falls back to a paid key when a login is missing |
 | 6 | `render` and `commands.shoot` in the sdd config | rename; keep; remove | remove; the look standard's `## Screenshots` section holds what differs from the defaults | the two plugins stay separate; no known project sets them, and the sdd scripts ignore a leftover key |
+| 13 | Connection to a pipeline | rules inside the pipeline; a script; a standard the repository owns | a standard the repository owns | the user's choice: the packages stay separate, and any pipeline that reads Stage rules works |
 | 7 | Retry on a used-up quota | wait and retry; stop | stop and say so | the reset can be a day away and retries can use the quota |
 
 Cleared variables, matched case-insensitively: names ending in `_API_KEY`, `_API_KEY_ID`, `_API_KEY_SECRET`, `_API_TOKEN` or `_AUTH_TOKEN`, names starting with
@@ -181,6 +210,8 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 - **Scenario:** the director and model-3d skills cover their steps — Given both SKILL.md files When read Then every step of Stories 9 and 10 is there
 - **Scenario:** the skill covers the steps — Given the art SKILL.md When read Then it names the style, routes, two-image limit, checks, accessibility checks (1.1.1, 1.4.5, 1.4.11), real screen, `ASSETS.md` row and the Antigravity case
 - **Scenario:** screens follow DESIGN.md — Given the director and draw-2d skills and the art standard When read Then flat screen art goes to `DESIGN.md` when it exists, world art to `ART.md`, and `DESIGN.md` is neither required nor created unasked
+- **Scenario:** the connection step — Given the game-art-init skill When read Then it holds a standard with Spec, Plan and Publish rules under `## Stage rules`, writes it only after a yes, changes an existing one only after a yes, and names no pipeline
+- **Scenario:** the connection after a flat install — Given a flat install When the installed skill is read Then every path in the standard exists in the project
 - **Scenario:** the pins are cited — Given the Upstream table When compared with `game_art.py` Then commits match and each row has author, licence and use
 - **Scenario:** the marketplace maps the old name — Given `marketplace.json` When read Then `renames.render` is `game-art`
 - **Scenario:** render install moves to game-art — Given a flat render install with an edited skill When re-installed Then it is under `game-art-*` with the edit
@@ -210,6 +241,12 @@ In an empty folder, follow the director skill for "a 3D action RPG, later also i
 #### Nothing paid can run
 
 With `OPENAI_API_KEY=x` set, run `paint` with `--provider openai`, and `pixel --subject` with `--batch`. Both exit 2 and make no file.
+
+#### A feature with art is planned
+
+In a small game repository with a flat install, `ART.md` and an asset list with one approved creature, follow `game-art-init --connect` and
+answer yes. Then plan "add a fire boss" with the pipeline's planner: the spec lists the boss and its other art, and the plan has a task per asset with
+an existing skill file and a check command that runs. Plan a feature without art: the spec says "no new art" and there is no art task.
 
 #### Paint without agy
 
