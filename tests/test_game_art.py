@@ -1657,6 +1657,25 @@ class ConnectionTests(unittest.TestCase):
                        "docs index", "Deleting the file disconnects"):
             self.assertIn(phrase, step)
 
+    def test_an_identical_file_is_up_to_date_and_nothing_is_asked(self):
+        step = " ".join(connect_step(self.text).split())
+        self.assertRegex(step, r"(?i)identical[^.]*up to date[^.]*stop")
+        self.assertLess(step.index("up to date"), step.index("Write it only after a yes"))
+
+    def test_the_kind_of_the_check_is_given_for_creatures(self):
+        standard = " ".join(standard_block(self.text).split())
+        self.assertIn("any other living thing a creature", standard)
+        self.assertIn("--kind <kind>", standard)
+        self.assertIn("`--kind` is `character` for characters and creatures, `prop` for the rest.", standard)
+
+    def test_a_kind_without_an_approved_example_gets_a_blocked_row_and_no_task(self):
+        standard = " ".join(standard_block(self.text).split())
+        self.assertIn("gets no task, only a row `blocked: needs an approved first example`", standard)
+
+    def test_an_animation_task_lists_its_clips(self):
+        standard = " ".join(standard_block(self.text).split())
+        self.assertIn("For animations the task lists the clips that the report must name.", standard)
+
     def test_it_names_no_pipeline(self):
         self.assertNotRegex(self.text, r"(?i)sdd")
 
