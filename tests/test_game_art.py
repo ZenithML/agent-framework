@@ -1676,6 +1676,16 @@ class ConnectionTests(unittest.TestCase):
         standard = " ".join(standard_block(self.text).split())
         self.assertIn("For animations the task lists the clips that the report must name.", standard)
 
+    def test_every_route_of_the_asset_list_has_a_skill_file(self):
+        standard = standard_block(self.text)
+        for route in ("model-3d", "draw-2d", "dcg"):
+            self.assertIn("${CLAUDE_PLUGIN_ROOT}/skills/%s/SKILL.md" % route, standard)
+
+    def test_a_plugin_install_says_where_the_files_are_in_the_plugin(self):
+        step = " ".join(connect_step(self.text).split())
+        self.assertIn("`skills/<name>/SKILL.md`", step)
+        self.assertIn("`skills/director/scripts/game_art.py`", step)
+
     def test_it_names_no_pipeline(self):
         self.assertNotRegex(self.text, r"(?i)sdd")
 
