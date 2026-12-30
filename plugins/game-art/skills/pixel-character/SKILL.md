@@ -122,7 +122,7 @@ Add a row per sheet to `ASSETS.md` next to the assets: the strips, the upstream 
 
 ## Without agy, or when the quota runs out
 
-Without agy, or when the quota runs out, the skill keeps the pictures already made. Stop painting. Give the user the pose card path, the filled prompt, and the path where to save the result from the Gemini app. When that picture is saved, run the same `character cut` on it. If the user does not do it, the row says `blocked: missing <directions>`. Never use a service that needs a key. When Antigravity is the agent, use its own image tool with the same pictures and names.
+Without agy, or when the quota runs out, the skill keeps the pictures already made. Stop painting. Give the user every `--ref` picture of that step, in the same order (starter card or pose picture, or `char.png` and the pose card), the filled prompt, the aspect ratio, and the path where to save the result from the Gemini app. When that picture is saved, run the same `character cut` on it. If the user does not do it, the row says `blocked: missing <directions>`. Never use a service that needs a key. When Antigravity is the agent, use its own image tool with the same pictures and names.
 
 ## When to stop
 
