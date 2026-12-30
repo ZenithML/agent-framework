@@ -163,6 +163,9 @@ if os.environ.get("FAKE_HANG") == name:
     time.sleep(30)
 if name == "claude":
     print(os.environ.get("FAKE_CLAUDE", '{"loggedIn": true, "authMethod": "claude.ai"}'))
+elif name == "node" and args == ["--version"]:
+    print(os.environ.get("FAKE_NODE", "v22.24.0"))
+    sys.exit(0)
 elif args == ["--version"]:
     print(os.environ.get("FAKE_BLENDER", "Blender 5.2.0") if name.lower() == "blender" else name + " 0.9.0")
 elif name == "agy":
@@ -367,7 +370,9 @@ class PassThroughTests(ScriptCase):
         (self.tmp / "s.py").write_text("", encoding="utf-8")
         for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["paint", "--prompt", "x", "--out", "a.png"],
                      ["edit", "cutout", "a.png"], ["check", "a.png"], ["sheet", "a.png", "--out", "s.png"],
-                     ["blend", "s.py"]):
+                     ["blend", "s.py"], ["character", "cut", "p.png", "--body", "studio_64", "--out", "o.png"],
+                     ["character", "sheet", "--view", "top", "--body", "studio_64", "--strips", "d", "--name", "n",
+                      "--out", "o.png"]):
             if args[0] == "blend" and os.path.exists(MAC_BLENDER):
                 continue
             run = self.run_game_art(*args)
@@ -381,7 +386,9 @@ class PassThroughTests(ScriptCase):
         self.assertEqual(shlex.split(run.stdout), ["uvx", *SPRITE, "gen", "--provider", "antigravity", "--report",
                                                    "a.report.json", "--prompt", prompt, "--out", "a.png"])
         for args in (["pixel", "--grid", "p.txt", "--out-dir", "o"], ["check", "a.png"], ["doctor"],
-                     ["upstream", "blender-skills"]):
+                     ["upstream", "blender-skills"], ["level", "check", "w.json"],
+                     ["level", "walk", "s.blend", "w.json", "r.json"],
+                     ["character", "cut", "p.png", "--body", "studio_64", "--out", "o.png"]):
             run = self.run_game_art("--dry-run", *args)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertTrue(run.stdout.strip(), args)
@@ -389,7 +396,8 @@ class PassThroughTests(ScriptCase):
         self.assertFalse((self.tmp / "cache").exists())
 
     def test_help_is_given_for_every_command_and_starts_nothing(self):
-        for command in ("doctor", "pixel", "paint", "edit", "check", "sheet", "glb", "upstream", "blend"):
+        for command in ("doctor", "pixel", "paint", "edit", "check", "sheet", "glb", "upstream", "blend", "level",
+                        "character"):
             run = self.run_game_art(command, "--help")
             self.assertEqual(run.returncode, 0, command)
             self.assertIn(f"game_art.py {command}", run.stdout)
@@ -488,11 +496,12 @@ class NoPaidRouteTests(ScriptCase):
 class DoctorTests(ScriptCase):
     def lines(self, run):
         lines = run.stdout.strip().splitlines()
-        self.assertEqual(len(lines), 4, run.stdout)
-        return dict(zip(("local", "blender", "claude", "antigravity"), lines))
+        self.assertEqual(len(lines), 5, run.stdout)
+        return dict(zip(("local", "blender", "claude", "antigravity", "levels"), lines))
 
     def test_all_routes_ready(self):
         self.fake("blender")
+        self.fake("node")
         run = self.run_game_art("doctor")
         self.assertEqual(run.returncode, 0, run.stderr)
         lines = self.lines(run)
@@ -500,9 +509,20 @@ class DoctorTests(ScriptCase):
             self.assertIn("ready", line)
         self.assertIn("5.2.0", lines["blender"])
         self.assertIn("credits", lines["antigravity"])
+        self.assertIn("22.24.0", lines["levels"])
         argv = sorted((c["prog"], " ".join(c["argv"])) for c in self.calls())
         self.assertEqual(argv, [("agy", "models"), ("blender", "--version"), ("claude", "auth status --json"),
-                                ("uv", "--version")])
+                                ("node", "--version"), ("uv", "--version")])
+
+    def test_levels_without_node_or_with_node_17_say_what_to_do(self):
+        lines = self.lines(self.run_game_art("doctor"))
+        self.assertIn("install", lines["levels"].lower())
+        self.assertIn("18", lines["levels"])
+        self.fake("node")
+        lines = self.lines(self.run_game_art("doctor", FAKE_NODE="v17.9.1"))
+        self.assertIn("17.9.1", lines["levels"])
+        self.assertNotIn("ready", lines["levels"])
+        self.assertEqual(self.run_game_art("doctor", FAKE_NODE="v17.9.1").returncode, 0)
 
     @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
     def test_missing_routes_say_what_to_do(self):
@@ -626,6 +646,205 @@ class BlendTests(ScriptCase):
 
 
 # Runs game_art.py with its table of skill sets pointed at a local repository.
+def pinned(name):
+    return load_game_art().UPSTREAM[name][1]
+
+
+def cache_upstream(case, name, *files):
+    """A folder in the test's cache that stands for a fetched pin, so that no test needs the network."""
+    folder = case.tmp / "cache/game-art" / name / pinned(name)
+    for file in files:
+        (folder / file).parent.mkdir(parents=True, exist_ok=True)
+        (folder / file).write_text("", encoding="utf-8")
+    return folder
+
+
+HD2D_SCRIPTS = "skills/hd2d-world-builder/scripts"
+
+
+class LevelTests(ScriptCase):
+    def setUp(self):
+        super().setUp()
+        self.fake("node")
+        self.folder = cache_upstream(self, "hd2d-world-builder", *(
+            f"{HD2D_SCRIPTS}/{name}" for name in ("check-world.mjs", "blockout.mjs", "check-views.mjs",
+                                                  "check-stage.mjs", "check-modeling.mjs", "check-clearance.py")))
+        for name in ("world.json", "routes.json"):
+            (self.tmp / name).write_text("{}", encoding="utf-8")
+
+    def script(self, name):
+        return str(self.folder / HD2D_SCRIPTS / name)
+
+    def node_calls(self):
+        return [c for c in self.calls() if c["prog"] == "node" and c["argv"] != ["--version"]]
+
+    def node_argv(self):
+        calls = self.node_calls()
+        self.assertEqual(len(calls), 1, calls)
+        return calls[0]["argv"]
+
+    def test_check_runs_check_world_with_the_world_and_routes(self):
+        run = self.run_game_art("level", "check", "world.json", "routes.json")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.node_argv(), [self.script("check-world.mjs"), "world.json", "routes.json"])
+
+    def test_the_exit_code_of_the_script_is_passed_on(self):
+        run = self.run_game_art("level", "check", "world.json", FAKE_EXIT="2")
+        self.assertEqual(run.returncode, 2, run.stderr)
+
+    def test_preview_runs_blockout_into_a_new_folder(self):
+        self.run_game_art("level", "preview", "world.json", "preview-1", "routes.json")
+        self.assertEqual(self.node_argv(), [self.script("blockout.mjs"), "world.json", "preview-1", "routes.json"])
+
+    def test_views_passes_its_options_on(self):
+        self.run_game_art("level", "views", "world.json", "--model", "m.glb", "--route", "all")
+        self.assertEqual(self.node_argv(), [self.script("check-views.mjs"), "world.json", "--model", "m.glb",
+                                            "--route", "all"])
+
+    def test_finished_picks_the_script_by_the_glb_images(self):
+        (self.tmp / "approved.json").write_text("{}", encoding="utf-8")
+        (self.tmp / "with.glb").write_bytes(pack_glb({"images": [{"uri": "x.png"}]}))
+        (self.tmp / "without.glb").write_bytes(pack_glb({"nodes": []}))
+        self.run_game_art("level", "finished", "approved.json", "world.json", "with.glb")
+        self.assertEqual(self.node_argv(), [self.script("check-stage.mjs"), "approved.json", "world.json", "with.glb"])
+        self.log.unlink()
+        self.run_game_art("level", "finished", "approved.json", "world.json", "without.glb")
+        self.assertEqual(self.node_argv(), [self.script("check-modeling.mjs"), "approved.json", "world.json",
+                                            "without.glb"])
+
+    def test_an_unreadable_glb_exits_2_and_is_named(self):
+        (self.tmp / "approved.json").write_text("{}", encoding="utf-8")
+        (self.tmp / "bad.glb").write_bytes(b"not a glb file")
+        run = self.run_game_art("level", "finished", "approved.json", "world.json", "bad.glb")
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertIn("bad.glb", run.stderr)
+        self.assertEqual(self.node_calls(), [])
+
+    def test_walk_runs_the_clearance_check_in_an_installed_blender(self):
+        self.fake("blender")
+        (self.tmp / "scene.blend").write_bytes(b"BLENDER")
+        run = self.run_game_art("level", "walk", "scene.blend", "world.json", "routes.json", FAKE_EXIT="4")
+        self.assertEqual(run.returncode, 4, run.stderr)
+        call = self.only_call()
+        self.assertEqual(call["prog"], "blender")
+        self.assertEqual(call["argv"], ["-b", "--factory-startup", "scene.blend", "--python-exit-code", "1", "-P",
+                                        self.script("check-clearance.py"), "--", "world.json", "routes.json"])
+
+    @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
+    def test_walk_without_blender_exits_1_and_starts_nothing(self):
+        (self.tmp / "scene.blend").write_bytes(b"BLENDER")
+        run = self.run_game_art("level", "walk", "scene.blend", "world.json", "routes.json")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("Blender", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_without_node_exit_1_with_the_install_words_and_fetch_nothing(self):
+        self.remove("node")
+        empty = self.tmp / "empty-cache"
+        run = self.run_game_art("level", "check", "world.json", XDG_CACHE_HOME=str(empty))
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("Node.js 18", run.stderr)
+        self.assertFalse(empty.exists())
+
+    def test_node_17_exits_1_and_node_18_passes(self):
+        run = self.run_game_art("level", "check", "world.json", FAKE_NODE="v17.9.1")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("17.9.1", run.stderr)
+        self.assertEqual(self.node_calls(), [])
+        self.log.unlink()
+        self.assertEqual(self.run_game_art("level", "check", "world.json", FAKE_NODE="v18.0.0").returncode, 0)
+
+    def test_provider_keys_are_not_passed_to_node(self):
+        self.run_game_art("level", "check", "world.json", OPENAI_API_KEY="x")
+        calls = self.node_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("OPENAI_API_KEY", calls[0]["env"])
+
+    def test_a_dry_run_prints_the_command_and_fetches_nothing(self):
+        empty = self.tmp / "empty-cache"
+        run = self.run_game_art("--dry-run", "level", "check", "world.json", XDG_CACHE_HOME=str(empty))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        where = empty / "game-art/hd2d-world-builder" / pinned("hd2d-world-builder")
+        self.assertEqual(shlex.split(run.stdout), ["node", str(where / HD2D_SCRIPTS / "check-world.mjs"),
+                                                   "world.json"])
+        self.assertFalse(empty.exists())
+        self.assertEqual(self.calls(), [])
+
+    def test_an_unknown_verb_exits_2_and_starts_nothing(self):
+        run = self.run_game_art("level", "nonsense")
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(self.calls(), [])
+
+
+CHARACTER_PATH = "pixel-character/scripts/character.py"
+
+
+class CharacterCommandTests(ScriptCase):
+    def setUp(self):
+        super().setUp()
+        self.folder = cache_upstream(self, "nb3-pixel-craft", "tools/extract_nb3_strip.py",
+                                     "tools/assemble_sheet.py")
+
+    def test_the_uv_command_line_runs_the_script_with_pinned_pillow_and_numpy(self):
+        run = self.run_game_art("character", "cut", "p.png", "--body", "studio_64", "--out", "o.png")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        call = self.only_call()
+        self.assertEqual(call["prog"], "uv")
+        self.assertEqual(call["argv"], ["run", "--no-project", "--python", "3.13", "--with", "pillow==13.0.0",
+                                        "--with", "numpy==2.5.3", str(GAME_ART / "skills" / CHARACTER_PATH),
+                                        "--tools", str(self.folder / "tools"), "cut", "p.png", "--body",
+                                        "studio_64", "--out", "o.png"])
+
+    def test_without_uv_it_exits_1_before_any_fetch(self):
+        self.remove("uv")
+        empty = self.tmp / "empty-cache"
+        run = self.run_game_art("character", "cut", "p.png", "--body", "studio_64", "--out", "o.png",
+                                XDG_CACHE_HOME=str(empty))
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("astral.sh/uv", run.stderr)
+        self.assertFalse(empty.exists())
+
+    def test_a_verb_other_than_cut_or_sheet_exits_2(self):
+        run = self.run_game_art("character", "paint")
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_flat_install_finds_its_pixel_character_folder(self):
+        flat = self.tmp / "flat/skills"
+        (flat / "game-art-director/scripts").mkdir(parents=True)
+        (flat / "game-art-pixel-character/scripts").mkdir(parents=True)
+        (flat / "game-art-director/scripts/game_art.py").write_text(SCRIPT.read_text(encoding="utf-8"),
+                                                                    encoding="utf-8")
+        (flat / "game-art-pixel-character/scripts/character.py").write_text("", encoding="utf-8")
+        run = subprocess.run([sys.executable, str(flat / "game-art-director/scripts/game_art.py"), "--dry-run",
+                              "character", "cut", "p.png", "--body", "studio_64", "--out", "o.png"],
+                             env=self.env, cwd=str(self.tmp), capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("game-art-pixel-character/scripts/character.py", run.stdout)
+
+
+class ArtStandardTests(unittest.TestCase):
+    def setUp(self):
+        self.text = ART.read_text(encoding="utf-8")
+
+    def test_the_route_table_names_level_and_pixel_character(self):
+        routes = {row[1] for row in table_rows(self.text, ["need", "route"])}
+        self.assertIn("`/game-art:level`", routes)
+        self.assertIn("`/game-art:pixel-character`", routes)
+
+    def test_the_level_prefix_and_the_quota_exception_are_named(self):
+        self.assertIn("`LV_`", self.text)
+        self.assertIn("three images", self.text)
+        self.assertIn("128 px", self.text)
+
+    def test_the_checks_name_the_new_commands(self):
+        checks = self.text.split("## Checks", 1)[1].split("## Source record", 1)[0]
+        self.assertIn("level check", checks)
+        self.assertIn("level walk", checks)
+        self.assertIn("character sheet", checks)
+        self.assertIn("--require-alpha", checks)
+
+
 UPSTREAM_RUNNER = """
 import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("game_art_script", sys.argv[1])
@@ -633,7 +852,11 @@ game_art = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(game_art)
 game_art.UPSTREAM.clear()
 game_art.UPSTREAM.update(json.loads(sys.argv[2]))
-sys.exit(game_art.main(["upstream", *sys.argv[3:]]))
+game_art.SPARSE.clear()
+game_art.SPARSE.update(json.loads(sys.argv[3]))
+game_art.ROOT_FOLDER.clear()
+game_art.ROOT_FOLDER.update(json.loads(sys.argv[4]))
+sys.exit(game_art.main(["upstream", *sys.argv[5:]]))
 """
 
 
@@ -660,15 +883,43 @@ class UpstreamTests(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env, check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def start(self, *names, url=None):
-        table = {"demo": [url or self.repo.as_uri(), self.commit]}
-        return subprocess.Popen([sys.executable, "-c", UPSTREAM_RUNNER, str(SCRIPT), json.dumps(table), *names],
+    def start(self, *names, url=None, commit=None, sparse=None, root=False):
+        table = {"demo": [url or self.repo.as_uri(), commit or self.commit]}
+        sparse_table = {"demo": sparse} if sparse else {}
+        root_names = ["demo"] if root else []
+        return subprocess.Popen([sys.executable, "-c", UPSTREAM_RUNNER, str(SCRIPT), json.dumps(table),
+                                 json.dumps(sparse_table), json.dumps(root_names), *names],
                                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-    def upstream(self, *names, url=None):
-        process = self.start(*names, url=url)
+    def upstream(self, *names, url=None, commit=None, sparse=None, root=False):
+        process = self.start(*names, url=url, commit=commit, sparse=sparse, root=root)
         out, err = process.communicate(timeout=60)
         return process.returncode, out.strip(), err
+
+    def git_in(self, folder, *args):
+        return subprocess.run(["git", "-C", str(folder), *args], env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def test_a_sparse_fetch_holds_only_the_listed_paths_and_prints_the_root(self):
+        wide = self.tmp / "wide"
+        for path, text in {"tools/x.py": "x\n", "samples/big.bin": "big\n", "SKILL.md": "s\n"}.items():
+            (wide / path).parent.mkdir(parents=True, exist_ok=True)
+            (wide / path).write_text(text, encoding="utf-8")
+        self.git_in(wide, "init", "-q")
+        # A server that allows partial clones, as GitHub does.
+        self.git_in(wide, "config", "uploadpack.allowFilter", "true")
+        self.git_in(wide, "config", "uploadpack.allowAnySHA1InWant", "true")
+        self.git_in(wide, "add", ".")
+        self.git_in(wide, "commit", "-q", "-m", "wide")
+        commit = self.git_in(wide, "rev-parse", "HEAD")
+        cache = self.tmp / "cache/game-art/demo" / commit
+        code, out, err = self.upstream("demo", url=wide.as_uri(), commit=commit, sparse=["/tools/", "/SKILL.md"],
+                                       root=True)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, str(cache))
+        self.assertTrue((cache / "tools/x.py").is_file())
+        self.assertTrue((cache / "SKILL.md").is_file())
+        self.assertFalse((cache / "samples").exists())
 
     def test_the_folder_holds_the_pinned_commit_and_is_fetched_once(self):
         code, out, err = self.upstream("demo")
@@ -704,18 +955,28 @@ class UpstreamTests(unittest.TestCase):
 
 
 class PinTests(unittest.TestCase):
-    def test_the_two_skill_sets_are_pinned(self):
+    def test_the_upstream_sets_are_pinned(self):
         table = load_game_art().UPSTREAM
         self.assertEqual({name: tuple(pin) for name, pin in table.items()}, {
             "blender-game-skills": ("https://github.com/majidmanzarpour/blender-game-skills",
                                     "f5a1a73aad4a75911185df76dcafd60b1a506c6d"),
             "blender-skills": ("https://github.com/EL4CTEO/blender-skills",
-                               "d26a1324ab74b5e1b952b1f7d5e776231d3aae8e")})
+                               "d26a1324ab74b5e1b952b1f7d5e776231d3aae8e"),
+            "hd2d-world-builder": ("https://github.com/Return7-T/hd2d-world-builder",
+                                   "8d5004738401c7059b8a307de8f759d4f049c888"),
+            "nb3-pixel-craft": ("https://github.com/cayden970207/nb3-pixel-craft",
+                                "4735224b41d8a8e888bca3c7c32e063b5e872add")})
+
+    def test_the_sparse_paths_are_the_listed_ones_and_the_root_is_printed(self):
+        game_art = load_game_art()
+        self.assertEqual(game_art.SPARSE, {"nb3-pixel-craft": ("/tools/", "/mannequins/", "/starters/",
+                                                               "/references/", "/SKILL.md", "/LICENSE")})
+        self.assertEqual(game_art.ROOT_FOLDER, {"nb3-pixel-craft"})
 
     def test_every_pin_in_the_script_is_cited_in_the_art_standard(self):
         section = ART.read_text(encoding="utf-8").split("Upstream", 1)[-1]
         pins = set(re.findall(r"\b[0-9a-f]{40}\b", SCRIPT.read_text(encoding="utf-8")))
-        self.assertEqual(len(pins), 4)
+        self.assertEqual(len(pins), 6)
         self.assertEqual(pins - set(re.findall(r"\b[0-9a-f]{40}\b", section)), set())
 
 
@@ -1248,32 +1509,74 @@ class ArtDirectionTests(unittest.TestCase):
                 self.assertIn(phrase, steps)
 
 
-class UpstreamTableTests(unittest.TestCase):
-    IDEAS = {"d8a39eb98e0ce78d101f70b383ac660b5221348b": "agent-sprite-forge",
-             "ff25a42226608bbe260a7e44b9a68554c56145b4": "ply2d"}
+UPSTREAM_HEADER = ["project", "author", "licence", "commit", "commit date", "added", "use", "what we use"]
+IDEAS_HEADER = ["source", "author", "page date", "read", "what we took"]
+DATE = r"\d{4}-\d{2}-\d{2}"
+# project: (commit date, added) as the standard records them
+DATES = {
+    "sprite-gen": ("2026-12-21", "2026-12-27"),
+    "awesome-gamedev-agent-skills": ("2026-12-21", "2026-12-27"),
+    "blender-game-skills": ("2026-12-03", "2026-12-27"),
+    "blender-skills": ("2026-12-26", "2026-12-27"),
+    "agent-sprite-forge": ("2026-12-27", "2026-12-27"),
+    "ply2d": ("2026-12-26", "2026-12-27"),
+    "hd2d-world-builder": ("2026-12-24", "2026-12-30"),
+    "nb3-pixel-craft": ("2026-12-29", "2026-12-30"),
+}
 
+
+class UpstreamTableTests(unittest.TestCase):
     def setUp(self):
-        text = ART.read_text(encoding="utf-8")
-        self.rows = table_rows(text, ["project", "author", "licence", "commit", "what we use"])
+        self.rows = table_rows(ART.read_text(encoding="utf-8"), UPSTREAM_HEADER)
 
     def commit_of(self, row):
         found = re.findall(r"\b[0-9a-f]{40}\b", row[3])
         self.assertEqual(len(found), 1, row)
         return found[0]
 
-    def test_each_row_has_author_licence_commit_and_use(self):
-        self.assertEqual(len(self.rows), 6)
+    def test_each_row_has_every_field_and_valid_dates(self):
+        self.assertEqual(len(self.rows), len(DATES))
+        for row in self.rows:
+            self.assertEqual(len(row), 8, row)
+            self.assertTrue(all(row), row)
+            self.assertRegex(row[4], DATE, row)
+            self.assertRegex(row[5], DATE, row)
+            self.assertIn(row[6], ("run", "idea"), row)
+            self.commit_of(row)
+
+    def test_the_dates_are_the_ones_read(self):
+        for row in self.rows:
+            project = re.search(r"\[([^\]]+)\]", row[0]).group(1)
+            self.assertEqual((row[4], row[5]), DATES[project], project)
+
+    def test_the_run_rows_are_the_script_pins_and_idea_rows_name_a_read_commit(self):
+        script = set(re.findall(r"\b[0-9a-f]{40}\b", SCRIPT.read_text(encoding="utf-8")))
+        run = {self.commit_of(row) for row in self.rows if row[6] == "run"}
+        idea = {self.commit_of(row): row[0] for row in self.rows if row[6] == "idea"}
+        self.assertEqual(run, script)
+        self.assertEqual(sorted(idea.values()), ["[agent-sprite-forge](https://github.com/0x0funky/agent-sprite-forge)",
+                                                 "[ply2d](https://github.com/danielwh2/ply2d) (formerly sprite-stacking)"])
+
+
+class IdeasTableTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = table_rows(ART.read_text(encoding="utf-8"), IDEAS_HEADER)
+
+    def test_each_idea_has_every_field_and_a_valid_date_or_undated(self):
+        self.assertTrue(self.rows)
         for row in self.rows:
             self.assertEqual(len(row), 5, row)
             self.assertTrue(all(row), row)
-            self.commit_of(row)
+            self.assertTrue(row[0].startswith("[") and "](https://" in row[0], row)
+            self.assertTrue(row[2] == "undated" or re.fullmatch(DATE, row[2]), row)
+            self.assertRegex(row[3], DATE, row)
 
-    def test_the_rows_and_the_script_pin_the_same_commits(self):
-        script = set(re.findall(r"\b[0-9a-f]{40}\b", SCRIPT.read_text(encoding="utf-8")))
-        cited = {self.commit_of(row): row[0] for row in self.rows}
-        self.assertEqual(set(cited), script | set(self.IDEAS))
-        for commit, project in self.IDEAS.items():
-            self.assertIn(project, cited[commit])
+    def test_meta_quest_ranges_is_read_and_undated(self):
+        meta = [row for row in self.rows if "developers.meta.com" in row[0]]
+        self.assertEqual(len(meta), 1)
+        self.assertEqual(meta[0][1], "Meta")
+        self.assertEqual(meta[0][2], "undated")
+        self.assertEqual(meta[0][3], "2026-12-27")
 
 
 class GameArtDocsTests(unittest.TestCase):
