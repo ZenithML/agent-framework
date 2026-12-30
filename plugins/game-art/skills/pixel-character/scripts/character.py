@@ -21,6 +21,11 @@ from PIL import Image
 BODIES = {"chibi_32": (32, 27), "cozy_48": (48, 40), "studio_64": (64, 58), "heroic_128": (128, 110),
           "side_chibi_64": (64, 59), "quad_pet_64": (64, 51)}
 TOP_BODIES = ("chibi_32", "cozy_48", "studio_64", "heroic_128")
+# Frames per picture: side and heroic_128 are 16:9 pictures of four frames (one half each), the others 4:3 of eight.
+FRAMES = {body: 4 if body in ("side_chibi_64", "heroic_128") else 8 for body in BODIES}
+RATIO = {4: (16, 9), 8: (4, 3)}
+# The pictures' aspect may differ from the ratio by this share before `cut` refuses it.
+RATIO_TOLERANCE = 0.05
 # view: (upstream perspective, the bodies it takes)
 VIEWS = {"side": ("side2", ("side_chibi_64",)), "top": ("topdown4", TOP_BODIES),
          "angle": ("iso8", TOP_BODIES), "animal": ("quad_iso8", ("quad_pet_64",))}
@@ -28,6 +33,9 @@ VIEWS = {"side": ("side2", ("side_chibi_64",)), "top": ("topdown4", TOP_BODIES),
 BORDER_SHARE = 0.9
 # Head wobble above this many pixels is printed for a person to look at; it does not fail.
 WOBBLE_LIMIT = 2.0
+# The strip directions each perspective takes, as nb3-pixel-craft lists them.
+SOURCES = {"side2": ("R",), "topdown4": ("S", "E", "N"), "iso8": ("S", "SE", "E", "NE", "N"),
+           "quad_iso8": ("S", "SE", "E", "NE", "N")}
 # Runs one upstream script: -I ignores the environment and the working folder; the tools folder is appended
 # after the standard library, because assemble_sheet.py imports its neighbour stabilize_strip.
 BOOT = "import runpy, sys; sys.path.append(sys.argv[1]); sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
@@ -46,7 +54,9 @@ def run_upstream(tools, script, args):
 
 
 def last_lines(text, count=3):
-    lines = [line for line in text.strip().splitlines() if line.strip()]
+    """The last lines of an upstream message. Traceback frames are left out: they show our tool's paths and code."""
+    lines = [line for line in text.strip().splitlines()
+             if line.strip() and not line.startswith((" ", "\t", "Traceback", "File "))]
     return " | ".join(lines[-count:]) or "no message"
 
 
@@ -89,6 +99,32 @@ def publish(source, target):
     os.replace(part, target)
 
 
+def strip_files(body, name, source):
+    """The strips of one direction, with their widths: one 8-frame strip, or the h0 and h1 halves of heroic_128."""
+    cell, _ = BODIES[body]
+    if body == "heroic_128":
+        return [(f"{name}_{source}_{half}.png", 4 * cell) for half in ("h0", "h1")]
+    return [(f"{name}_{source}.png", FRAMES[body] * cell)]
+
+
+def strip_check(strips, perspective, body, name):
+    """(missing, wrong size): every strip the sheet needs, checked before upstream runs."""
+    cell, _ = BODIES[body]
+    missing, wrong = [], []
+    for source in SOURCES[perspective]:
+        for file_name, width in strip_files(body, name, source):
+            path = strips / file_name
+            try:
+                size = Image.open(path).size if path.is_file() else None
+            except OSError:
+                size = (0, 0)
+            if size is None:
+                missing.append(file_name)
+            elif size != (width, cell):
+                wrong.append(f"{file_name} is {size[0]}x{size[1]}, not {width}x{cell}")
+    return missing, wrong
+
+
 def cut(picture, body, out, tools):
     cell, _ = BODIES[body]
     try:
@@ -96,6 +132,12 @@ def cut(picture, body, out, tools):
             rgb = np.array(image.convert("RGB"))
     except (OSError, ValueError) as error:
         fail(f"cannot read {picture}: {error}")
+    frames = FRAMES[body]
+    ratio_w, ratio_h = RATIO[frames]
+    height, width = rgb.shape[:2]
+    if abs(width / height - ratio_w / ratio_h) > RATIO_TOLERANCE * ratio_w / ratio_h:
+        fail(f"{picture}: a {body} picture holds {frames} frames, so it is painted at {ratio_w}:{ratio_h}; "
+             f"this one is {width}x{height}. Nothing was written. Paint it at {ratio_w}:{ratio_h} and run again.")
     share = border_magenta_share(rgb)
     if share < BORDER_SHARE:
         fail(f"{picture}: the background is not plain magenta: {share:.0%} of its border is magenta, "
@@ -109,6 +151,9 @@ def cut(picture, body, out, tools):
         problems = frame_problems(strip, cell, picture)
         if problems:
             fail("; ".join(problems) + ". Nothing was written. Paint that frame again.")
+        count = Image.open(strip).size[0] // cell
+        if count != frames:
+            fail(f"{picture}: the cut gives {count} frames, {frames} are needed for {body}. Nothing was written.")
         out.parent.mkdir(parents=True, exist_ok=True)
         publish(strip, out)
     frames = Image.open(out).size[0] // cell
@@ -127,6 +172,15 @@ def sheet(view, body, strips, name, out, tools):
               file=sys.stderr)
         return 2
     cell, foot = BODIES[body]
+    missing, wrong = strip_check(strips, perspective, body, name)
+    if missing or wrong:
+        parts = []
+        if missing:
+            parts.append("missing " + ", ".join(missing))
+        if wrong:
+            parts.append("wrong size: " + "; ".join(wrong))
+        fail(f"the strips in {strips} are not all there: {'; '.join(parts)}. Nothing was written. "
+             "Cut those pictures again.")
     with tempfile.TemporaryDirectory() as tmp:
         sheet_png = Path(tmp) / "sheet.png"
         code, stdout, err = run_upstream(tools, "assemble_sheet.py", [
