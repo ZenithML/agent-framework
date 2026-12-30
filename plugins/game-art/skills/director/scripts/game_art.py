@@ -882,6 +882,29 @@ def level_parser(verb):
     return parser
 
 
+def level_inputs(world, routes):
+    """None when the map files can be checked, else what to say. Routes default to the file beside the world."""
+    world_path = Path(world)
+    routes_path = Path(routes) if routes else world_path.with_name("routes.json")
+    if not world_path.is_file():
+        return f"there is no world file at {world_path}; give the world.json of the level."
+    if not routes_path.is_file():
+        return (f"there is no routes file at {routes_path}. A level needs a routes file with at least one route "
+                "that must work (its last point has no `false`).")
+    for path in (world_path, routes_path):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            return f"{path} is not readable JSON: {error}"
+        if path == routes_path:
+            if not isinstance(data, list):
+                return f"{path} must be a list of routes, each a list of points."
+            if not any(isinstance(route, list) and route and isinstance(route[-1], list) and len(route[-1]) == 3
+                       for route in data):
+                return f"{path} needs at least one route that must work (its last point has no `false`)."
+    return None
+
+
 def level(tokens, dry_run):
     if tokens[:1] in (["-h"], ["--help"]):
         print(HELP["level"])
@@ -893,13 +916,21 @@ def level(tokens, dry_run):
     args = level_parser(verb).parse_args(tokens[1:])
     if verb == "walk":
         return walk(args, dry_run)
+    if not dry_run and verb in ("check", "preview"):
+        problem = level_inputs(args.world, getattr(args, "routes", None))
+        if problem:
+            say(problem)
+            return 1
     if not dry_run:
         ready, words = node_check()
         if not ready:
             say(words)
             return 1
     images = False
-    if verb == "finished":
+    if verb == "finished" and (not dry_run or os.path.exists(args.glb)):
+        if not dry_run and not os.path.isfile(args.glb):
+            say(f"there is no GLB at {args.glb}; export the level as glTF Binary (.glb) first.")
+            return 2
         try:
             images = glb_has_images(args.glb)
         except (OSError, ValueError) as error:
@@ -923,15 +954,17 @@ def level(tokens, dry_run):
 
 
 def walk(args, dry_run):
+    if not dry_run:
+        for what, path in (("scene", args.scene), ("world", args.world), ("routes", args.routes)):
+            if not os.path.isfile(path):
+                say(f"there is no {what} file at {path}; give the .blend, world and routes files of the level.")
+                return 1
     path, problem = find_blender()
     if problem:
         say(problem)
         return 1
     if not path and not dry_run:
         say(NO_BLENDER_WALK)
-        return 1
-    if not dry_run and not os.path.isfile(args.scene):
-        say(f"there is no scene at {args.scene}; give the .blend file of the level.")
         return 1
     code, folder = upstream_folder(HD2D, dry_run)
     if code:
