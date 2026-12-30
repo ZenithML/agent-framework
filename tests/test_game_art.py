@@ -14,6 +14,7 @@ The installer's migration of an installed render plugin is in tests/install-path
     git repository stands in for the pinned skill sets. No test needs the network.
 """
 import contextlib
+import datetime
 import importlib.util
 import io
 import json
@@ -670,8 +671,9 @@ class LevelTests(ScriptCase):
         self.folder = cache_upstream(self, "hd2d-world-builder", *(
             f"{HD2D_SCRIPTS}/{name}" for name in ("check-world.mjs", "blockout.mjs", "check-views.mjs",
                                                   "check-stage.mjs", "check-modeling.mjs", "check-clearance.py")))
-        for name in ("world.json", "routes.json"):
-            (self.tmp / name).write_text("{}", encoding="utf-8")
+        (self.tmp / "world.json").write_text("{}", encoding="utf-8")
+        # one route that must work: its last point has no `false`
+        (self.tmp / "routes.json").write_text("[[[0,0,0],[1,0,0]]]", encoding="utf-8")
 
     def script(self, name):
         return str(self.folder / HD2D_SCRIPTS / name)
@@ -774,6 +776,85 @@ class LevelTests(ScriptCase):
     def test_an_unknown_verb_exits_2_and_starts_nothing(self):
         run = self.run_game_art("level", "nonsense")
         self.assertEqual(run.returncode, 2)
+        self.assertEqual(self.calls(), [])
+
+    def routes_file(self, text):
+        (self.tmp / "routes.json").write_text(text, encoding="utf-8")
+
+    def test_check_without_a_routes_file_exits_1_and_says_what_is_needed(self):
+        (self.tmp / "routes.json").unlink()
+        run = self.run_game_art("level", "check", "world.json")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("at least one route that must work", run.stderr)
+        self.assertEqual(self.node_calls(), [])
+
+    def test_preview_with_only_blocked_routes_exits_1_and_says_what_is_needed(self):
+        self.routes_file("[[[0,0,0],[1,0,0,false]]]")
+        run = self.run_game_art("level", "preview", "world.json", "preview-1")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("at least one route that must work", run.stderr)
+        self.assertEqual(self.node_calls(), [])
+
+    def test_a_routes_file_that_is_not_json_is_named(self):
+        self.routes_file("[[[0,0,0]")
+        run = self.run_game_art("level", "check", "world.json")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("routes.json", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertEqual(self.node_calls(), [])
+
+    def test_a_world_file_that_is_not_json_is_named(self):
+        (self.tmp / "world.json").write_text("{nope", encoding="utf-8")
+        run = self.run_game_art("level", "preview", "world.json", "preview-1")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("world.json", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertEqual(self.node_calls(), [])
+
+    def test_each_level_verb_prints_its_command_on_a_dry_run(self):
+        cases = {
+            "check": (["level", "check", "world.json"], "check-world.mjs"),
+            "preview": (["level", "preview", "world.json", "preview-1"], "blockout.mjs"),
+            "views": (["level", "views", "world.json", "--route", "all"], "check-views.mjs"),
+            "finished": (["level", "finished", "approved.json", "world.json", "untextured-or-missing.glb"],
+                         "check-modeling.mjs"),
+            "walk": (["level", "walk", "scene.blend", "world.json", "routes.json"], "check-clearance.py"),
+        }
+        for verb, (args, script) in cases.items():
+            with self.subTest(verb=verb):
+                run = self.run_game_art("--dry-run", *args, XDG_CACHE_HOME=str(self.tmp / "dry-cache"))
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn(script, run.stdout)
+                self.assertFalse((self.tmp / "dry-cache").exists())
+                self.assertEqual(self.calls(), [])
+
+    def test_a_missing_glb_in_finished_exits_2_and_is_named_and_starts_nothing(self):
+        (self.tmp / "approved.json").write_text("{}", encoding="utf-8")
+        run = self.run_game_art("level", "finished", "approved.json", "world.json", "missing.glb")
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertIn("missing.glb", run.stderr)
+        self.assertEqual(self.node_calls(), [])
+
+    def test_walk_without_the_scene_file_exits_1_and_starts_nothing(self):
+        self.fake("blender")
+        run = self.run_game_art("level", "walk", "missing.blend", "world.json", "routes.json")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("missing.blend", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_walk_checks_its_files_before_it_looks_for_blender(self):
+        run = self.run_game_art("level", "walk", "missing.blend", "world.json", "routes.json")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("missing.blend", run.stderr)
+        self.assertNotIn("Blender", run.stderr)
+
+    def test_walk_without_its_routes_file_names_it_and_starts_nothing(self):
+        self.fake("blender")
+        (self.tmp / "scene.blend").write_bytes(b"BLENDER")
+        (self.tmp / "routes.json").unlink()
+        run = self.run_game_art("level", "walk", "scene.blend", "world.json", "routes.json")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("routes.json", run.stderr)
         self.assertEqual(self.calls(), [])
 
 
@@ -1513,72 +1594,60 @@ class ArtDirectionTests(unittest.TestCase):
 
 UPSTREAM_HEADER = ["project", "author", "licence", "commit", "commit date", "added", "use", "what we use"]
 IDEAS_HEADER = ["source", "author", "page date", "read", "what we took"]
-DATE = r"\d{4}-\d{2}-\d{2}"
-# project: (commit date, added) as the standard records them
-DATES = {
-    "sprite-gen": ("2026-12-21", "2026-12-27"),
-    "awesome-gamedev-agent-skills": ("2026-12-21", "2026-12-27"),
-    "blender-game-skills": ("2026-12-03", "2026-12-27"),
-    "blender-skills": ("2026-12-26", "2026-12-27"),
-    "agent-sprite-forge": ("2026-12-27", "2026-12-27"),
-    "ply2d": ("2026-12-26", "2026-12-27"),
-    "hd2d-world-builder": ("2026-12-24", "2026-12-30"),
-    "nb3-pixel-craft": ("2026-12-29", "2026-12-30"),
-}
+HEX40 = r"[0-9a-f]{40}"
+LINK = r"\[[^\]]+\]\(https://[^)]+\)"
+
+
+def real_date(text):
+    """True for a whole YYYY-MM-DD that is a calendar date (no leading or trailing text)."""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return False
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
 
 
 class UpstreamTableTests(unittest.TestCase):
+    """The form of every row: the table may grow without a change to this test."""
+
     def setUp(self):
         self.rows = table_rows(ART.read_text(encoding="utf-8"), UPSTREAM_HEADER)
+        self.assertTrue(self.rows)
 
-    def commit_of(self, row):
-        found = re.findall(r"\b[0-9a-f]{40}\b", row[3])
-        self.assertEqual(len(found), 1, row)
-        return found[0]
-
-    def test_each_row_has_every_field_and_valid_dates(self):
-        self.assertEqual(len(self.rows), len(DATES))
+    def test_each_row_has_every_field_in_its_form(self):
         for row in self.rows:
-            self.assertEqual(len(row), 8, row)
-            self.assertTrue(all(row), row)
-            self.assertRegex(row[4], DATE, row)
-            self.assertRegex(row[5], DATE, row)
-            self.assertIn(row[6], ("run", "idea"), row)
-            self.commit_of(row)
+            with self.subTest(project=row[0]):
+                self.assertEqual(len(row), 8, row)
+                self.assertTrue(all(row), row)
+                self.assertTrue(re.match(LINK, row[0]), row[0])
+                self.assertTrue(real_date(row[4]), row[4])
+                self.assertTrue(real_date(row[5]), row[5])
+                self.assertIn(row[6], ("run", "idea"))
+                self.assertRegex(row[3].strip("`"), HEX40)
 
-    def test_the_dates_are_the_ones_read(self):
-        for row in self.rows:
-            project = re.search(r"\[([^\]]+)\]", row[0]).group(1)
-            self.assertEqual((row[4], row[5]), DATES[project], project)
-
-    def test_the_run_rows_are_the_script_pins_and_idea_rows_name_a_read_commit(self):
-        script = set(re.findall(r"\b[0-9a-f]{40}\b", SCRIPT.read_text(encoding="utf-8")))
-        run = {self.commit_of(row) for row in self.rows if row[6] == "run"}
-        idea = {self.commit_of(row): row[0] for row in self.rows if row[6] == "idea"}
-        self.assertEqual(run, script)
-        self.assertEqual(sorted(idea.values()), ["[agent-sprite-forge](https://github.com/0x0funky/agent-sprite-forge)",
-                                                 "[ply2d](https://github.com/danielwh2/ply2d) (formerly sprite-stacking)"])
+    def test_the_run_commits_are_the_pins_of_the_script(self):
+        pins = set(re.findall(r"\b[0-9a-f]{40}\b", SCRIPT.read_text(encoding="utf-8")))
+        run = {row[3].strip("`") for row in self.rows if row[6] == "run"}
+        self.assertTrue(run)
+        self.assertEqual(run, pins)
 
 
 class IdeasTableTests(unittest.TestCase):
+    """The form of every row. A new idea needs no change to this test."""
+
     def setUp(self):
         self.rows = table_rows(ART.read_text(encoding="utf-8"), IDEAS_HEADER)
 
-    def test_each_idea_has_every_field_and_a_valid_date_or_undated(self):
-        self.assertTrue(self.rows)
+    def test_each_idea_row_has_every_field_in_its_form(self):
         for row in self.rows:
-            self.assertEqual(len(row), 5, row)
-            self.assertTrue(all(row), row)
-            self.assertTrue(row[0].startswith("[") and "](https://" in row[0], row)
-            self.assertTrue(row[2] == "undated" or re.fullmatch(DATE, row[2]), row)
-            self.assertRegex(row[3], DATE, row)
-
-    def test_meta_quest_ranges_is_read_and_undated(self):
-        meta = [row for row in self.rows if "developers.meta.com" in row[0]]
-        self.assertEqual(len(meta), 1)
-        self.assertEqual(meta[0][1], "Meta")
-        self.assertEqual(meta[0][2], "undated")
-        self.assertEqual(meta[0][3], "2026-12-27")
+            with self.subTest(source=row[0]):
+                self.assertEqual(len(row), 5, row)
+                self.assertTrue(all(row), row)
+                self.assertTrue(re.match(LINK, row[0]), row[0])
+                self.assertTrue(row[2] == "undated" or real_date(row[2]), row[2])
+                self.assertTrue(real_date(row[3]), row[3])
 
 
 class GameArtDocsTests(unittest.TestCase):

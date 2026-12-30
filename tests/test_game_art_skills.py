@@ -377,6 +377,157 @@ class StandardTests(unittest.TestCase):
         self.assertEqual(skill("model-3d").count("/game-art:level"), 1)
 
 
+def step_text(text, number):
+    """The text of one `## Step N:` section, up to the next section."""
+    after = text.split(f"## Step {number}:", 1)[1]
+    return after.split("\n## ", 1)[0]
+
+
+def paragraph_with(text, phrase):
+    """The paragraph (blocks are separated by blank lines) that holds `phrase`."""
+    found = [block for block in re.split(r"\n\s*\n", text) if phrase in block]
+    assert found, phrase
+    return found[0]
+
+
+class StandardKindsTests(unittest.TestCase):
+    """F1: the kinds and routes of the Spec and Plan rules follow `## World`."""
+
+    def setUp(self):
+        self.plain = flat(standard_block(skill("game-art-init")))
+
+    def test_a_2d_world_sends_no_humanoid_or_animal_to_models_or_levels(self):
+        spec = self.plain.split("- **plan**", 1)[0]
+        for phrase in ("in a 2d world nothing goes to", "nothing goes to model-3d or level", "32 to 128 px",
+                       "route draw-2d", "sprite", "under 32 px", "bird", "slime"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, spec)
+
+    def test_the_mixed_world_keeps_creatures_as_models(self):
+        spec = self.plain.split("- **plan**", 1)[0]
+        self.assertIn("in the mixed world", spec)
+        self.assertIn("other creatures are models", spec)
+
+
+class PixelDrawTests(unittest.TestCase):
+    """F3 and F4: draw-2d points to pixel-character with its size limit, and pixel-character has its own prompt."""
+
+    def test_the_draw_2d_pointer_carries_the_32_to_128_px_limit(self):
+        pointer = [line for line in skill("draw-2d").splitlines() if "/game-art:pixel-character" in line]
+        self.assertEqual(len(pointer), 1)
+        self.assertIn("32 to 128 px", pointer[0])
+
+    def test_draw_2d_makes_frame_sprites_and_painted_backgrounds(self):
+        plain = flat(skill("draw-2d"))
+        for phrase in ("frame by frame", "several frame", "birds", "slimes", "under 32 px", "backgrounds",
+                       "painted"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, plain)
+
+    def test_the_director_names_draw_2d_for_the_sprites_and_backgrounds_of_a_2d_world(self):
+        text = skill("director")
+        block = paragraph_with(text, "frame-by-frame")
+        self.assertIn("route `draw-2d`", block)
+        self.assertIn("backgrounds", block)
+
+    def test_the_side_picture_starts_from_the_pose_picture_not_a_starter_card(self):
+        plain = flat(skill("pixel-character"))
+        self.assertIn("starts from the pose picture, not from a starter card", plain)
+
+    def test_the_side_character_picture_has_its_own_full_prompt(self):
+        blocks = re.findall(r"(?ms)^```text\n(.*?)^```", skill("pixel-character"))
+        side = [block for block in blocks if "side-scroller" in block]
+        self.assertEqual(len(side), 1)
+        for phrase in ("Image 1", "#FF00FF", "#000000", "outline", "shadow", "text"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, side[0])
+
+    def test_the_cut_states_the_frames_of_each_picture_and_refuses_another_ratio(self):
+        plain = flat(skill("pixel-character"))
+        for phrase in ("4 frames", "8 frames", "16:9", "4:3", "cut refuses"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, plain)
+
+    def test_a_sheet_names_every_missing_strip(self):
+        self.assertIn("names every missing strip", flat(skill("pixel-character")))
+
+
+class LevelStopTests(unittest.TestCase):
+    """F2, F7, F12, F13, F14: the grey level stops, the camera and guides are named, the example is the bridge,
+    the check needs a route that must work, and a GLB that cannot be read exits 2."""
+
+    def setUp(self):
+        self.text = skill("level")
+        self.plain = flat(self.text)
+
+    def test_the_grey_level_stops_at_step_seven_and_the_finished_one_waits(self):
+        seven = flat(step_text(self.text, 7))
+        for phrase in ("grey row `checked`", "stop", "end the work", "`approved`", "approved/", "`planned`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, seven)
+        self.assertLess(seven.index("end the work"), seven.index("approved/"))
+
+    def test_step_eight_runs_only_when_the_grey_row_is_approved(self):
+        eight = flat(step_text(self.text, 8))
+        self.assertIn("only when the grey row is `approved`", eight)
+        self.assertIn("the finished row is what the user asked for", eight)
+
+    def test_the_camera_fields_and_the_guides_are_named(self):
+        for phrase in ("camera", "pitch", "distance", "fov", "lift", "ahead", "world.schema.json",
+                       "view-checks.md", "docs/en", "upstream hd2d-world-builder"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.text)
+
+    def test_the_example_is_a_bridge_that_is_walked_over_and_under(self):
+        world, routes = json_blocks(self.text)[:2]
+        bridge = next(floor for floor in world["floors"] if floor.get("type") == "bridge")
+        ramp = next(floor for floor in world["floors"] if floor["name"] == "RampEast")
+        quay = next(floor for floor in world["floors"] if floor["name"] == "Quay")
+        under = next(spot for spot in world["spots"] if spot[0] == "Under")
+        self.assertGreaterEqual(bridge["y"] - under[3], world["player"]["height"] + 0.5)
+        under_route = routes[1]
+        self.assertFalse(bridge["z"] <= under_route[0][1] <= bridge["Z"], "the under route comes in from the side")
+        self.assertGreater(quay["X"], ramp["X"])
+        self.assertEqual(len(routes[0][-1]), 3)
+
+    def test_the_example_rule_is_explained(self):
+        for phrase in ("from the side", "player's height plus 0.5 m", "past the ramp's end", "climbs it"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.plain)
+
+    def test_the_check_needs_a_route_that_must_work(self):
+        self.assertIn("at least one route that must work", self.plain)
+
+    def test_an_unreadable_glb_in_finished_exits_2(self):
+        self.assertIn("exits 2 when the glb is unreadable", self.plain)
+        self.assertNotRegex(self.plain, r"exits 1 when the glb is unreadable")
+
+
+class DirectorStopTests(unittest.TestCase):
+    """F2 and F8, F16: the level stops at its yes, a half-made art direction keeps its file, the 2D changes."""
+
+    def setUp(self):
+        self.text = skill("director")
+        self.plain = flat(self.text)
+
+    def test_following_a_level_skill_stops_at_its_stop(self):
+        self.assertIn("follow its skill up to its stop", self.plain)
+        self.assertNotIn("follow its skill to the end", self.plain)
+
+    def test_a_half_made_art_direction_gets_only_the_missing_file(self):
+        self.assertIn("write only the missing one and never replace the existing one", self.plain)
+
+    def test_the_2d_world_changes_each_section_of_the_art_md_skeleton(self):
+        block = art_md_block(self.text)
+        tail = self.text.split(block, 1)[1].split("`## World` is the first section", 1)[0]
+        tail = flat(tail)
+        for phrase in ("in a `2d` world", "scale in px", "hero height", "tile size", "screen size",
+                       "side, top or angle", "visible area", "painted light direction", "materials: left out",
+                       "animation: frames per movement"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, tail)
+
+
 class EvalFileTests(unittest.TestCase):
     def test_game_art_init_has_a_scenario_for_the_world_rules(self):
         data = json.loads(read(SKILLS / "game-art-init/evaluations/baseline-evals.json"))

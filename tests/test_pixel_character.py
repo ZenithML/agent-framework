@@ -11,8 +11,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:
     import numpy  # noqa: F401  (the script needs it; the test checks it is there)
@@ -30,7 +32,8 @@ FOOT_Y = {"chibi_32": 27, "cozy_48": 40, "studio_64": 58, "heroic_128": 110, "si
 FRAMES = {body: 4 if body in ("side_chibi_64", "heroic_128") else 8 for body in CELLS}
 
 # Stand-in for extract_nb3_strip.py: cuts the picture's inner area into frames of the cell size, and makes magenta
-# transparent. STAND_IN_EXTRACT_FAIL makes it fail the way the upstream tool does on a bad input.
+# transparent. Like the real tool it takes the frame count from the picture's aspect: 16:9 is four frames, 4:3 eight
+# (quad_pet_64 always eight). STAND_IN_EXTRACT_FAIL makes it fail the way the upstream tool does on a bad input.
 EXTRACT = """
 import argparse, os, sys
 import numpy as np
@@ -45,9 +48,9 @@ if os.environ.get("STAND_IN_EXTRACT_FAIL"):
     print("upstream stand-in failed on purpose", file=sys.stderr)
     sys.exit(1)
 cell = CELLS[args.archetype]
-frames = 4 if args.archetype in ("side_chibi_64", "heroic_128") else 8
 image = Image.open(args.input).convert("RGBA")
 width, height = image.size
+frames = 8 if args.archetype == "quad_pet_64" or width / height < 1.5 else 4
 band = max(1, round(width * 0.01))
 inner = image.crop((band, band, width - band, height - band))
 frame_width = inner.width // frames
@@ -62,7 +65,9 @@ strip.save(args.output)
 print(f"{args.output}: {frames} frames")
 """
 
-# Stand-in for assemble_sheet.py: the same rows and the same report keys, and exit 2 when its checks fail.
+# Stand-in for assemble_sheet.py: the same rows, the same strip names and the same report keys. The 8-frame views
+# take one whole strip per direction (<prefix>_<DIR>.png) or two halves (_h0 and _h1, 4 frames each); side takes one
+# 4-frame strip. A missing strip is an uncaught exception, as in the real tool. It exits 2 when its checks fail.
 ASSEMBLE = """
 import argparse, json, os, sys
 import numpy as np
@@ -89,21 +94,44 @@ if os.environ.get("STAND_IN_ASSEMBLE_FAIL"):
 if os.environ.get("STAND_IN_ASSEMBLE_GARBLE"):
     print("this is not json")
     sys.exit(0)
+if os.environ.get("STAND_IN_RAISE"):
+    raise RuntimeError("upstream stand-in raised")
 frames, rows = SPECS[args.perspective]
+halves = args.perspective != "side2"
 cell = CELLS[args.archetype]
+def path(source, half=None):
+    name = f"{args.prefix}_{source}" + (f"_{half}" if half else "") + ".png"
+    return os.path.join(args.input_dir, name)
 sources = []
 for _, source, _ in rows:
     if source not in sources:
         sources.append(source)
-paths = {s: os.path.join(args.input_dir, f"{args.prefix}_{s}.png") for s in sources}
-missing = [p for p in paths.values() if not os.path.exists(p)]
+missing, parts_of = [], {}
+for source in sources:
+    if halves and not os.path.isfile(path(source)):
+        parts = [path(source, "h0"), path(source, "h1")]
+    else:
+        parts = [path(source)]
+    absent = [p for p in parts if not os.path.isfile(p)]
+    if absent:
+        missing.extend(absent)
+    else:
+        parts_of[source] = parts
 if missing:
-    print("Missing canonical strip(s):\\n  " + "\\n  ".join(missing), file=sys.stderr)
-    sys.exit(1)
-strips = {s: Image.open(p).convert("RGBA") for s, p in paths.items()}
-for s, im in strips.items():
-    if im.size != (cell * frames, cell):
-        raise ValueError(f"Expected {(cell * frames, cell)} for {s}, got {im.size}")
+    raise FileNotFoundError("Missing canonical strip(s):\\n  " + "\\n  ".join(missing))
+strips = {}
+for source, parts in parts_of.items():
+    line = Image.new("RGBA", (cell * frames, cell), (0, 0, 0, 0))
+    x = 0
+    for p in parts:
+        image = Image.open(p).convert("RGBA")
+        if image.size[1] != cell or image.size[0] % cell:
+            raise ValueError(f"Expected whole frames of {cell} px for {p}, got {image.size}")
+        line.paste(image, (x, 0))
+        x += image.size[0]
+    if x != cell * frames:
+        raise ValueError(f"Expected {cell * frames} px wide for {source}, got {x}")
+    strips[source] = line
 sheet = Image.new("RGBA", (cell * frames, cell * len(rows)), (0, 0, 0, 0))
 row_reports = []
 for index, (code, source, flip) in enumerate(rows):
@@ -120,8 +148,9 @@ for index, (code, source, flip) in enumerate(rows):
         elif alpha[0].any() or alpha[-1].any() or alpha[:, 0].any() or alpha[:, -1].any():
             clipped += 1
     row_reports.append({"dir": code, "clipFrames": clipped, "emptyFrames": empty, "floatingFootAlert": False})
-wobble = 3.0 if os.environ.get("STAND_IN_WOBBLE") else 0.0
-floating = ["E"] if os.environ.get("STAND_IN_WOBBLE") else []
+loud = bool(os.environ.get("STAND_IN_WOBBLE"))
+wobble = 3.0 if (loud or os.environ.get("STAND_IN_WOBBLE_ONLY")) else 0.0
+floating = ["E"] if loud else []
 total_clip = sum(r["clipFrames"] for r in row_reports)
 total_empty = sum(r["emptyFrames"] for r in row_reports)
 passed = total_clip == 0 and total_empty == 0 and wobble <= 2.0 and not floating
@@ -142,10 +171,15 @@ sys.exit(0 if passed else 2)
 """
 
 
-def draw_picture(path, body, background=(255, 0, 255), skip=(), oversize=None):
+def picture_size(body):
+    """A 16:9 picture holds four frames (side_chibi_64, heroic_128), a 4:3 picture eight."""
+    return (1024, 576) if FRAMES[body] == 4 else (1024, 768)
+
+
+def draw_picture(path, body, background=(255, 0, 255), skip=(), oversize=None, size=None):
     """A picture with one figure per frame, on a plain background. `oversize` fills that frame edge to edge."""
     frames = FRAMES[body]
-    width, height = 1024, 768
+    width, height = size or picture_size(body)
     image = Image.new("RGB", (width, height), background)
     band = max(1, round(width * 0.01))
     frame_width = (width - 2 * band) // frames
@@ -297,6 +331,37 @@ class CutTests(PixelCharacterTests):
         self.assertIn("upstream stand-in failed", run.stderr)
         self.assertFalse(out.exists())
 
+    def test_a_side_or_heroic_picture_at_4_3_is_refused_and_named(self):
+        for body in ("side_chibi_64", "heroic_128"):
+            with self.subTest(body=body):
+                picture = draw_picture(self.tmp / f"{body}-43.png", body, size=(1024, 768))
+                out = self.work / f"{body}-43.png"
+                run = self.cut(picture, body, out)
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertIn(f"{body}-43.png", run.stderr)
+                self.assertIn("16:9", run.stderr)
+                self.assertFalse(out.exists())
+
+    def test_a_top_or_angle_picture_at_16_9_is_refused_and_named(self):
+        picture = draw_picture(self.tmp / "studio-169.png", "studio_64", size=(1024, 576))
+        out = self.work / "studio-169.png"
+        run = self.cut(picture, "studio_64", out)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("studio-169.png", run.stderr)
+        self.assertIn("4:3", run.stderr)
+        self.assertFalse(out.exists())
+
+    def test_a_background_that_is_half_magenta_is_refused(self):
+        picture = self.tmp / "half.png"
+        image = Image.new("RGB", (1024, 768), (0, 255, 0))
+        image.paste((255, 0, 255), (0, 0, 512, 768))
+        image.save(picture)
+        out = self.work / "half.png"
+        run = self.cut(picture, "studio_64", out)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("background", run.stderr)
+        self.assertFalse(out.exists())
+
     def test_an_unknown_body_is_refused(self):
         run = self.run_character("cut", "p.png", "--body", "giant_200", "--out", "o.png")
         self.assertEqual(run.returncode, 2)
@@ -389,6 +454,55 @@ class SheetTests(PixelCharacterTests):
         self.assertIn("upstream stand-in failed", run.stderr)
         self.assertFalse(out.exists())
 
+    def test_every_missing_direction_is_named_before_upstream_runs(self):
+        folder = self.strip_folder("studio_64", "Knight_walk", ("S",))
+        out = self.work / "none-left.png"
+        run = self.sheet("top", "studio_64", folder, "Knight_walk", out)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        for name in ("Knight_walk_E.png", "Knight_walk_N.png"):
+            self.assertIn(name, run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertFalse(out.exists())
+
+    def test_a_heroic_sheet_names_both_halves_of_each_missing_direction(self):
+        folder = self.work / "heroic-strips"
+        folder.mkdir()
+        out = self.work / "hero.png"
+        run = self.sheet("top", "heroic_128", folder, "Knight_walk", out)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        for name in ("Knight_walk_S_h0.png", "Knight_walk_S_h1.png", "Knight_walk_E_h0.png", "Knight_walk_N_h1.png"):
+            self.assertIn(name, run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertFalse(out.exists())
+
+    def test_a_strip_of_the_wrong_size_is_named_before_upstream_runs(self):
+        folder = self.strip_folder("studio_64", "Knight_walk", ("S", "N"))
+        blank_strip(folder / "Knight_walk_E.png", "studio_64", 4)
+        out = self.work / "wrong-size.png"
+        run = self.sheet("top", "studio_64", folder, "Knight_walk", out)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("Knight_walk_E.png", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertFalse(out.exists())
+
+    def test_a_wobble_alone_prints_its_head_look_line(self):
+        folder = self.strip_folder("studio_64", "Knight_walk", ("S", "E", "N"))
+        out = self.work / "wobble.png"
+        run = self.sheet("top", "studio_64", folder, "Knight_walk", out, STAND_IN_WOBBLE_ONLY="1")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("LOOK: the head moves", run.stdout)
+        self.assertNotIn("floating", run.stdout)
+
+    def test_an_upstream_traceback_is_not_printed(self):
+        folder = self.strip_folder("studio_64", "Knight_walk", ("S", "E", "N"))
+        out = self.work / "raised.png"
+        run = self.sheet("top", "studio_64", folder, "Knight_walk", out, STAND_IN_RAISE="1")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("upstream stand-in raised", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertNotIn('File "', run.stderr)
+        self.assertFalse(out.exists())
+
     def test_a_view_that_does_not_fit_the_body_exits_2_and_names_the_right_views(self):
         folder = self.work
         run = self.sheet("side", "studio_64", folder, "x", self.work / "o.png")
@@ -399,6 +513,26 @@ class SheetTests(PixelCharacterTests):
         self.assertEqual(run.returncode, 2, run.stderr)
         self.assertIn("animal", run.stderr)
         self.assertFalse((self.work / "o.png").exists())
+
+
+class PublishTests(PixelCharacterTests):
+    def test_a_write_that_fails_half_way_leaves_the_old_file(self):
+        spec = importlib.util.spec_from_file_location("character_under_test", CHARACTER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        source = self.tmp / "new.png"
+        source.write_bytes(b"new result" * 100)
+        target = self.work / "keep-half.png"
+        target.write_bytes(b"older result")
+
+        def half_copy(src, dst):
+            Path(dst).write_bytes(b"new")
+            raise OSError("disk full")
+
+        with mock.patch.object(module.shutil, "copyfile", half_copy):
+            with self.assertRaises(OSError):
+                module.publish(source, target)
+        self.assertEqual(target.read_bytes(), b"older result")
 
 
 if __name__ == "__main__":
