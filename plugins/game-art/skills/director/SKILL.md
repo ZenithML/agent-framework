@@ -16,7 +16,7 @@ Run every command from the project root.
 ## Step 1: Look before asking
 
 If `ART.md` and `docs/art/assets.md` exist, read them, check the world (below), and go to step 4. Do not
-rewrite them. A `DESIGN.md` at the repository root, when there is one, defines the screens: read it,
+rewrite them. When only one of the two exists, write only the missing one and never replace the existing one. A `DESIGN.md` at the repository root, when there is one, defines the screens: read it,
 and take UI values from it. It is not required, and you do not create it unless the user asks.
 Otherwise check the machine:
 
@@ -106,6 +106,8 @@ lower-case with dashes.
 Sources `art/`, delivered files `<assets/>`, source records `<assets/>ASSETS.md`.
 ```
 
+In a `2D` world the `ART.md` skeleton changes in these lines, after the block: Scale in px: hero height, tile size, screen size. Camera: side, top or angle, and the visible area. Lighting: painted light direction. Materials: left out. Animation: frames per movement.
+
 `## World` is the first section of `ART.md`: one line, `3D`, `2D` or `pixel characters in a 3D world`.
 It decides the kinds of asset the list holds:
 
@@ -115,7 +117,7 @@ It decides the kinds of asset the list holds:
 | `2D` | pixel characters, sprites, backgrounds, 2D art | models, animation sets, levels, triangle budgets, the VR fields and VR versions |
 | `pixel characters in a 3D world` | pixel characters, levels, models (with animation sets) for everything that is not a pixel character, 2D art | models of humanoids and four-legged animals |
 
-2D art is UI, icons, single textures (one repeating tile, no tile set) and concept images: `draw-2d`. A pixel character is a humanoid (orcs and skeletons too) or a four-legged animal in cells of 32 to 128 px that moves: `pixel-character`. Any other creature (bird, slime, spider), and a moving figure under 32 px, is a model in a mixed world and a frame-by-frame pixel sprite in a 2D world. A `2D` world with a VR version is not supported.
+2D art is UI, icons, single textures (one repeating tile, no tile set) and concept images: `draw-2d`. A pixel character is a humanoid (orcs and skeletons too) or a four-legged animal in cells of 32 to 128 px that moves: `pixel-character`. Any other creature (bird, slime, spider), and a moving figure under 32 px, is a model in a mixed world; in a 2D world it is a frame-by-frame pixel sprite, route `draw-2d`, as are the backgrounds. A `2D` world with a VR version is not supported.
 
 `docs/art/assets.md`: one row per asset. These rows show a `3D` world, one of each kind, with a level as two rows:
 
@@ -142,14 +144,14 @@ It decides the kinds of asset the list holds:
   the same turn as the work. Never write `approved` yourself. A row that a missing tool blocks
   gets `blocked` with the reason in the row, for example `blocked: needs Blender 5.2`.
 
-The other two worlds change this list. In a 2D world (`## World` says `2D`) there is no model, animation set, level or VR row: the hero is a pixel character (`CH_Knight_Pixel`, route `pixel-character`, platform `PC`), sprites and backgrounds are `draw-2d` rows, `## Scale` holds sizes in px, and `## Platforms and budgets`, the VR text and the skeleton are left out. In a `pixel characters in a 3D world`, the hero is a pixel character (`CH_Knight_Pixel`, route `pixel-character`, platform `PC + VR`), humanoid and four-legged walkers are pixel characters, and other creatures, the levels and 2D art stay as in the table above.
+The other two worlds change this list. In a 2D world (`## World` says `2D`) there is no model, animation set, level or VR row: the hero is a pixel character (`CH_Knight_Pixel`, route `pixel-character`, platform `PC`), sprites (birds, slimes, figures under 32 px) and backgrounds are `draw-2d` rows, route `draw-2d`, `## Scale` holds sizes in px, and `## Platforms and budgets`, the VR text and the skeleton are left out. In a `pixel characters in a 3D world`, the hero is a pixel character (`CH_Knight_Pixel`, route `pixel-character`, platform `PC + VR`), humanoid and four-legged walkers are pixel characters, and other creatures, the levels and 2D art stay as in the table above.
 
 Order the rows: hero first (it fixes scale, skeleton and style), then one of each other kind,
 then the rest. Show the user both files and wait for a yes or changes.
 
 ## Step 4: One finished asset of each kind
 
-For each kind, in the order above, take the first row and follow its skill to the end (a level's grey version and its yes come from `/game-art:level`, a pixel character from `/game-art:pixel-character`):
+For each kind, in the order above, take the first row and follow its skill up to its stop (a level's grey version and its yes come from `/game-art:level`, and a finished level is not made in this step; a pixel character comes from `/game-art:pixel-character`):
 concept, build, checks, renders, `ASSETS.md` row, status `checked`. A concept image comes from
 `/game-art:draw-2d`. Without `agy` there is no painted concept: a written brief in `art/<Name>/ref/brief.md` (silhouette,
 parts, sizes, materials, colours), or the user's own reference picture, replaces it, with the user's yes. When a missing tool blocks a row (without Blender, the hero character), mark it
