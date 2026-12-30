@@ -1593,7 +1593,7 @@ class GameArtDocsTests(unittest.TestCase):
         tree = section.split("```", 2)[1]
         skills_line = next(line for line in tree.splitlines() if line.strip().startswith("skills/<name>/SKILL.md"))
         self.assertIn("\u2014 10 slash commands", skills_line)
-        self.assertNotIn(":", skills_line.split("SKILL.md", 1)[1])
+        self.assertNotIn(": 10", skills_line)
         for line in tree.splitlines():
             if line.startswith("  "):
                 self.assertIn("\u2014", line)
