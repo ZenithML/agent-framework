@@ -167,6 +167,23 @@ def run_tool(argv, dry_run, missing):
     return run_child(argv, env=child_env())
 
 
+def run_report(argv, missing):
+    """Run a check, print its report and return its exit code. A check that exits 0 without a report is no check."""
+    if not shutil.which(argv[0]):
+        say(missing)
+        return 1
+    with tempfile.TemporaryFile() as output:
+        code = run_child(argv, env=child_env(), stdout=output)
+        output.seek(0)
+        report = output.read().decode("utf-8", "replace")
+    sys.stdout.write(report)
+    if code == 0 and not report.strip():
+        say("upstream printed no report, so the level was not checked and nothing passed. Run `game_art.py upstream "
+            "hd2d-world-builder` to see the pinned copy, then run this again.")
+        return 1
+    return code
+
+
 # --- pixel, paint, edit, check, sheet ---------------------------------------------------------
 
 # The options of each upstream verb at the pinned commit: (take a value, take none). The wrapper
@@ -893,7 +910,7 @@ def level_inputs(world, routes):
                 "that must work (its last point has no `false`).")
     for path in (world_path, routes_path):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as error:
             return f"{path} is not readable JSON: {error}"
         if path == routes_path:
@@ -939,7 +956,9 @@ def level(tokens, dry_run):
     code, folder = upstream_folder(HD2D, dry_run)
     if code:
         return code
-    scripts = folder / HD2D_SCRIPTS
+    # Upstream runs a script only when its own path is the one node was given, and node resolves symlinks only in
+    # that path; a cache reached through a symlink would otherwise print nothing.
+    scripts = Path(os.path.realpath(folder / HD2D_SCRIPTS))
     if verb == "check":
         argv = ["node", str(scripts / "check-world.mjs"), args.world, *([args.routes] if args.routes else [])]
     elif verb == "preview":
@@ -950,6 +969,8 @@ def level(tokens, dry_run):
     else:  # the stage check when the GLB holds images, else the modelling check
         name = "check-stage.mjs" if images else "check-modeling.mjs"
         argv = ["node", str(scripts / name), args.approved, args.world, args.glb]
+    if verb == "check" and not dry_run:
+        return run_report(argv, GET_NODE)
     return run_tool(argv, dry_run, GET_NODE)
 
 
