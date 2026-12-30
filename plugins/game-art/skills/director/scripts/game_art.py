@@ -954,17 +954,20 @@ def level(tokens, dry_run):
 
 
 def walk(args, dry_run):
+    problems = []
     if not dry_run:
         for what, path in (("scene", args.scene), ("world", args.world), ("routes", args.routes)):
             if not os.path.isfile(path):
-                say(f"there is no {what} file at {path}; give the .blend, world and routes files of the level.")
-                return 1
+                problems.append(f"there is no {what} file at {path}; give the .blend, world and routes files "
+                                "of the level.")
     path, problem = find_blender()
     if problem:
-        say(problem)
-        return 1
-    if not path and not dry_run:
-        say(NO_BLENDER_WALK)
+        problems.append(problem)
+    elif not path and not dry_run:
+        problems.append(NO_BLENDER_WALK)
+    if problems:
+        for message in problems:
+            say(message)
         return 1
     code, folder = upstream_folder(HD2D, dry_run)
     if code:
