@@ -260,6 +260,14 @@ class PixelCharacterSkillTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.plain)
 
+    def test_the_by_hand_route_hands_over_every_picture_of_the_step_and_its_ratio(self):
+        """B3: with the pose card alone, the Gemini app cannot paint this character, and `cut` refuses a wrong ratio."""
+        section = flat(self.text.split("## Without agy, or when the quota runs out", 1)[1].split("\n## ", 1)[0])
+        for phrase in ("every `--ref` picture of that step, in the same order", "the aspect ratio",
+                       "the filled prompt", "the path"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, section)
+
     def test_a_3d_world_puts_the_sheet_on_a_flat_card(self):
         self.assertIn("flat card", self.plain)
 
@@ -408,6 +416,13 @@ class StandardKindsTests(unittest.TestCase):
         self.assertIn("in the mixed world", spec)
         self.assertIn("other creatures are models", spec)
 
+    def test_the_mixed_world_never_makes_a_model_of_a_standing_humanoid(self):
+        """B2: a merchant who stands at a stall is not a "moving" figure, and no humanoid is a model there."""
+        spec = self.plain.split("- **plan**", 1)[0]
+        mixed = spec.split("in the mixed world", 1)[1].split("a new level is two rows", 1)[0]
+        self.assertIn("a standing one too", mixed)
+        self.assertIn("never a model", mixed)
+
 
 class PixelDrawTests(unittest.TestCase):
     """F3 and F4: draw-2d points to pixel-character with its size limit, and pixel-character has its own prompt."""
@@ -513,6 +528,14 @@ class DirectorStopTests(unittest.TestCase):
     def test_following_a_level_skill_stops_at_its_stop(self):
         self.assertIn("follow its skill up to its stop", self.plain)
         self.assertNotIn("follow its skill to the end", self.plain)
+
+    def test_the_mixed_list_keeps_weapons_props_and_kits(self):
+        """B1: the paragraph under the example table named only creatures, levels and 2D art as staying."""
+        mixed = flat(self.text.split("The other two worlds change this list.", 1)[1].split("Order the rows", 1)[0])
+        mixed = mixed.split("in a `pixel characters in a 3d world`", 1)[1]
+        for phrase in ("weapons", "props", "environment kits", "other creatures", "levels", "2d art"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, mixed)
 
     def test_a_half_made_art_direction_gets_only_the_missing_file(self):
         self.assertIn("write only the missing one and never replace the existing one", self.plain)
