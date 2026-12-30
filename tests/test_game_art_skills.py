@@ -1,0 +1,357 @@
+"""The game-art skills for worlds, levels and pixel characters (docs/specs/game-art, Architecture 6 to 10,
+Stories 9 and 13 to 17).
+
+These read the skill files: they check the behaviour the design names, not the exact sentences. No test
+needs Node.js, Blender, uv, agy or the network. The scripts behind the commands are tested in
+tests/test_game_art.py and tests/test_pixel_character.py.
+"""
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SKILLS = ROOT / "plugins/game-art/skills"
+SCRIPT_LINE = 'S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"'
+NEW_SKILLS = ("level", "pixel-character")
+SKILL_LINE_LIMIT = 130
+ROUTES = {"model-3d", "draw-2d", "dcg", "level", "pixel-character"}
+ASSET_HEADER = ["name", "kind", "route", "platform", "status"]
+KINDS = ("hero character", "creature", "weapon", "prop", "environment kit", "animation set", "texture",
+         "icon", "UI frame")
+WORLDS = ("3D", "2D", "pixel characters in a 3D world")
+STATUSES = ("planned", "concept", "built", "checked", "approved")
+
+
+def read(path):
+    return path.read_text(encoding="utf-8")
+
+
+def skill(name):
+    return read(SKILLS / name / "SKILL.md")
+
+
+def flat(text):
+    """One line, lower case, so that a statement may be wrapped anywhere."""
+    return " ".join(text.split()).lower()
+
+
+def bash_blocks(text):
+    return re.findall(r"(?ms)^```bash\n(.*?)^```", text)
+
+
+def json_blocks(text):
+    return [json.loads(block) for block in re.findall(r"(?ms)^```json\n(.*?)^```", text)]
+
+
+def table_rows(text, header):
+    """The cells of each row below the markdown table whose header cells are `header`."""
+    rows, inside = [], False
+    for line in text.splitlines():
+        if not line.strip().startswith("|"):
+            inside = False
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if not inside:
+            inside = [cell.lower() for cell in cells] == header
+            continue
+        if set("".join(cells)) <= set("-: "):
+            continue
+        rows.append([cell.strip("`") for cell in cells])
+    return rows
+
+
+def standard_block(text):
+    """The one markdown block of game-art-init Step 8, with its indent removed."""
+    after = text.split("## Step 8", 1)[1]
+    indent, body = re.findall(r"(?ms)^( *)```markdown\n(.*?)^\1```", after)[0]
+    return "\n".join(line[len(indent):] for line in body.splitlines())
+
+
+class SkillFileTests(unittest.TestCase):
+    def test_each_new_skill_has_its_frontmatter_usage_and_boundary(self):
+        for name in NEW_SKILLS:
+            with self.subTest(skill=name):
+                text = skill(name)
+                self.assertRegex(text, r"\A---\nname: %s\ndescription: " % re.escape(name))
+                self.assertIn("Does not trigger for", text)
+                self.assertIn("**Usage:** `/game-art:%s " % name, text)
+
+    def test_every_block_that_runs_the_script_sets_the_script_first(self):
+        for name in ("director", "draw-2d") + NEW_SKILLS:
+            for block in bash_blocks(skill(name)):
+                if "$S" in block:
+                    with self.subTest(skill=name):
+                        self.assertEqual(block.strip().splitlines()[0], SCRIPT_LINE)
+
+    def test_a_block_with_the_upstream_root_sets_it_too(self):
+        for name in NEW_SKILLS:
+            for block in bash_blocks(skill(name)):
+                if "$NB3" in block:
+                    self.assertIn("NB3=", block)
+
+    def test_each_new_skill_fits_the_line_limit(self):
+        for name in NEW_SKILLS:
+            with self.subTest(skill=name):
+                self.assertLessEqual(len(skill(name).splitlines()), SKILL_LINE_LIMIT)
+
+    def test_each_new_skill_has_three_baseline_scenarios(self):
+        for name in NEW_SKILLS:
+            with self.subTest(skill=name):
+                data = json.loads(read(SKILLS / name / "evaluations/baseline-evals.json"))
+                self.assertEqual(data["skill"], name)
+                ids = [scenario["id"] for scenario in data["scenarios"]]
+                self.assertEqual(len(ids), 3)
+                for scenario_id, suffix in zip(ids, ("-001-happy-path", "-002-gate", "-003-")):
+                    self.assertTrue(scenario_id.startswith(name) and suffix in scenario_id, scenario_id)
+                for scenario in data["scenarios"]:
+                    self.assertTrue(scenario["query"] and scenario["expected_behavior"])
+
+    def test_no_new_skill_names_the_sdd_pipeline(self):
+        for name in NEW_SKILLS:
+            self.assertNotRegex(skill(name), r"(?i)\.claude/sdd|/sdd:|\bsdd\b")
+
+
+class LevelSkillTests(unittest.TestCase):
+    def setUp(self):
+        self.text = skill("level")
+        self.plain = flat(self.text)
+
+    def test_the_steps_run_in_order_and_models_wait_for_the_yes(self):
+        order = ["level check", "level preview", "stop for the yes", "approved/", "(x, -z, y)", "level finished",
+                 "level walk", "assets.md"]
+        positions = [self.plain.index(phrase) for phrase in order]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_the_verbs_used_are_the_ones_the_levels_command_has(self):
+        verbs = set()
+        for block in bash_blocks(self.text):
+            verbs.update(re.findall(r'"\$S" level (\w+)', block))
+        self.assertEqual(verbs, {"check", "preview", "views", "finished", "walk"})
+
+    def test_the_map_format_is_stated_in_metres_with_x_z_y(self):
+        for phrase in ("metres", "x` right", "z` south", "y` up", "[x,z,y]", "`false`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.text)
+
+    def test_the_example_map_is_well_formed_and_has_a_blocked_route(self):
+        world, routes = json_blocks(self.text)[:2]
+        self.assertEqual(world["version"], 1)
+        for floor in world["floors"]:
+            self.assertLess(floor["x"], floor["X"])
+            self.assertLess(floor["z"], floor["Z"])
+        self.assertTrue(world["spots"] and len(world["spots"][0]) == 4)
+        self.assertTrue(any(len(route[-1]) == 4 and route[-1][3] is False for route in routes))
+        for route in routes:
+            self.assertGreaterEqual(len(route), 2)
+            for point in route[:-1]:
+                self.assertEqual(len(point), 3)
+
+    def test_the_preview_keys_are_explained(self):
+        for key in ("WASD", "Shift", "Space", "drag", "wheel", "R"):
+            self.assertIn(key, self.text)
+        self.assertIn("in the user's language", self.plain)
+
+    def test_the_preview_and_the_views_are_not_vr_and_the_walk_check_may_be_missing(self):
+        for phrase in ("not in vr", "not a headset", "walk check was not done", "installed blender"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.plain)
+
+    def test_a_level_is_a_grey_row_and_a_finished_row_and_a_prop(self):
+        for phrase in ("LV_", "_Grey", "grey level", "--kind prop", "--scene", "--profile vr", "ASSETS.md"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.text)
+
+    def test_it_copies_both_files_after_the_yes_and_never_edits_approved(self):
+        self.assertIn("approved/", self.text)
+        self.assertIn("routes.json", self.text)
+        self.assertIn("never edit", self.plain)
+
+
+class PixelCharacterSkillTests(unittest.TestCase):
+    def setUp(self):
+        self.text = skill("pixel-character")
+        self.plain = flat(self.text)
+
+    def test_the_bodies_have_the_cell_and_the_ground_line_of_the_pinned_tool(self):
+        rows = table_rows(self.text, ["body", "cell", "footy", "view"])
+        found = {row[0]: (row[1], row[2]) for row in rows}
+        self.assertEqual(found, {"chibi_32": ("32", "27"), "cozy_48": ("48", "40"),
+                                 "studio_64": ("64", "58"), "heroic_128": ("128", "110"),
+                                 "side_chibi_64": ("64", "59"), "quad_pet_64": ("64", "51")})
+
+    def test_each_view_goes_with_its_bodies(self):
+        bodies = {}
+        for row in table_rows(self.text, ["body", "cell", "footy", "view"]):
+            for view in row[3].split(", "):
+                bodies.setdefault(view, set()).add(row[0])
+        self.assertEqual(bodies["side"], {"side_chibi_64"})
+        self.assertEqual(bodies["animal"], {"quad_pet_64"})
+        four = {"chibi_32", "cozy_48", "studio_64", "heroic_128"}
+        self.assertEqual(bodies["top"], four)
+        self.assertEqual(bodies["angle"], four)
+
+    def test_the_sheet_sizes_are_eight_or_four_columns_by_the_rows_of_each_view(self):
+        rows = table_rows(self.text, ["body", "cell", "top", "angle or animal", "side"])
+        self.assertEqual(len(rows), 6)
+        for body, cell, top, angle, side in rows:
+            cell = int(cell)
+            if top != "-":
+                self.assertEqual(top, "%dx%d" % (8 * cell, 4 * cell), body)
+            if angle != "-":
+                self.assertEqual(angle, "%dx%d" % (8 * cell, 8 * cell), body)
+            if side != "-":
+                self.assertEqual(side, "%dx%d" % (4 * cell, 2 * cell), body)
+
+    def test_the_counts_of_images_are_stated(self):
+        for phrase in ("1 for the character", "1 for side", "3 for top", "5 for angle and animal",
+                       "double for heroic_128", "two images", "three for the 128 px body"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.plain)
+
+    def test_it_stops_after_the_first_direction_for_the_yes(self):
+        self.assertLess(self.plain.index("first direction"), self.plain.index("stop for the yes"))
+
+    def test_the_commands_cut_sheet_and_check_with_the_expected_flags(self):
+        blocks = "\n".join(bash_blocks(self.text))
+        for phrase in ("character cut", "character sheet", "--body", "--out", "--strips", "--name",
+                       "--view", "check", "--expect-size", "--require-alpha", "paint", "--ref"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, blocks)
+        self.assertIn("never `--transparent`", self.text)
+        self.assertIn("magenta", self.plain)
+
+    def test_the_prompt_ids_and_the_upstream_folder_are_named(self):
+        for prompt in ("A1", "B0", "C", "S1", "S2", "Q1", "Q2"):
+            self.assertIn(prompt, self.text)
+        self.assertIn("upstream nb3-pixel-craft", self.text)
+        self.assertIn("references/prompt-templates.md", self.text)
+
+    def test_the_engine_values_are_the_ones_the_guide_gives(self):
+        for phrase in ("Nearest", "Hframes", "Vframes", "footY", "engine-import-guide.md"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.text)
+
+    def test_without_agy_the_pictures_stay_and_nothing_paid_runs(self):
+        for phrase in ("Gemini app", "blocked", "keeps the pictures", "never use a service that needs a key"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.plain)
+
+    def test_a_3d_world_puts_the_sheet_on_a_flat_card(self):
+        self.assertIn("flat card", self.plain)
+
+    def test_the_row_goes_in_assets_md_and_the_user_writes_approved(self):
+        self.assertIn("ASSETS.md", self.text)
+        self.assertIn("Only the user writes `approved`", self.text)
+
+
+class DirectorWorldTests(unittest.TestCase):
+    def setUp(self):
+        self.text = skill("director")
+        self.plain = flat(self.text)
+
+    def test_the_world_is_the_first_section_of_art_md_and_is_asked_first(self):
+        for phrase in ("`## World`", "first section", "one line", "asks for the world first"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase.lower(), self.plain)
+        self.assertIn("`pixel characters in a 3d world`", self.plain)
+
+    def test_an_old_art_md_gets_only_the_world_section_after_a_yes(self):
+        for phrase in ("without that section", "proposes", "only that section", "model-3d", "pixel-character",
+                       "asks without a proposal"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.plain)
+
+    def test_a_2d_world_with_vr_is_refused_and_the_mixed_world_is_offered(self):
+        self.assertIn("not supported", self.plain)
+        self.assertIn("mixed world", self.plain)
+
+    def test_the_worlds_table_names_what_is_planned_and_left_out(self):
+        rows = table_rows(self.text, ["world", "planned", "left out"])
+        self.assertEqual([row[0] for row in rows], list(WORLDS))
+        two_d = rows[1]
+        for phrase in ("models", "levels", "triangle budgets", "VR"):
+            self.assertIn(phrase, two_d[2])
+
+    def test_the_asset_table_shows_the_3d_world_with_its_levels_and_every_kind(self):
+        rows = table_rows(self.text, ASSET_HEADER)
+        self.assertEqual([kind for kind in KINDS if kind not in {row[1] for row in rows}], [])
+        for row in rows:
+            self.assertIn(row[2], ROUTES, row)
+            self.assertTrue(row[4] in STATUSES or row[4].startswith("blocked: "), row)
+        grey = [row for row in rows if row[1] == "grey level"]
+        finished = [row for row in rows if row[1] == "level"]
+        self.assertEqual(len(grey), 1)
+        self.assertEqual(len(finished), 1)
+        self.assertEqual(grey[0][0], "LV_Harbour_Grey")
+        self.assertEqual(finished[0][0], "LV_Harbour")
+        self.assertEqual(finished[0][4], "blocked: needs a yes on LV_Harbour_Grey")
+
+    def test_the_other_two_worlds_say_what_changes_in_the_table(self):
+        for phrase in ("2D world", "pixel-character", "## Scale", "px", "platforms and budgets", "left out",
+                       "pixel characters in a 3d world"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.plain)
+
+    def test_a_headset_yes_precedes_the_second_pixel_character(self):
+        self.assertIn("headset", self.plain)
+        self.assertIn("no headset", self.plain)
+
+    def test_the_director_routes_to_the_new_skills_and_keeps_the_stop(self):
+        for phrase in ("/game-art:level", "/game-art:pixel-character", "one finished asset of each kind"):
+            self.assertIn(phrase, self.plain)
+
+    def test_the_grey_level_waits_for_its_yes_in_the_level_skill(self):
+        self.assertIn("grey", self.plain)
+        self.assertIn("/game-art:level", self.text)
+
+    def test_the_baseline_scenarios_name_the_world(self):
+        data = json.loads(read(SKILLS / "director/evaluations/baseline-evals.json"))
+        behaviour = " ".join(" ".join(s["expected_behavior"]) for s in data["scenarios"])
+        self.assertIn("## World", behaviour)
+        self.assertIn("2D", behaviour)
+
+
+class StandardTests(unittest.TestCase):
+    def setUp(self):
+        self.text = skill("game-art-init")
+        self.standard = standard_block(self.text)
+        self.plain = flat(self.standard)
+
+    def test_the_spec_rule_reads_the_kinds_from_the_world(self):
+        spec = self.plain.split("- **plan**", 1)[0]
+        for phrase in ("## world", "pixel character", "grey level", "finished level", "must first approve one example"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, spec)
+
+    def test_the_plan_rule_names_the_level_and_the_pixel_character_routes_with_their_checks(self):
+        plan = self.plain.split("- **plan**", 1)[1].split("- **publish**", 1)[0]
+        for phrase in ("skills/level/skill.md", "level check", "level finished", "skills/pixel-character/skill.md",
+                       "--expect-size", "--require-alpha"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, plan)
+
+    def test_a_grey_level_needs_no_approved_example_and_the_finished_one_waits(self):
+        self.assertIn("a grey level needs no approved example: it always gets a task", self.plain)
+        self.assertIn("the finished level and its models get tasks only when the grey row is `approved`", self.plain)
+
+    def test_the_names_of_the_new_skills_are_listed_for_a_plugin_install(self):
+        step = " ".join(skill("game-art-init").split("## Step 8", 1)[1].split())
+        self.assertIn("`level`", step)
+        self.assertIn("`pixel-character`", step)
+
+    def test_draw_2d_and_model_3d_each_point_to_their_new_route_once(self):
+        self.assertEqual(skill("draw-2d").count("/game-art:pixel-character"), 1)
+        self.assertEqual(skill("model-3d").count("/game-art:level"), 1)
+
+
+class EvalFileTests(unittest.TestCase):
+    def test_game_art_init_has_a_scenario_for_the_world_rules(self):
+        data = json.loads(read(SKILLS / "game-art-init/evaluations/baseline-evals.json"))
+        behaviour = " ".join(" ".join(s["expected_behavior"]) for s in data["scenarios"])
+        for phrase in ("## World", "pixel character", "grey level"):
+            self.assertIn(phrase, behaviour)
+
+
+if __name__ == "__main__":
+    unittest.main()
