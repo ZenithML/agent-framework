@@ -30,14 +30,18 @@ is not ready and what it blocks: without uv no image tool runs, without Blender 
 character or creature is built, without `agy` there are no painted images. Carry on with what
 works. Never work around a missing tool with another paid service.
 
-**World check.** An `ART.md` without that section (`## World`), from an earlier version, is not left alone. It proposes the world the asset list fits: `3D` when a row has the route `model-3d` and none has `pixel-character`. Ask for a yes, then add only that section and go on. When the list is missing or fits more than one world, it asks without a proposal.
+**World check.** An `ART.md` without that section (`## World`), from an earlier version,
+is not left alone. Propose the world that the asset list fits: `3D` when a row has the route
+`model-3d` and none has `pixel-character`. Ask for a yes, then add only that section and go on.
+When the list is missing or fits more than one world, ask without a proposal.
 
 ## Step 2: Ask once
 
-Step 2 asks for the world first, unless the user said it: `3D`, `2D` or `pixel characters in a 3D world`, as in step 3. A `2D` world with a VR version is not supported: say so and offer the mixed world. Ask only what the idea leaves open, all in one message, with defaults the user can accept with
-"go": genre and camera, art style and two or three references, platforms (PC, VR, both),
-engine or renderer, the size of a first playable (how many characters, creatures, weapons,
-rooms), and where the game loads assets from (default `assets/`).
+Ask for the world first, unless the user said it: `3D`, `2D` or `pixel characters in a 3D world`, as in step 3.
+A `2D` world with a VR version is not supported: say so and offer the mixed world. Ask only what the idea
+leaves open, all in one message, with defaults the user can accept with "go": genre and camera, art style and
+two or three references, platforms (PC, VR, both), engine or renderer, the size of a first playable (how many
+characters, creatures, weapons, rooms), and where the game loads assets from (default `assets/`).
 
 ## Step 3: Write the art direction and the asset list
 
@@ -47,6 +51,9 @@ Write both files before making any asset.
 
 ```markdown
 # Art direction: <game>
+
+## World
+<3D, 2D or pixel characters in a 3D world>
 
 ## Style
 Mood: <three words>. References: <two or three>. How realistic: <stylised ... photographic>.
@@ -99,7 +106,8 @@ lower-case with dashes.
 Sources `art/`, delivered files `<assets/>`, source records `<assets/>ASSETS.md`.
 ```
 
-The first section of `ART.md` is `## World`, one line: `3D`, `2D` or `pixel characters in a 3D world`. It decides the kinds of asset that the list holds:
+`## World` is the first section of `ART.md`: one line, `3D`, `2D` or `pixel characters in a 3D world`.
+It decides the kinds of asset the list holds:
 
 | World | Planned | Left out |
 |---|---|---|

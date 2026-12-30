@@ -78,11 +78,14 @@ Make the models with `/game-art:model-3d`, placed in Blender at `(x, -z, y)` (me
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
 python3 "$S" level finished art/levels/Harbour/approved/world.json art/levels/Harbour/world.json assets/LV_Harbour.glb
-python3 "$S" glb assets/LV_Harbour.glb --profile pc --kind prop
 python3 "$S" glb --scene assets/LV_Harbour.glb --profile vr
 ```
 
-`finished` exits 1 when the map differs from `approved/`, or the GLB is unreadable or has no mesh: a wanted change goes back to the preview and a new yes. The `--scene` line shows the level's share of the VR range.
+`finished` exits 1 when the map differs from `approved/`, or the GLB is unreadable or has no mesh: a wanted change
+goes back to the preview and a new yes. The scene line is for a game with a VR version only: it shows the level's
+share of the VR range. The PC profile has no scene limit, so on PC the frame rate is judged in the game. Each part
+placed in the level is checked in model-3d, one by one with its own `glb` line; the per-asset limits are not for the
+whole level.
 
 The walk check needs installed Blender (never `bpy`). It follows every open route against the visible models and names each place where the ground is missing or something hangs in the body above ankle height:
 

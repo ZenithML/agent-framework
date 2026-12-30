@@ -128,7 +128,7 @@ For domains where a failure is something you *see* rather than something that th
 ```
 plugins/game-art/
   .claude-plugin/plugin.json   — plugin manifest
-  skills/<name>/SKILL.md        : 10 slash commands (invoked as /game-art:<name>)
+  skills/<name>/SKILL.md        — 10 slash commands (invoked as /game-art:<name>)
   skills/director/scripts/      — game_art.py, the one command the art skills run
   standards/                    — agent-graphics, art, digital-content-generation, verification
 ```

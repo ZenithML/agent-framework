@@ -104,7 +104,7 @@ Look at each row at three times its size, with nearest-neighbour scaling so the 
 
 ```bash
 mkdir -p art/Knight/review
-uv run --no-project --with pillow python -c "from PIL import Image; im = Image.open('assets/Knight_walk.png'); im.resize((im.width * 3, im.height * 3), Image.NEAREST).save('art/Knight/review/Knight_walk-x3.png')"
+uv run --no-project --python 3.13 --with pillow==13.0.0 python -c "from PIL import Image; im = Image.open('assets/Knight_walk.png'); im.resize((im.width * 3, im.height * 3), Image.NEAREST).save('art/Knight/review/Knight_walk-x3.png')"
 ```
 
 Engine values, from `$NB3/references/engine-import-guide.md`: filter `Nearest`; in Godot, Hframes is the number of columns (8, or 4 for side) and Vframes the number of rows; the pivot is the ground line `footY`: in Godot, Centered on with Offset Y at minus (footY minus half the cell). In a 3D world the sheet stands on a flat card that faces the camera.
