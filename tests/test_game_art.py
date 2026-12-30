@@ -172,6 +172,8 @@ elif args == ["--version"]:
     print(os.environ.get("FAKE_BLENDER", "Blender 5.2.0") if name.lower() == "blender" else name + " 0.9.0")
 elif name == "agy":
     sys.exit(int(os.environ.get("FAKE_AGY", "0")))
+if name == "node":
+    print(os.environ.get("FAKE_REPORT", "upstream report: 0 problems"))
 code = int(os.environ.get("FAKE_EXIT", "0"))
 if code:
     print(name + ": upstream says no", file=sys.stderr)
@@ -2142,6 +2144,52 @@ class FlatInstallTests(unittest.TestCase):
                                  capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertIn(f"{script} --tools", run.stdout)
+
+
+class LevelRegressionTests(ScriptCase):
+    def setUp(self):
+        super().setUp()
+        self.fake("node")
+        self.folder = cache_upstream(self, "hd2d-world-builder", *(
+            f"{HD2D_SCRIPTS}/{name}" for name in ("check-world.mjs", "check-views.mjs")))
+        (self.tmp / "world.json").write_text("{}", encoding="utf-8")
+        (self.tmp / "routes.json").write_text("[[[0,0,0],[1,0,0]]]", encoding="utf-8")
+
+    def script(self, name):
+        return str(self.folder / HD2D_SCRIPTS / name)
+
+    def node_argv(self):
+        calls = [c for c in self.calls() if c["prog"] == "node" and c["argv"] != ["--version"]]
+        self.assertEqual(len(calls), 1, calls)
+        return calls[0]["argv"]
+
+    def test_check_runs_upstream_when_the_cache_is_reached_through_a_symlink(self):
+        link = self.tmp / "linked-cache"
+        link.symlink_to(self.tmp / "cache")
+        run = self.run_game_art("level", "check", "world.json", "routes.json", XDG_CACHE_HOME=str(link))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.node_argv(), [self.script("check-world.mjs"), "world.json", "routes.json"])
+        self.assertIn("upstream report", run.stdout)
+
+    def test_views_runs_upstream_when_the_cache_is_reached_through_a_symlink(self):
+        link = self.tmp / "linked-cache"
+        link.symlink_to(self.tmp / "cache")
+        run = self.run_game_art("level", "views", "world.json", XDG_CACHE_HOME=str(link))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.node_argv(), [self.script("check-views.mjs"), "world.json"])
+
+    def test_check_fails_when_upstream_prints_nothing(self):
+        run = self.run_game_art("level", "check", "world.json", "routes.json", FAKE_REPORT="")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("printed no report", run.stderr)
+        self.assertIn("not checked", run.stderr)
+
+    def test_check_reads_a_world_and_routes_saved_with_a_byte_order_mark(self):
+        (self.tmp / "world.json").write_bytes(b"\xef\xbb\xbf{}")
+        (self.tmp / "routes.json").write_bytes(b"\xef\xbb\xbf[[[0,0,0],[1,0,0]]]")
+        run = self.run_game_art("level", "check", "world.json", "routes.json")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.node_argv(), [self.script("check-world.mjs"), "world.json", "routes.json"])
 
 
 if __name__ == "__main__":
