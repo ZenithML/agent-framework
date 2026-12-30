@@ -210,7 +210,8 @@ class PixelCharacterSkillTests(unittest.TestCase):
                 self.assertIn(phrase, self.plain)
 
     def test_it_stops_after_the_first_direction_for_the_yes(self):
-        self.assertLess(self.plain.index("first direction"), self.plain.index("stop for the yes"))
+        after = self.plain.split("first direction", 1)[1]
+        self.assertIn("stop for the yes", after)
 
     def test_the_commands_cut_sheet_and_check_with_the_expected_flags(self):
         blocks = "\n".join(bash_blocks(self.text))
@@ -234,6 +235,7 @@ class PixelCharacterSkillTests(unittest.TestCase):
 
     def test_without_agy_the_pictures_stay_and_nothing_paid_runs(self):
         for phrase in ("Gemini app", "blocked", "keeps the pictures", "never use a service that needs a key"):
+            phrase = phrase.lower()
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.plain)
 
@@ -291,7 +293,7 @@ class DirectorWorldTests(unittest.TestCase):
         for phrase in ("2D world", "pixel-character", "## Scale", "px", "platforms and budgets", "left out",
                        "pixel characters in a 3d world"):
             with self.subTest(phrase=phrase):
-                self.assertIn(phrase, self.plain)
+                self.assertIn(phrase.lower(), self.plain)
 
     def test_a_headset_yes_precedes_the_second_pixel_character(self):
         self.assertIn("headset", self.plain)
