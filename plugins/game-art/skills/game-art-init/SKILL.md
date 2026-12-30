@@ -118,7 +118,7 @@ of the repository's standards then plans and checks art with each feature. Its t
    - **Spec**: add a section `Art` that lists each asset the feature needs with its kind and route, or says "no new
      art". Read `## World` in `ART.md`. In a 3D world a humanoid is a character and any other living thing a creature.
      In a 2D world nothing goes to model-3d or level: a moving humanoid or four-legged animal of 32 to 128 px is a `pixel character`, and every other figure (a standing NPC, a bird, a slime, a figure under 32 px) is a `sprite`, route draw-2d.
-     In the mixed world a moving humanoid or four-legged animal of 32 to 128 px is a `pixel character`, and other creatures are models. A new level is two rows: a grey level (`LV_<Name>_Grey`, kind `grey level`) and the finished level (`LV_<Name>`, kind `level`). When `ART.md` is missing, or a kind has no
+     In the mixed world a humanoid or four-legged animal of 32 to 128 px is a `pixel character`, a standing one too (movement: idle), and never a model; other creatures are models. A new level is two rows: a grey level (`LV_<Name>_Grey`, kind `grey level`) and the finished level (`LV_<Name>`, kind `level`). When `ART.md` is missing, or a kind has no
      `approved` row in the asset list, say that the user must first approve one example of it, made with
      `${CLAUDE_PLUGIN_ROOT}/skills/director/SKILL.md`.
    - **Plan**: add one task per asset of an approved kind. An asset of a kind with no approved example gets no task, only a row
