@@ -77,7 +77,7 @@ class MarketplaceTests(unittest.TestCase):
     def test_game_art_manifest_agrees_with_its_listing(self):
         manifest = json.loads((GAME_ART / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "game-art")
-        self.assertEqual(manifest["version"], "0.5.0")
+        self.assertEqual(manifest["version"], "0.6.0")
         self.assertEqual(self.entries["game-art"]["version"], manifest["version"])
 
     def test_sdd_is_0_36_0_everywhere(self):
@@ -99,7 +99,8 @@ class NoOldNameTests(unittest.TestCase):
 
     def test_game_art_skills_are_invoked_under_game_art(self):
         names = sorted(p.parent.name for p in (GAME_ART / "skills").glob("*/SKILL.md"))
-        self.assertEqual(names, ["dcg", "director", "draw-2d", "frames", "game-art-init", "model-3d", "trap", "tune"])
+        self.assertEqual(names, ["dcg", "director", "draw-2d", "frames", "game-art-init", "level", "model-3d",
+                                 "pixel-character", "trap", "tune"])
         init = (GAME_ART / "skills/game-art-init/SKILL.md").read_text(encoding="utf-8")
         self.assertRegex(init, r"(?m)^name: game-art-init$")
         self.assertIn("/game-art:frames", (GAME_ART / "skills/frames/SKILL.md").read_text(encoding="utf-8"))
@@ -1448,7 +1449,7 @@ class ModelCommandTests(unittest.TestCase):
         self.assertIn("lods: 0, 1, 2", skill_text("model-3d"))
 
 
-ART_SECTIONS = ["Style", "Scale", "Camera", "Palette", "Lighting", "Silhouettes", "Materials", "Animation",
+ART_SECTIONS = ["World", "Style", "Scale", "Camera", "Palette", "Lighting", "Silhouettes", "Materials", "Animation",
                 "Platforms and budgets", "Naming", "Folders"]
 # The word the user does not want, spelled apart so that a search for it over the repository stays empty.
 UNWANTED = "bib" + "le"
@@ -1476,7 +1477,8 @@ class ArtDirectionTests(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^## (.+)$", art_direction_skeleton()), ART_SECTIONS)
 
     def test_each_section_says_what_to_fill_in(self):
-        wanted = {"Style": ("mood", "references", "realistic", "do", "never"), "Scale": ("1 unit = 1 m",),
+        wanted = {"World": ("3d", "2d", "pixel characters in a 3d world"),
+                  "Style": ("mood", "references", "realistic", "do", "never"), "Scale": ("1 unit = 1 m",),
                   "Camera": ("eye height",), "Palette": ("token name", "DESIGN.md", "never copied"),
                   "Lighting": ("light", "fog", "time of day"), "Silhouettes": ("hero", "enemy", "loot", "afar"),
                   "Materials": ("metal", "roughness", "wear", "texel density"),
@@ -1585,6 +1587,16 @@ class GameArtDocsTests(unittest.TestCase):
         for name in NEW_SKILLS:
             self.assertIn(f"`/game-art:{name}`", text)
         self.assertNotIn("ships no rendering code", text)
+
+    def test_the_plugins_tree_uses_the_same_dash_as_its_lines(self):
+        section = (ROOT / "docs/plugins.md").read_text(encoding="utf-8").split("## game-art:", 1)[1]
+        tree = section.split("```", 2)[1]
+        skills_line = next(line for line in tree.splitlines() if line.strip().startswith("skills/<name>/SKILL.md"))
+        self.assertIn("\u2014 10 slash commands", skills_line)
+        self.assertNotIn(":", skills_line.split("SKILL.md", 1)[1])
+        for line in tree.splitlines():
+            if line.startswith("  "):
+                self.assertIn("\u2014", line)
 
 
 RENDER_VIEWS = SKILLS / "model-3d/scripts/render_views.py"
@@ -2038,9 +2050,27 @@ class FlatInstallTests(unittest.TestCase):
                                      ".claude/skills/game-art-director/SKILL.md",
                                      ".claude/skills/game-art-director/scripts/game_art.py",
                                      ".claude/skills/game-art-draw-2d/SKILL.md",
-                                     ".claude/skills/game-art-model-3d/SKILL.md"})
+                                     ".claude/skills/game-art-level/SKILL.md",
+                                     ".claude/skills/game-art-model-3d/SKILL.md",
+                                     ".claude/skills/game-art-pixel-character/SKILL.md"})
             for path in sorted(paths):
                 self.assertTrue((Path(target) / path).is_file(), path)
+
+    def test_the_pixel_character_script_is_found_in_a_flat_install(self):
+        with tempfile.TemporaryDirectory() as target, tempfile.TemporaryDirectory() as cache:
+            subprocess.run(["git", "init", "-q", target], check=True)
+            run = subprocess.run(["bash", str(ROOT / "scripts/install-skills.sh"), "--with-game-art", target],
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            flat = Path(target)
+            script = flat / ".claude/skills/game-art-pixel-character/scripts/character.py"
+            self.assertTrue(script.is_file())
+            run = subprocess.run([sys.executable, str(flat / ".claude/skills/game-art-director/scripts/game_art.py"),
+                                  "--dry-run", "character", "cut", "p.png", "--body", "studio_64", "--out", "o.png"],
+                                 cwd=target, env=dict(os.environ, XDG_CACHE_HOME=cache, HOME=cache),
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn(f"{script} --tools", run.stdout)
 
 
 if __name__ == "__main__":

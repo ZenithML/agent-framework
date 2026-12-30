@@ -61,6 +61,12 @@ def table_rows(text, header):
     return rows
 
 
+def art_md_block(text):
+    """The markdown block of director Step 3 that is the skeleton of ART.md."""
+    after = text.split("`ART.md`:", 1)[1]
+    return re.search(r"(?ms)^```markdown\n(.*?)^```", after).group(1)
+
+
 def standard_block(text):
     """The one markdown block of game-art-init Step 8, with its indent removed."""
     after = text.split("## Step 8", 1)[1]
@@ -158,9 +164,18 @@ class LevelSkillTests(unittest.TestCase):
                 self.assertIn(phrase, self.plain)
 
     def test_a_level_is_a_grey_row_and_a_finished_row_and_a_prop(self):
-        for phrase in ("LV_", "_Grey", "grey level", "--kind prop", "--scene", "--profile vr", "ASSETS.md"):
+        for phrase in ("LV_", "_Grey", "grey level", "--scene", "--profile vr", "ASSETS.md"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.text)
+
+    def test_the_level_is_checked_as_a_scene_only_for_a_vr_version(self):
+        commands = "\n".join(bash_blocks(self.text))
+        self.assertIn("glb --scene assets/LV_Harbour.glb --profile vr", commands)
+        self.assertNotIn("--kind prop", commands)
+        for phrase in ("a game with a vr version only", "pc profile has no scene limit",
+                       "frame rate is judged in the game", "each part placed in the level is checked in model-3d"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.plain)
 
     def test_it_copies_both_files_after_the_yes_and_never_edits_approved(self):
         self.assertIn("approved/", self.text)
@@ -222,6 +237,12 @@ class PixelCharacterSkillTests(unittest.TestCase):
         self.assertIn("never `--transparent`", self.text)
         self.assertIn("magenta", self.plain)
 
+    def test_the_enlarge_command_pins_pillow_like_the_script(self):
+        blocks = [block for block in bash_blocks(self.text) if "pillow" in block]
+        self.assertEqual(len(blocks), 1)
+        self.assertIn("--with pillow==13.0.0", blocks[0])
+        self.assertNotRegex(blocks[0], r"--with pillow(?!==13\.0\.0)")
+
     def test_the_prompt_ids_and_the_upstream_folder_are_named(self):
         for prompt in ("A1", "B0", "C", "S1", "S2", "Q1", "Q2"):
             self.assertIn(prompt, self.text)
@@ -252,15 +273,24 @@ class DirectorWorldTests(unittest.TestCase):
         self.text = skill("director")
         self.plain = flat(self.text)
 
-    def test_the_world_is_the_first_section_of_art_md_and_is_asked_first(self):
-        for phrase in ("`## World`", "first section", "one line", "asks for the world first"):
+    def test_the_world_is_the_first_section_inside_the_art_md_block(self):
+        block = art_md_block(self.text)
+        self.assertEqual(re.findall(r"(?m)^## (.+)$", block)[0], "World")
+        self.assertRegex(block, r"(?m)^## World\n<3D, 2D or pixel characters in a 3D world>$")
+        for phrase in ("`## World`", "one line", "ask for the world first"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase.lower(), self.plain)
         self.assertIn("`pixel characters in a 3d world`", self.plain)
 
+    def test_steps_one_and_two_tell_the_agent_what_to_do(self):
+        for phrase in ("ask for the world first", "propose the world that"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.plain)
+        self.assertNotIn("step 2 asks", self.plain)
+
     def test_an_old_art_md_gets_only_the_world_section_after_a_yes(self):
-        for phrase in ("without that section", "proposes", "only that section", "model-3d", "pixel-character",
-                       "asks without a proposal"):
+        for phrase in ("without that section", "propose the world that", "only that section", "model-3d",
+                       "pixel-character", "ask without a proposal"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.plain)
 
