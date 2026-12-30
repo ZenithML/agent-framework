@@ -74,6 +74,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_pixel_character.py
           python3 -m unittest discover -s tests -p test_ui_design.py
           python3 -m unittest discover -s tests -p test_ui_design_plugin.py
+          python3 -m unittest discover -s tests -p test_game_art_skills.py
           python3 -m unittest discover -s tests -p test_ui_design_shoot.py
 
       - name: Test the bench plugin

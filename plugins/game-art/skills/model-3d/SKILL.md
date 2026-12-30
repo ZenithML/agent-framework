@@ -9,6 +9,8 @@ The spine is the pinned `blender-image-to-3d` skill: phases 0 to 10, each passed
 evidence. Open one pinned `blender-skills` skill where it adds a tool. Rules and licences:
 `${CLAUDE_PLUGIN_ROOT}/standards/art.md`. Run every command from the project root.
 
+A level (the walkable place) is made with `/game-art:level`, which sends its models here.
+
 ## Step 1: Inputs
 
 1. Read `ART.md` (scale, camera, budgets, skeleton, naming) and the asset's row in
