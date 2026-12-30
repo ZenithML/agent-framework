@@ -139,7 +139,7 @@ The result is one of three outcomes, stated in the pull request:
 - **`idea`**: take the idea only. Name the commit read in the Upstream table (`Use` is `idea`), or add an Ideas row when the source has no commit (an article, a hosted tool): link, author, the page's date or `undated`, the date read, and what was taken.
 - **Left out**: say why in the pull request, and add no row.
 
-The first two add a row to the art standard in the same pull request. Every row needs all its fields, and a date as `YYYY-MM-DD` (or `undated` in the Ideas table), or the test suite fails.
+The first two add a row to the art standard in the same pull request. The test suite checks the form of every row, not its values: all its fields, a 40-character commit, `run` or `idea`, and a date as a real `YYYY-MM-DD` (or `undated` in the Ideas table). The `run` commits must be the pins in `game_art.py`, so a new `run` row needs its pin in the script too.
 
 ### Standards
 
