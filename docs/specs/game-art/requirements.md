@@ -180,8 +180,9 @@ section of `ART.md`, and plans only the asset kinds of that world:
 | `pixel characters in a 3D world` | pixel characters, levels, models (with animation sets) for everything that is not a pixel character, 2D art | models of humanoids and four-legged animals |
 
 2D art means UI, icons, single textures (one repeating tile included, no tile set) and concept images. A pixel character is a humanoid
-(orcs and skeletons too) or a four-legged animal in cells of 32 to 128 px that moves. Any other creature (bird, slime, spider), and a
-moving figure under 32 px, is a model in a mixed world and a frame-by-frame `draw-2d` pixel sprite in a 2D one. `ART.md` leaves out the
+(orcs and skeletons too) or a four-legged animal in cells of 32 to 128 px; in a mixed world one that only stands is a pixel character with
+the idle movement, in a 2D world it may be a still `draw-2d` sprite. One under 32 px is a frame-by-frame `draw-2d` pixel sprite. Any other
+creature (bird, slime, spider) is a model in a mixed world and a `draw-2d` sprite in a 2D one. `ART.md` leaves out the
 fields that do not apply. A 2D world with a VR version is not supported, and the director says so.
 
 **Given** pixel characters in a 3D world with a VR version

@@ -82,7 +82,7 @@
    `config.schema.json`. sdd goes to 0.36.0 because the installer and schema text ship with its release.
 
 6. **`game-art-init`, Step 8 (Story 13)**: the last step, or the only one with `--connect`. It holds the text of the standard in one
-   `markdown` block; there is no script and no setting. The standards folder is the repository's own (default `docs/standards/`). The text:
+   `markdown` block; there is no script and no setting. The standards folder is the repository's own (default `docs/standards/`). The text as of 0.5.0 (item 7 adds the worlds, levels and pixel characters; the skill holds the current text):
 
    ```markdown
    # Game art
@@ -118,8 +118,8 @@
    - Step 3: the table of Story 14 and the rule for other creatures and figures under 32 px decide the kinds and routes, with example rows `LV_Harbour_Grey | grey level | level`, `LV_Harbour | level | level` (a finished level is a row of its own, `blocked: needs a yes on LV_Harbour_Grey` until the grey row is `approved`) and
      `CH_Knight_Pixel | pixel character | pixel-character`. `LV_` joins the name prefixes. In a 2D world `## Scale` holds sizes in px, and `## Platforms and budgets`, the VR text and the skeleton are left out.
    - Step 4: hero, then the first level's grey version (its yes comes in the `level` skill), then the other kinds. In a mixed world with VR, a `checked` first pixel character waits for the user's yes after a look in the headset; no headset: the user may say yes without it.
-   The world is a line in the game's own file; there is no setting. In `game-art-init` Step 8 the Spec rule reads the kinds from `## World`: in a 2D or mixed world a moving
-   humanoid or four-legged animal is a `pixel character`, else a character or creature as before; a new level is two rows, grey and finished. The Plan rule gets two lines: `level` (the skill; `level check <world.json>` for a grey level; for
+   The world is a line in the game's own file; there is no setting. In `game-art-init` Step 8 the Spec rule reads the kinds from `## World`: in a 2D or mixed world the rule of
+   Story 14 gives `pixel character` or `sprite`, nothing in a 2D world is a model, and a 3D world has characters and creatures as before; a new level is two rows, grey and finished. The Plan rule gets two lines: `level` (the skill; `level check <world.json>` for a grey level; for
    a finished level also `level finished`) and `pixel-character` (the skill; `check <sheet> --expect-size <WxH> --require-alpha`), and "A grey level needs no approved example: it always gets a task. The finished level and its models get tasks only when the grey row is `approved`." Every other kind, pixel characters too, keeps the rule that a first example must be approved. `draw-2d` and `model-3d` point to the new routes in one line each.
 8. **`level` skill** (Story 15) and command. `game_art.py level VERB` runs one script of `hd2d-world-builder` (`https://github.com/Return7-T/hd2d-world-builder`, 8d5004738401c7059b8a307de8f759d4f049c888, 2026-12-24; fetched on first use) and returns its exit code:
 
