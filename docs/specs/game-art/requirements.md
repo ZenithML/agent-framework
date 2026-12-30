@@ -1,7 +1,7 @@
 # game-art: a game art package — Requirements
 
 **Status:** Approved
-**Last Updated:** 2026-12-28
+**Last Updated:** 2026-12-30
 
 ## Problem Statement
 
@@ -21,7 +21,11 @@ checking half. Good open-source tools for the missing parts exist and need no ex
   Antigravity (`agy`) sign-in.
 - Our commands never use a provider API key and never start a paid route.
 - Every raster asset passes a check command before it is used, and every asset, SVG included, has a row in `ASSETS.md`.
-- Upstream tools run at pinned commits and are cited in one table; none of their code is copied here.
+- Upstream tools run at pinned commits and are cited in one table, with dates; none of their code is copied here.
+- A game says once whether its world is 2D, 3D or pixel characters in a 3D world. The director then plans only what fits.
+- A `level` skill takes a level from a plan to a walkable grey version in the browser, checked, before any detailed model is built.
+- A `pixel-character` skill makes pixel characters that walk, run and idle in 2, 4 or 8 directions.
+- A maintainer has one short routine for judging a new reference and citing it.
 - A game repository can connect these skills to the pipeline that builds its features, through one standard that it owns.
   Neither side names the other, and deleting that file disconnects them.
 - The plugin is called `game-art`. An existing `render` install is moved over and keeps its local edits.
@@ -30,6 +34,11 @@ checking half. Good open-source tools for the missing parts exist and need no ex
 
 - Video and image-to-video animation (needs Grok or a paid key).
 - Making every feature work on every provider: painted art relies on Antigravity.
+- Animated 2D characters that are not pixel art; `draw-2d` makes them as still images.
+- Building whole 2D maps (tile sets and tile maps).
+- Changing the upstream level preview, a working aid that is not shipped in a game: its buttons are in Chinese and its accessibility is
+  upstream's.
+- Upstream's scene, prop and paper-doll skills, and its script that paints through a paid image service.
 - Engine import (Godot, Unity, Unreal). Assets are plain GLB; engine steps can come later.
 - Bundling image-to-3D models. The standard names one that a user with a 24 GB NVIDIA GPU can run, and says which licence excludes the EU.
 - Replacing `dcg`: it stays for small three.js models and sound made without Blender.
@@ -101,7 +110,8 @@ file is removed, and an edited one stays with a warning.
 ### Story 8: credit
 **Given** the plugin's standards
 **When** a reader opens the art standard
-**Then** one table names each upstream project with author, licence, pinned commit and use, and the pins are the ones the script runs.
+**Then** one table names each upstream project with author, licence, pinned commit, the date of that commit, the date we added it
+and what we use, and the pins are the ones the script runs. A row without one of these fails the test suite.
 
 ### Story 9: the director
 **Given** a user describes a game (for example a 3D action RPG that also has a VR version)
@@ -109,7 +119,7 @@ file is removed, and an edited one stays with a warning.
 **Then** it writes `ART.md` (style, scale, camera with VR eye height, palette, lighting,
 silhouettes, materials, animation with the shared skeleton, platforms and budgets, naming, folders) and
 `docs/art/assets.md` (one row per asset: name, kind, route, platform, status), makes one asset per kind and shows it before
-making the rest, and sends each row to `model-3d`, `draw-2d` or `dcg`. For PC and VR it plans one master with a lighter VR version.
+making the rest, and sends each row to `model-3d`, `draw-2d`, `dcg`, `level` or `pixel-character` (Story 14 says which). For PC and VR it plans one master with a lighter VR version.
 
 **Given** a `DESIGN.md` at the repository root
 **When** the director or `draw-2d` works
@@ -118,7 +128,7 @@ making the rest, and sends each row to `model-3d`, `draw-2d` or `dcg`. For PC an
 `draw-2d` uses `ART.md`. The file is not required, and is not created unless the user asks.
 
 ### Story 10: 3D models
-**Given** a row for a character, creature, weapon, prop or environment piece
+**Given** a row for a character, creature, weapon, prop or environment piece whose route is `model-3d`
 **When** the agent follows the `model-3d` skill
 **Then** it works from a concept image or the art direction file, uses the pinned Blender skills, shares one humanoid skeleton,
 makes LODs, exports GLB, looks at renders of it, passes the budget check, and records sources in `ASSETS.md`.
@@ -157,9 +167,99 @@ the skill file to follow and the check that must pass, and code tasks use a plac
 **When** the step runs
 **Then** no file is written, and every art skill works as before.
 
+### Story 14: 2D, 3D or both
+**Given** a new game
+**When** the agent follows the `director` skill
+**Then** it takes the kind of world from the user's words, or asks for it in its one message of questions, writes it as the first
+section of `ART.md`, and plans only the asset kinds of that world:
+
+| World | Planned | Left out |
+|---|---|---|
+| `3D` | models and their animation sets, levels, 2D art | pixel characters |
+| `2D` | pixel characters, sprites, backgrounds, 2D art | models, animation sets, levels, triangle budgets, the VR fields and VR versions |
+| `pixel characters in a 3D world` | pixel characters, levels, models (with animation sets) for everything that is not a pixel character, 2D art | models of humanoids and four-legged animals |
+
+2D art means UI, icons, single textures (one repeating tile included, no tile set) and concept images. A pixel character is a humanoid
+(orcs and skeletons too) or a four-legged animal in cells of 32 to 128 px that moves. Any other creature (bird, slime, spider), and a
+moving figure under 32 px, is a model in a mixed world and a frame-by-frame `draw-2d` pixel sprite in a 2D one. `ART.md` leaves out the
+fields that do not apply. A 2D world with a VR version is not supported, and the director says so.
+
+**Given** pixel characters in a 3D world with a VR version
+**When** the first pixel character is `checked`
+**Then** the director asks the user to look at it in the headset, and makes no second one before their yes.
+
+**Given** an `ART.md` from an earlier version, without that section
+**When** the director runs
+**Then** it proposes the world that the asset list fits (`3D` when a row has the route `model-3d` and none has `pixel-character`), asks for a yes, and adds
+only that section. When the list is missing or fits more than one, it asks without a proposal.
+
+**Given** a row for a level or a pixel character
+**When** the director, or a pipeline connected as in Story 13, works on it
+**Then** the row names the route `level` or `pixel-character`, and the standard that connects the pipeline names that skill file and the
+check that must exit 0: for a grey level the map check, for a finished level also the finished-level check, for a pixel character the image check with the sheet's size and transparency.
+A feature that needs a new level gets the grey level only, a row of its own; the finished level is a second row that waits for the user's yes.
+
+### Story 15: a level that can be walked before it is built
+**Given** a place to build in a 3D world
+**When** the agent follows the `level` skill
+**Then** it shows the user two or three layouts that differ in their routes, writes the chosen one as map data with the routes that
+must work and those that must be blocked, checks it, and gives the user a preview to walk through in a browser without a network.
+The skill explains the preview's keys in the user's language. It stops there for the user's yes, before any detailed model, and
+after the yes copies the map data to an `approved` folder that is not edited again.
+
+**Given** map data with a route that a wall blocks, or a blocked route that is open
+**When** the level check runs
+**Then** it exits non-zero and names the route and the place.
+
+**Given** an approved grey level and its detailed models, made with `model-3d` and put together in one GLB
+**When** the agent runs the finished-level check with the approved folder, the current map data and that GLB
+**Then** it exits non-zero when the current map data differs from the approved one, or the GLB is not readable or holds no mesh. A wanted change
+goes back to the preview and the user's yes. With Blender installed, a walk check follows every open route against the visible models, with
+the player's height and width from the map data, and exits non-zero naming the places where the ground is missing or
+something hangs in the player's body above ankle height (0.22 m). Whether models sit on the grey ones is judged by eye in pictures from the same camera. Without Blender
+the skill says that the walk check was not done.
+The level gets a row in `ASSETS.md`.
+
+**Given** no Node.js 18 or newer
+**When** a level command that needs it runs
+**Then** it exits 1 and says what to install, and doctor says the same.
+
+### Story 16: a pixel character that walks
+**Given** a character for a 2D or mixed game, and a signed-in `agy`
+**When** the agent follows the `pixel-character` skill
+**Then** it settles the view, the size (32 to 128 px cells) and the movements, paints the character and one direction only (two images, three for the 128 px body),
+and shows both to the user before it paints the rest. It says how many images the rest takes. People can walk, run and idle seen
+from the side (2 directions), from above (4) or at an angle (8); four-legged animals at an angle (8).
+
+**Given** the painted pictures
+**When** the agent runs `character cut` on each picture and then `character sheet` (not the contact sheet of Story 5)
+**Then** they write a transparent sheet on an exact pixel grid, with mirrored directions filled in, and a file that names cell size, rows
+and the ground line. The sheet passes the image check, is looked at, and gets a row in `ASSETS.md`. The skill gives the import values for the engine.
+
+**Given** a picture that is missing or not readable, a frame without a figure, a background that is not plain magenta, or a direction that is missing
+**When** `character cut` or `character sheet` runs
+**Then** it exits non-zero, names the picture and the frame or direction, and writes no result.
+
+**Given** no `agy`, or a quota that is used up at any image
+**When** the agent reaches a painting step
+**Then** it keeps the pictures already made, and offers the user the pose picture and prompt to use by hand in the Gemini app, with the
+path to save the result to, from where the cut command goes on. Otherwise the row says `blocked` with the directions still missing. It never uses a
+service that needs a key.
+
+### Story 17: a new reference
+**Given** a maintainer with a link to a tool or an idea
+**When** they follow `CONTRIBUTING.md`
+**Then** it has them check licence, cost, overlap and safety, try the tool, and decide: use it at a pinned commit, take the idea only, or
+leave it out. The first two add a row to the art standard, and the pull request says why. The Upstream table (Story 8) has a column that
+says `run` or `idea`: the script's pins are exactly the `run` rows, and an `idea` row names the commit that was read. An Ideas table holds what
+has no commit (an article, a hosted tool): link, author, the page's date or "undated", the date it was read, what was taken. A row
+in either table with a field missing or a date that is not `YYYY-MM-DD` (or "undated" where allowed) fails the test suite.
+
 ## Constraints
 
-- Our script uses the Python standard library only. `doctor`, `glb` and `upstream` need no `uv` (`upstream` needs `git`), nor does `blend` with Blender installed; the rest do.
+- Our script uses the Python standard library only. `doctor`, `glb` and `upstream` need no `uv` (`upstream` needs `git`), nor does `blend` with Blender
+  installed; the image commands and `pixel-character` do. The `level` commands need Node.js 18 or newer and `git`, and the walk check
+  of the finished level an installed Blender.
   The pinned Blender skills need an installed Blender 5.2 or newer. `pixel --subject` also needs a Claude sign-in
   and `paint` an Antigravity one. No configuration file is needed. macOS and Linux.
 - Terms: only the unmodified `agy` binary in headless mode, for the person signed in.
@@ -168,6 +268,7 @@ the skill file to follow and the check that must pass, and code tasks use a plac
 
 ## References
 
+- [hd2d-world-builder](https://github.com/Return7-T/hd2d-world-builder) (MIT), [nb3-pixel-craft](https://github.com/cayden970207/nb3-pixel-craft) (code MIT, pictures CC0), read 2026-12-30
 - blender-game-skills (MIT), blender-skills (MIT), sprite-gen (Apache-2.0), awesome-gamedev-agent-skills (Apache-2.0), agent-sprite-forge (MIT), ply2d (MIT)
 - [Meta: Quest performance ranges](https://developers.meta.com/vr/documentation/unity/unity-perf/)
 - [Antigravity FAQ](https://antigravity.google/docs/faq), [Claude Code plugin renames](https://code.claude.com/docs/en/plugins/host-marketplace)
