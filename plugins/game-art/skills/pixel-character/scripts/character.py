@@ -36,6 +36,17 @@ WOBBLE_LIMIT = 2.0
 # The strip directions each perspective takes, as nb3-pixel-craft lists them.
 SOURCES = {"side2": ("R",), "topdown4": ("S", "E", "N"), "iso8": ("S", "SE", "E", "NE", "N"),
            "quad_iso8": ("S", "SE", "E", "NE", "N")}
+# The slots of each body as nb3-pixel-craft cuts them (extract_nb3_strip.py): the virtual grid (columns, rows) and
+# the slot borders in its units. The 8-frame bodies are four columns by two rows, read row by row (frame 1 to 4 on
+# the top row); the 4-frame bodies are one row.
+SLOT_GRIDS = {
+    "chibi_32": ((104, 78), [0, 26, 52, 78, 104], [0, 39, 78]),
+    "cozy_48": ((140, 105), [0, 35, 70, 105, 140], [0, 52, 105]),
+    "studio_64": ((180, 135), [0, 45, 90, 135, 180], [0, 67, 135]),
+    "quad_pet_64": ((200, 150), [0, 50, 100, 150, 200], [0, 75, 150]),
+    "heroic_128": ((256, 144), [0, 65, 128, 192, 256], [0, 144]),
+    "side_chibi_64": ((192, 108), [0, 48, 96, 144, 192], [0, 108]),
+}
 # Runs one upstream script: -I ignores the environment and the working folder; the tools folder is appended
 # after the standard library, because assemble_sheet.py imports its neighbour stabilize_strip.
 BOOT = "import runpy, sys; sys.path.append(sys.argv[1]); sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
@@ -92,6 +103,44 @@ def frame_problems(strip, cell, picture):
     return problems
 
 
+def figure_reach_over(figure, at):
+    """(line, reach) for each line where figure pixels are on both sides of column `at`. The reach is how far the
+    figure run through `at` goes past the border on its thinner side, in pixels: an outline's anti-aliasing or a
+    JPEG halo on one side does not count, a figure that is on both sides does."""
+    reaches = []
+    for line in np.flatnonzero(figure[:, at - 1] & figure[:, at + 1]):
+        row = figure[line]
+        background = np.flatnonzero(~row)
+        before = background[background < at]
+        after = background[background > at]
+        start = before.max() + 1 if before.size else 0
+        end = after.min() - 1 if after.size else row.size - 1
+        reaches.append((int(line), int(min(at - start, end - at))))
+    return reaches
+
+
+def slot_crossings(rgb, body):
+    """The (frame, frame) pairs whose slot border a figure crosses: a figure reaching more than half a virtual pixel
+    past the border on both sides. Frames count from 1, row by row."""
+    (grid_w, grid_h), xs, ys = SLOT_GRIDS[body]
+    height, width = rgb.shape[:2]
+    figure = ~magenta(rgb)
+    scale_x, scale_y = width / grid_w, height / grid_h
+    cols, rows = len(xs) - 1, len(ys) - 1
+    pairs = set()
+    for k in range(1, cols):  # the border between columns k-1 and k, over every row
+        for line, reach in figure_reach_over(figure, round(xs[k] * scale_x)):
+            if reach > scale_x / 2:
+                row = sum(1 for bound in ys[1:-1] if line >= bound * scale_y)
+                pairs.add((row * cols + k, row * cols + k + 1))
+    for j in range(1, rows):  # the border between rows j-1 and j, over every column
+        for line, reach in figure_reach_over(figure.T, round(ys[j] * scale_y)):
+            if reach > scale_y / 2:
+                col = sum(1 for bound in xs[1:-1] if line >= bound * scale_x)
+                pairs.add(((j - 1) * cols + col + 1, j * cols + col + 1))
+    return sorted(pairs)
+
+
 def publish(source, target):
     """Copy beside the target and rename it into place, so that an older file is never half replaced."""
     part = target.with_name(target.name + ".part")
@@ -142,6 +191,11 @@ def cut(picture, body, out, tools):
     if share < BORDER_SHARE:
         fail(f"{picture}: the background is not plain magenta: {share:.0%} of its border is magenta, "
              f"{BORDER_SHARE:.0%} is needed. Paint the background #FF00FF and run again.")
+    crossed = slot_crossings(rgb, body)
+    if crossed:
+        pairs = "; ".join(f"frame {first} and frame {second}" for first, second in crossed)
+        fail(f"{picture}: a figure crosses the slot border between {pairs}. Nothing was written. "
+             "Paint the figure smaller so that it stays inside its frame, and run again.")
     with tempfile.TemporaryDirectory() as tmp:
         strip = Path(tmp) / "strip.png"
         code, _, err = run_upstream(tools, "extract_nb3_strip.py",
