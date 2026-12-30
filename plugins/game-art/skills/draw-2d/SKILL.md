@@ -23,7 +23,7 @@ from `ART.md`; all other art follows `ART.md`.
 | Sprite or icon of 8 to 48 px | pixel grid |
 | Concept image, texture, illustration, larger icon set | painted (`paint`) |
 
-A walking humanoid or four-legged animal of 32 to 128 px in a 2D or mixed world is a pixel character: use `/game-art:pixel-character`, not this skill. In a 2D world, animated birds, slimes and figures under 32 px are pixel sprites made here, frame by frame (one `FRAME` block per frame; a clip has several frame blocks), and backgrounds are painted images.
+A humanoid or four-legged animal of 32 to 128 px in a 2D or mixed world is a pixel character: use `/game-art:pixel-character`, not this skill. In a mixed world a standing humanoid is a pixel character with the idle movement. Other creatures are models in a mixed world and draw-2d sprites in a 2D world (birds, slimes). A figure under 32 px is a sprite drawn frame-by-frame in both worlds: animate it frame by frame, one `FRAME` block per frame; a clip has several frame blocks. Backgrounds are painted images.
 
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"

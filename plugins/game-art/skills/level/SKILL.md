@@ -7,6 +7,10 @@ description: Plan a walkable 3D level or place as map data, check its routes, pr
 
 Order: world; layouts; map data; check; preview; yes; models; finished and walk checks; record. The checks are upstream's `hd2d-world-builder` at a pinned commit, run by `game_art.py level`. Run every command from the project root.
 
+## Step 0: Look first
+
+When `art/levels/<Name>/` exists, never overwrite `world.json`, `routes.json` or the sketches. If the grey row (`LV_<Name>_Grey`) is `approved` and the `approved` folder is there, go to step 8. If the map is there but not approved, go on at the check (step 5). A finished-level task starts at step 8.
+
 ## Step 1: Read the world
 
 Read `ART.md`: its `## World` line must be `3D` or `pixel characters in a 3D world` (in `2D`, say no level is made, and use `/game-art:draw-2d`). Take scale and camera from it. A VR version uses the same route and scale; the preview is not in VR, and the `views` camera is not a headset.

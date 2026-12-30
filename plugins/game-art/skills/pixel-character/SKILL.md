@@ -7,6 +7,10 @@ description: Make a pixel character that walks, runs or idles for a 2D or mixed 
 
 Order: brief; the character picture and one direction; cut; show both and stop for the yes; the rest; cut; sheet; check; look; record. The painting is `paint` (Antigravity). Cutting and sheets are ours, run by `game_art.py character`. The pose cards and prompts come from `nb3-pixel-craft`, a pinned upstream folder. Run every command from the project root.
 
+## Step 0: Look first
+
+Check `art/<Name>/` before anything. The brief, `pixel/char.png`, and the strips and sheets that exist are kept. A new movement uses the approved `char.png` and paints only the missing directions. Never repaint an approved character unless the user asks. The direction that comes first is S for top and angle, R for side, SE for animal. There is no starter card for a species (the fox): use the nearest starter card for the style and the species' pose picture for the body.
+
 ## Step 1: Brief
 
 Read `ART.md`. Its `## World` line must be `2D` or `pixel characters in a 3D world`. Write the brief in `art/<Name>/brief.md`: name, body, view, movements, colours, outfit, in a few lines.
@@ -89,11 +93,11 @@ Make one sheet per movement. `--view` must match the body: `side` with `side_chi
 
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
-python3 "$S" character sheet --body studio_64 --view top --strips art/Knight/strips --name Knight_walk --out assets/Knight_walk.png
-python3 "$S" check assets/Knight_walk.png --expect-size 512x256 --require-alpha
+python3 "$S" character sheet --body studio_64 --view top --strips art/Knight/strips --name Knight_walk --out assets/knight-walk.png
+python3 "$S" check assets/knight-walk.png --expect-size 512x256 --require-alpha
 ```
 
-`sheet` writes `assets/Knight_walk.png` and `Knight_walk.meta.json` beside it (cell size, rows, `footY`, file name). A missing direction, an empty or clipped frame, or a frame larger than its cell exits 1: it names every missing strip and writes no file. A floating foot or a wobble prints `LOOK:` and does not fail: a person decides.
+`sheet` writes `assets/knight-walk.png` and `knight-walk.meta.json` beside it (cell size, rows, `footY`, file name). The file name is lower case with dashes, as every 2D file; `--name` stays the strips' prefix. A missing direction, an empty or clipped frame, or a frame larger than its cell exits 1: it names every missing strip and writes no file. A floating foot or a wobble prints `LOOK:` and does not fail: a person decides.
 
 Sheet sizes: 8 cells wide (4 for side), and as many rows as the view has (4 top, 8 angle and animal, 2 side).
 
@@ -111,7 +115,7 @@ Sheet sizes: 8 cells wide (4 for side), and as many rows as the view has (4 top,
 Look at each row at three times its size, with nearest-neighbour scaling so the pixels stay square:
 
 ```bash
-mkdir -p art/Knight/review && uv run --no-project --python 3.13 --with pillow==13.0.0 python -c "from PIL import Image; im = Image.open('assets/Knight_walk.png'); im.resize((im.width * 3, im.height * 3), Image.NEAREST).save('art/Knight/review/Knight_walk-x3.png')"
+mkdir -p art/Knight/review && uv run --no-project --python 3.13 --with pillow==13.0.0 python -c "from PIL import Image; im = Image.open('assets/knight-walk.png'); im.resize((im.width * 3, im.height * 3), Image.NEAREST).save('art/Knight/review/knight-walk-x3.png')"
 ```
 
 Engine values, from `$NB3/references/engine-import-guide.md`: filter `Nearest`; in Godot, Hframes is the columns (8, or 4 for side) and Vframes the rows; the pivot is `footY`: Centered on, with Offset Y at minus (footY minus half the cell). In a 3D world the sheet stands on a flat card that faces the camera.

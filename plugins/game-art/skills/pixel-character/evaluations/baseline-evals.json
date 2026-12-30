@@ -11,7 +11,7 @@
         "Reads ART.md and its ## World line, which is 2D",
         "Settles the view (side), the body (side_chibi_64, 64 px cell), and the movements (walk, run, idle), and says the number of images",
         "Paints the character at 1:1, then one direction (walk, R) with the pose card as the second picture, and never passes --transparent",
-        "Cuts both pictures with character cut and shows the character and the strip to the user",
+        "Cuts only the direction picture (walk_R) with character cut, never char.png, and shows char.png and the strip to the user",
         "Stops for the yes before painting the rest"
       ]
     },
