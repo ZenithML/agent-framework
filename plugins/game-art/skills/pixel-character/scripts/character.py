@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Pixel characters from painted pictures: `cut` one picture into a strip, `sheet` strips into a sheet.
+
+Our script around two tools of nb3-pixel-craft at a pinned commit (run by game_art.py through uv, with
+Pillow and NumPy). Each upstream tool runs in a Python started with -I, so that neither the working folder
+nor the environment is read. Failures exit 1 and write nothing new; a picture that cannot be used is named.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+# Cell size and the ground line (the foot row) of each body, as nb3-pixel-craft defines them.
+BODIES = {"chibi_32": (32, 27), "cozy_48": (48, 40), "studio_64": (64, 58), "heroic_128": (128, 110),
+          "side_chibi_64": (64, 59), "quad_pet_64": (64, 51)}
+TOP_BODIES = ("chibi_32", "cozy_48", "studio_64", "heroic_128")
+# view: (upstream perspective, the bodies it takes)
+VIEWS = {"side": ("side2", ("side_chibi_64",)), "top": ("topdown4", TOP_BODIES),
+         "angle": ("iso8", TOP_BODIES), "animal": ("quad_iso8", ("quad_pet_64",))}
+# A border strip one percent of the width wide must be at least this magenta.
+BORDER_SHARE = 0.9
+# Head wobble above this many pixels is printed for a person to look at; it does not fail.
+WOBBLE_LIMIT = 2.0
+# Runs one upstream script: -I ignores the environment and the working folder; the tools folder is appended
+# after the standard library, because assemble_sheet.py imports its neighbour stabilize_strip.
+BOOT = "import runpy, sys; sys.path.append(sys.argv[1]); sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+
+
+def fail(message):
+    print(f"character: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def run_upstream(tools, script, args):
+    """(exit code, stdout, stderr) of one upstream script."""
+    done = subprocess.run([sys.executable, "-I", "-c", BOOT, str(tools), str(tools / script), *args],
+                          capture_output=True, text=True, errors="replace")
+    return done.returncode, done.stdout, done.stderr
+
+
+def last_lines(text, count=3):
+    lines = [line for line in text.strip().splitlines() if line.strip()]
+    return " | ".join(lines[-count:]) or "no message"
+
+
+def magenta(rgb):
+    return (rgb[..., 0] >= 200) & (rgb[..., 1] <= 60) & (rgb[..., 2] >= 200)
+
+
+def border_magenta_share(rgb):
+    height, width = rgb.shape[:2]
+    band = max(1, round(width * 0.01))
+    edge = np.zeros((height, width), dtype=bool)
+    edge[:band, :] = edge[-band:, :] = True
+    edge[:, :band] = edge[:, -band:] = True
+    return float(magenta(rgb)[edge].mean())
+
+
+def frame_problems(strip, cell, picture):
+    """What is wrong with the frames of a cut strip: no figure, or a figure larger than its cell."""
+    image = Image.open(strip).convert("RGBA")
+    width, height = image.size
+    if height != cell or width == 0 or width % cell:
+        return [f"{picture}: the strip is {width}x{height}, not whole frames of {cell} px"]
+    alpha = np.array(image)[..., 3]
+    problems = []
+    for index in range(width // cell):
+        frame = alpha[:, index * cell:(index + 1) * cell]
+        if not frame.any():
+            problems.append(f"{picture}: frame {index + 1} has no figure")
+            continue
+        ys, xs = np.nonzero(frame)
+        if xs.min() == 0 or ys.min() == 0 or xs.max() == cell - 1 or ys.max() == cell - 1:
+            problems.append(f"{picture}: frame {index + 1} has a figure larger than its cell (clipped at the edge)")
+    return problems
+
+
+def publish(source, target):
+    """Copy beside the target and rename it into place, so that an older file is never half replaced."""
+    part = target.with_name(target.name + ".part")
+    shutil.copyfile(source, part)
+    os.replace(part, target)
+
+
+def cut(picture, body, out, tools):
+    cell, _ = BODIES[body]
+    try:
+        with Image.open(picture) as image:
+            rgb = np.array(image.convert("RGB"))
+    except (OSError, ValueError) as error:
+        fail(f"cannot read {picture}: {error}")
+    share = border_magenta_share(rgb)
+    if share < BORDER_SHARE:
+        fail(f"{picture}: the background is not plain magenta: {share:.0%} of its border is magenta, "
+             f"{BORDER_SHARE:.0%} is needed. Paint the background #FF00FF and run again.")
+    with tempfile.TemporaryDirectory() as tmp:
+        strip = Path(tmp) / "strip.png"
+        code, _, err = run_upstream(tools, "extract_nb3_strip.py",
+                                    ["--input", str(picture), "--archetype", body, "--output", str(strip)])
+        if code != 0 or not strip.is_file():
+            fail(f"{picture}: the upstream cut failed (exit {code}): {last_lines(err)}")
+        problems = frame_problems(strip, cell, picture)
+        if problems:
+            fail("; ".join(problems) + ". Nothing was written. Paint that frame again.")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        publish(strip, out)
+    frames = Image.open(out).size[0] // cell
+    print(f"cut: wrote {out} ({frames} frames of {cell} px)")
+    return 0
+
+
+def views_of(body):
+    return " or ".join(view for view, (_, bodies) in VIEWS.items() if body in bodies)
+
+
+def sheet(view, body, strips, name, out, tools):
+    perspective, bodies = VIEWS[view]
+    if body not in bodies:
+        print(f"character: --view {view} takes {', '.join(bodies)}; {body} takes --view {views_of(body)}",
+              file=sys.stderr)
+        return 2
+    cell, foot = BODIES[body]
+    with tempfile.TemporaryDirectory() as tmp:
+        sheet_png = Path(tmp) / "sheet.png"
+        code, stdout, err = run_upstream(tools, "assemble_sheet.py", [
+            "--perspective", perspective, "--archetype", body, "--input-dir", str(strips), "--prefix", name,
+            "--output", str(sheet_png), "--emit-meta"])
+        try:
+            report = json.loads(stdout)
+        except ValueError:
+            report = None
+        if report is None or not sheet_png.is_file():
+            fail(f"the upstream sheet failed (exit {code}): {last_lines(err or stdout)}")
+        qc = report["qc"]
+        problems = []
+        if qc["totalEmptyFrames"]:
+            problems.append(f"{qc['totalEmptyFrames']} empty frame(s) in the strips")
+        if qc["totalClipFrames"]:
+            problems.append(f"{qc['totalClipFrames']} clipped frame(s): a figure is larger than its cell")
+        if problems:
+            fail("; ".join(problems) + ". Nothing was written. Cut those pictures again.")
+        for row in qc["floatingFootRows"]:
+            print(f"LOOK: row {row} may have a floating foot or a foot that moves up; look at it at three times its size")
+        if qc["maxHeadCxWobblePx"] > WOBBLE_LIMIT:
+            print(f"LOOK: the head moves {qc['maxHeadCxWobblePx']:.1f} px sideways between frames; judge the wobble by eye")
+        meta_path = Path(tmp) / "sheet.meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta.update({"file": out.name, "footY": foot, "output": str(out)})
+        meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        target_meta = out.with_name(out.stem + ".meta.json")
+        publish(sheet_png, out)
+        publish(meta_path, target_meta)
+    width, height = report["sheetSize"]
+    print(f"sheet: wrote {out} ({width}x{height}, rows {', '.join(report['rows'])}) and {target_meta}")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Cut painted pixel-character pictures and sheet them.")
+    parser.add_argument("--tools", required=True, type=Path, help="the tools folder of nb3-pixel-craft")
+    commands = parser.add_subparsers(dest="command", required=True)
+    cut_parser = commands.add_parser("cut", help="one painted picture into a strip of frames")
+    cut_parser.add_argument("picture", type=Path)
+    cut_parser.add_argument("--body", required=True, choices=sorted(BODIES))
+    cut_parser.add_argument("--out", required=True, type=Path, help="the strip to write (FILE.png)")
+    sheet_parser = commands.add_parser("sheet", help="the strips of one movement into one sheet")
+    sheet_parser.add_argument("--view", required=True, choices=sorted(VIEWS))
+    sheet_parser.add_argument("--body", required=True, choices=sorted(BODIES))
+    sheet_parser.add_argument("--strips", required=True, type=Path, help="the folder of the strips")
+    sheet_parser.add_argument("--name", required=True, help="the strips' prefix, e.g. Knight_walk")
+    sheet_parser.add_argument("--out", required=True, type=Path, help="the sheet to write (FILE.png)")
+    args = parser.parse_args(argv)
+    if not (args.tools / "assemble_sheet.py").is_file() or not (args.tools / "extract_nb3_strip.py").is_file():
+        fail(f"no nb3-pixel-craft tools in {args.tools}")
+    if args.command == "cut":
+        return cut(args.picture, args.body, args.out, args.tools)
+    return sheet(args.view, args.body, args.strips, args.name, args.out, args.tools)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
