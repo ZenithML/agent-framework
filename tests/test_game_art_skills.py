@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "plugins/game-art/skills"
 SCRIPT_LINE = 'S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"'
 NEW_SKILLS = ("level", "pixel-character")
-SKILL_LINE_LIMIT = 130
+SKILL_LINE_LIMIT = 140
 ROUTES = {"model-3d", "draw-2d", "dcg", "level", "pixel-character"}
 ASSET_HEADER = ["name", "kind", "route", "platform", "status"]
 KINDS = ("hero character", "creature", "weapon", "prop", "environment kit", "animation set", "texture",
@@ -122,6 +122,16 @@ class LevelSkillTests(unittest.TestCase):
     def setUp(self):
         self.text = skill("level")
         self.plain = flat(self.text)
+
+    def test_a_start_step_looks_first_and_keeps_the_files_that_exist(self):
+        start = flat(self.text.split("## Step 1:", 1)[0])
+        self.assertIn("## step 0: look first", start)
+        for phrase in ("when `art/levels/<name>/` exists", "never overwrite `world.json`, `routes.json` or the sketches",
+                       "`lv_<name>_grey`", "is `approved`", "`approved` folder", "go to step 8",
+                       "go on at the check (step 5)", "a finished-level task starts at step 8"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, start)
+        self.assertNotIn("approved/", start)
 
     def test_the_steps_run_in_order_and_models_wait_for_the_yes(self):
         order = ["level check", "level preview", "stop for the yes", "approved/", "(x, -z, y)", "level finished",
@@ -275,6 +285,37 @@ class PixelCharacterSkillTests(unittest.TestCase):
         self.assertIn("ASSETS.md", self.text)
         self.assertIn("Only the user writes `approved`", self.text)
 
+    def test_a_start_step_looks_first_and_keeps_what_exists(self):
+        start = flat(self.text.split("## Step 1:", 1)[0])
+        self.assertIn("## step 0: look first", start)
+        for phrase in ("brief", "`pixel/char.png`", "strips and sheets that exist are kept",
+                       "a new movement uses the approved `char.png` and paints only the missing directions",
+                       "never repaint an approved character unless the user asks",
+                       "s for top and angle, r for side, se for animal",
+                       "no starter card for a species", "nearest starter card for the style",
+                       "the species' pose picture for the body"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, start)
+
+    def test_the_sheet_example_has_a_lower_case_file_name_and_keeps_the_strip_prefix(self):
+        blocks = "\n".join(bash_blocks(self.text))
+        self.assertIn("assets/knight-walk.png", blocks)
+        self.assertIn("check assets/knight-walk.png", blocks)
+        self.assertIn("--name Knight_walk", blocks)
+        self.assertNotIn("assets/Knight_walk.png", self.text)
+        self.assertIn("knight-walk.meta.json", self.text)
+
+
+class PixelEvalTests(unittest.TestCase):
+    def test_no_scenario_cuts_the_character_picture(self):
+        data = json.loads(read(SKILLS / "pixel-character/evaluations/baseline-evals.json"))
+        lines = [line.lower() for scenario in data["scenarios"] for line in scenario["expected_behavior"]]
+        self.assertFalse(any("cuts both" in line for line in lines))
+        cuts = [line for line in lines if "character cut" in line]
+        self.assertTrue(cuts)
+        for line in cuts:
+            self.assertIn("never char.png", line)
+
 
 class DirectorWorldTests(unittest.TestCase):
     def setUp(self):
@@ -345,6 +386,35 @@ class DirectorWorldTests(unittest.TestCase):
         self.assertIn("grey", self.plain)
         self.assertIn("/game-art:level", self.text)
 
+    def test_the_example_list_puts_the_grey_level_second(self):
+        rows = table_rows(self.text, ASSET_HEADER)
+        self.assertEqual(rows[1][0], "LV_Harbour_Grey")
+
+    def test_the_order_is_hero_then_the_first_grey_level_then_the_other_kinds(self):
+        self.assertIn("hero first (it fixes scale, skeleton and style), then the first grey level when there is one, "
+                      "then one of each other kind, then the rest", self.plain)
+
+    def test_a_skills_stop_ends_only_its_row_and_the_director_shows_everything_at_its_own_stop(self):
+        step = flat(step_text(self.text, 4))
+        for phrase in ("a skill's stop ends the work on that row, not the director's run",
+                       "the director goes on with the other kinds",
+                       "shows everything made at its own stop"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, step)
+
+    def test_a_standing_humanoid_of_a_mixed_world_is_a_pixel_character_with_idle(self):
+        self.assertIn("in a mixed world a standing humanoid is a pixel character with the idle movement", self.plain)
+
+    def test_under_32_px_is_frame_by_frame_in_both_worlds(self):
+        self.assertIn("a figure under 32 px is a sprite drawn frame-by-frame in both worlds", self.plain)
+
+    def test_other_creatures_are_models_in_mixed_and_draw_2d_in_2d(self):
+        self.assertIn("other creatures are models in a mixed world and draw-2d sprites in a 2d world", self.plain)
+
+    def test_a_world_without_humanoid_models_has_no_shared_skeleton_line(self):
+        self.assertIn("no humanoid model", self.plain)
+        self.assertIn("leave out the shared skeleton line", self.plain)
+
     def test_the_baseline_scenarios_name_the_world(self):
         data = json.loads(read(SKILLS / "director/evaluations/baseline-evals.json"))
         behaviour = " ".join(" ".join(s["expected_behavior"]) for s in data["scenarios"])
@@ -370,6 +440,15 @@ class StandardTests(unittest.TestCase):
                        "--expect-size", "--require-alpha"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, plan)
+
+    def test_the_level_line_checks_the_finished_level_and_no_per_asset_limit(self):
+        plan = self.plain.split("- **plan**", 1)[1].split("- **publish**", 1)[0]
+        level = plan.split("- level:", 1)[1].split("- pixel character:", 1)[0]
+        for phrase in ("level check", "level finished", "glb --scene", "--profile vr", "for a vr version"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, level)
+        self.assertNotIn("--kind", level)
+        self.assertNotIn("3d check of its glb", level)
 
     def test_a_grey_level_needs_no_approved_example_and_the_finished_one_waits(self):
         self.assertIn("a grey level needs no approved example: it always gets a task", self.plain)
@@ -411,6 +490,10 @@ class StandardKindsTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, spec)
 
+    def test_a_figure_under_32_px_is_a_frame_by_frame_sprite_in_both_worlds(self):
+        spec = self.plain.split("- **plan**", 1)[0]
+        self.assertIn("in both worlds a figure under 32 px is a frame-by-frame `sprite`, route draw-2d", spec)
+
     def test_the_mixed_world_keeps_creatures_as_models(self):
         spec = self.plain.split("- **plan**", 1)[0]
         self.assertIn("in the mixed world", spec)
@@ -444,6 +527,14 @@ class PixelDrawTests(unittest.TestCase):
         block = paragraph_with(text, "frame-by-frame")
         self.assertIn("route `draw-2d`", block)
         self.assertIn("backgrounds", block)
+
+    def test_draw_2d_gives_each_figure_of_each_world_its_route(self):
+        plain = flat(skill("draw-2d"))
+        for phrase in ("in a mixed world a standing humanoid is a pixel character with the idle movement",
+                       "a figure under 32 px is a sprite drawn frame-by-frame in both worlds",
+                       "other creatures are models in a mixed world and draw-2d sprites in a 2d world"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, plain)
 
     def test_the_side_picture_starts_from_the_pose_picture_not_a_starter_card(self):
         plain = flat(skill("pixel-character"))

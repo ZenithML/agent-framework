@@ -842,11 +842,13 @@ class LevelTests(ScriptCase):
         self.assertIn("missing.blend", run.stderr)
         self.assertEqual(self.calls(), [])
 
-    def test_walk_checks_its_files_before_it_looks_for_blender(self):
+    @unittest.skipIf(os.path.exists(MAC_BLENDER), "a real Blender is installed")
+    def test_walk_with_a_missing_scene_and_no_blender_names_both_and_starts_nothing(self):
         run = self.run_game_art("level", "walk", "missing.blend", "world.json", "routes.json")
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertIn("missing.blend", run.stderr)
-        self.assertNotIn("Blender", run.stderr)
+        self.assertIn("Blender 5.2", run.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_walk_without_its_routes_file_names_it_and_starts_nothing(self):
         self.fake("blender")
