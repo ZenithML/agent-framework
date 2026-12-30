@@ -1,9 +1,14 @@
 ---
 name: game-art-init
-description: Give a project the sensor — capture endpoint, named observation set, determinism, budgets — before any perceptual work starts. Does not trigger on a project that already has the sensor scaffolded — use frames or tune instead.
+description: Give a project the sensor — capture endpoint, named observation set, determinism, budgets — before any perceptual work starts. Also connects the art skills to the repository's pipeline, so features plan and check their own art (--connect). On a project that already has the sensor, steps 1 to 7 are skipped. Does not trigger there for observing or changing values — use frames or tune instead.
 ---
 
-**Usage:** `/game-art:game-art-init`
+**Usage:** `/game-art:game-art-init` or `/game-art:game-art-init --connect`
+
+- No flag: steps 1 to 7, then offer step 8.
+- `--connect`: step 8 alone.
+
+A project that already has the sensor skips steps 1 to 7.
 
 Scaffold the verification apparatus for a project whose output is judged by
 looking. **This is the first task in any perceptual plan, not a follow-up.**
@@ -92,8 +97,66 @@ exit, and put it back.
 - Read every image. Confirm each contains what its `intent` claims.
 - Confirm none of the capture code reaches the production build.
 
-Do not report this skill complete until the two-run comparison passes. A sensor
+For steps 1 to 7: do not report them complete until the two-run comparison passes. A sensor
 that lies is worse than no sensor: it produces confident wrong answers.
+
+---
+
+## Step 8: Connect the pipeline (optional)
+
+This step writes one standard, `game-art.md`. A pipeline that follows the `## Stage rules`
+of the repository's standards then plans and checks art with each feature. Its text:
+
+   ```markdown
+   # Game art
+
+   The look of the world is in `ART.md`, the screens in `DESIGN.md` when there is one, and every asset is a row in
+   `docs/art/assets.md`.
+
+   ## Stage rules
+
+   - **Spec**: add a section `Art` that lists each asset the feature needs with its kind and route, or says "no new
+     art". A humanoid is a character, any other living thing a creature. When `ART.md` is missing, or a kind has no
+     `approved` row in the asset list, say that the user must first approve one example of it, made with
+     `${CLAUDE_PLUGIN_ROOT}/skills/director/SKILL.md`.
+   - **Plan**: add one task per asset of an approved kind. An asset of a kind with no approved example gets no task, only a row
+     `blocked: needs an approved first example`. The task names the asset, the skill file to read in full and follow,
+     its row in the asset list (the task adds it), and the check command that must exit 0:
+     - 3D: `${CLAUDE_PLUGIN_ROOT}/skills/model-3d/SKILL.md`;
+       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py glb <file> --profile pc --kind <kind>`,
+       and the same with `--profile vr` for the VR file.
+       `--kind` is `character` for characters and creatures, `prop` for the rest.
+       For animations the task lists the clips that the report must name.
+     - Images, icons and UI: `${CLAUDE_PLUGIN_ROOT}/skills/draw-2d/SKILL.md`;
+       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py check <file>` for a PNG.
+       An SVG has no check command: open it in a browser and look at it.
+     - Simple shapes and sound made in code (route `dcg`): `${CLAUDE_PLUGIN_ROOT}/skills/dcg/SKILL.md`.
+       A GLB takes the 3D check. A sound has no check command: the user listens to it.
+
+     An art task has no unit test: its check fails before the file exists and passes after. It leaves pictures of the
+     asset, and its row says `checked`.
+     Only the user writes `approved`. Code tasks use a placeholder, so they do not wait for art.
+   - **Publish**: every asset of the feature is `checked` or `approved` in the asset list, or `blocked` with the
+     reason. The pull request description shows a picture of each new asset and names the blocked ones.
+   ```
+
+Fill in the paths, relative to the repository. Paths outside the repository (a plugin
+install) differ per machine and version, so do not write them. Write the skill's name
+(`director`, `draw-2d`, `model-3d`, `dcg`) and `game_art.py` instead, and add this line
+under `## Stage rules`: "In the folder of the game-art plugin, a skill is
+`skills/<name>/SKILL.md` and the script `skills/director/scripts/game_art.py`. The task
+gives their full path on this machine."
+
+1. Find the repository's standards folder (default `docs/standards/`, created when there
+   is none). A folder of an installed tool is not it.
+2. The file is there: if identical to that text, say it is up to date and stop. Otherwise
+   show a diff. Change nothing without a yes, and keep the user's edits.
+3. It is not: show the name and full text, and ask whether features here go through a
+   pipeline that follows these Stage rules. Write it only after a yes. After a no, write
+   nothing: every art skill works as before.
+
+After writing, add the file to a docs index that lists standards, and say how to undo:
+Deleting the file disconnects the art skills.
 
 ---
 

@@ -144,7 +144,7 @@ code-driven rigged 3D models and procedural audio.
 | `/game-art:director` | Turn a game idea into an art direction file and an asset list, make one finished asset of each kind first, then the rest; PC and VR |
 | `/game-art:model-3d` | Build a rigged, textured GLB in Blender with pinned upstream skills, with LODs, a VR version and a triangle budget check |
 | `/game-art:draw-2d` | Sprites, icons, textures, concept images and UI art as SVG, a pixel grid or a painted image, checked before use |
-| `/game-art:game-art-init` | Build the apparatus: determinism, capture, the named set, budgets. Run once, **before** any perceptual work |
+| `/game-art:game-art-init` | Build the apparatus: determinism, capture, the named set, budgets. Run once, **before** any perceptual work. `--connect` connects the art skills to the repository's pipeline |
 | `/game-art:frames` | Re-shoot the set, read every image, report against the look contract |
 | `/game-art:tune` | Change one theme value against the set: baseline, vary, compare, keep the winner with the frames as evidence |
 | `/game-art:trap` | Record a bug that threw nothing, keyed by its symptom, in the same change that fixes it |
@@ -154,6 +154,11 @@ It also carries the **harness / engine / theme** layering rule and its three fal
 boundary tests (swap, transplant, and a grep for colour literals in the engine), plus code-driven 3D asset generation rules. See
 [`plugins/game-art/standards/agent-graphics.md`](../plugins/game-art/standards/agent-graphics.md) and
 [`plugins/game-art/standards/digital-content-generation.md`](../plugins/game-art/standards/digital-content-generation.md).
+
+**Connecting to a pipeline.** `/game-art:game-art-init --connect` shows a standard,
+`game-art.md`, and writes it into the repository's standards folder after a yes. A pipeline that
+follows `## Stage rules` then lists the art a feature needs, plans one task per asset with its check,
+and shows pictures in the pull request. Delete the file to disconnect.
 
 **What the three art skills need.** macOS or Linux and Python 3.9 or newer. `uv` runs the pinned
 2D tools; `git` fetches the Blender skill sets; characters and creatures need Blender 5.2 or

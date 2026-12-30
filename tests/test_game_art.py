@@ -77,7 +77,7 @@ class MarketplaceTests(unittest.TestCase):
     def test_game_art_manifest_agrees_with_its_listing(self):
         manifest = json.loads((GAME_ART / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "game-art")
-        self.assertEqual(manifest["version"], "0.4.0")
+        self.assertEqual(manifest["version"], "0.5.0")
         self.assertEqual(self.entries["game-art"]["version"], manifest["version"])
 
     def test_sdd_is_0_36_0_everywhere(self):
@@ -1626,6 +1626,83 @@ class WithoutBlenderTests(unittest.TestCase):
         self.assertIn("go on with the next kind", plain)
 
 
+def connect_step(text):
+    return text.split("\n## Step 8: Connect the pipeline (optional)\n")[1].split("\n## ")[0]
+
+
+def standard_block(text):
+    """The one markdown block of step 8, without the indent of its fence."""
+    blocks = re.findall(r"(?ms)^([ \t]*)```markdown\n(.*?)^\1```[ \t]*$", connect_step(text))
+    assert len(blocks) == 1, f"{len(blocks)} markdown blocks in step 8"
+    indent, body = blocks[0]
+    return "\n".join(line[len(indent):] for line in body.splitlines())
+
+
+class ConnectionTests(unittest.TestCase):
+    def setUp(self):
+        self.text = skill_text("game-art-init")
+
+    def test_the_step_holds_a_standard_with_three_stage_rules(self):
+        standard = standard_block(self.text)
+        self.assertRegex(standard, r"(?m)^# Game art$")
+        rules = standard.split("\n## Stage rules\n")[1]
+        self.assertEqual(re.findall(r"(?m)^- \*\*(\w+)\*\*:", rules), ["Spec", "Plan", "Publish"])
+        for phrase in ("no new art", "one task per asset", "placeholder", "picture"):
+            self.assertIn(phrase, " ".join(rules.split()))
+
+    def test_it_writes_only_after_a_yes_and_changes_only_after_a_yes(self):
+        step = " ".join(connect_step(self.text).split())
+        for phrase in ("`docs/standards/`", "`game-art.md`", "`## Stage rules`", "full text",
+                       "Write it only after a yes", "show a diff", "Change nothing without a yes",
+                       "docs index", "Deleting the file disconnects"):
+            self.assertIn(phrase, step)
+
+    def test_an_identical_file_is_up_to_date_and_nothing_is_asked(self):
+        step = " ".join(connect_step(self.text).split())
+        self.assertRegex(step, r"(?i)identical[^.]*up to date[^.]*stop")
+        self.assertLess(step.index("up to date"), step.index("Write it only after a yes"))
+
+    def test_the_kind_of_the_check_is_given_for_creatures(self):
+        standard = " ".join(standard_block(self.text).split())
+        self.assertIn("any other living thing a creature", standard)
+        self.assertIn("--kind <kind>", standard)
+        self.assertIn("`--kind` is `character` for characters and creatures, `prop` for the rest.", standard)
+
+    def test_a_kind_without_an_approved_example_gets_a_blocked_row_and_no_task(self):
+        standard = " ".join(standard_block(self.text).split())
+        self.assertIn("gets no task, only a row `blocked: needs an approved first example`", standard)
+
+    def test_an_animation_task_lists_its_clips(self):
+        standard = " ".join(standard_block(self.text).split())
+        self.assertIn("For animations the task lists the clips that the report must name.", standard)
+
+    def test_every_route_of_the_asset_list_has_a_skill_file(self):
+        standard = standard_block(self.text)
+        for route in ("model-3d", "draw-2d", "dcg"):
+            self.assertIn("${CLAUDE_PLUGIN_ROOT}/skills/%s/SKILL.md" % route, standard)
+
+    def test_a_plugin_install_says_where_the_files_are_in_the_plugin(self):
+        step = " ".join(connect_step(self.text).split())
+        self.assertIn("`skills/<name>/SKILL.md`", step)
+        self.assertIn("`skills/director/scripts/game_art.py`", step)
+
+    def test_it_names_no_pipeline(self):
+        self.assertNotRegex(self.text, r"(?i)sdd")
+
+    def test_a_plugin_install_does_not_write_a_path_outside_the_repository(self):
+        step = " ".join(connect_step(self.text).split())
+        self.assertIn("outside the repository", step)
+        self.assertIn("full path", step)
+
+    def test_the_flag_and_the_description_cover_the_step_alone(self):
+        self.assertIn("/game-art:game-art-init --connect", self.text)
+        description = re.search(r"(?m)^description: (.*)$", self.text).group(1)
+        self.assertIn("pipeline", description)
+        self.assertIn("--connect", description)
+        self.assertNotIn("Does not trigger on a project that already has the sensor", description)
+        self.assertIn("steps 1 to 7", " ".join(self.text.split()).lower())
+
+
 class FlatInstallTests(unittest.TestCase):
     def test_the_installed_skills_name_a_script_that_is_there(self):
         with tempfile.TemporaryDirectory() as target:
@@ -1644,6 +1721,23 @@ class FlatInstallTests(unittest.TestCase):
             paths = set(re.findall(r"[\w./-]*render_views\.py", model)) - {"render_views.py"}
             self.assertEqual(paths, {".claude/skills/game-art-model-3d/scripts/render_views.py"})
             self.assertTrue((Path(target) / paths.pop()).is_file())
+
+    def test_every_path_in_the_installed_standard_is_there(self):
+        with tempfile.TemporaryDirectory() as target:
+            subprocess.run(["git", "init", "-q", target], check=True)
+            run = subprocess.run(["bash", str(ROOT / "scripts/install-skills.sh"), "--with-game-art", target],
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            text = (Path(target) / ".claude/skills/game-art-init/SKILL.md").read_text(encoding="utf-8")
+            self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", text)
+            paths = {p.rstrip(".") for p in re.findall(r"\.claude/[\w./-]+", standard_block(text))}
+            self.assertEqual(paths, {".claude/skills/game-art-dcg/SKILL.md",
+                                     ".claude/skills/game-art-director/SKILL.md",
+                                     ".claude/skills/game-art-director/scripts/game_art.py",
+                                     ".claude/skills/game-art-draw-2d/SKILL.md",
+                                     ".claude/skills/game-art-model-3d/SKILL.md"})
+            for path in sorted(paths):
+                self.assertTrue((Path(target) / path).is_file(), path)
 
 
 if __name__ == "__main__":
