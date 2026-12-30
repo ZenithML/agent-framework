@@ -53,10 +53,13 @@ width, height = image.size
 frames = 8 if args.archetype == "quad_pet_64" or width / height < 1.5 else 4
 band = max(1, round(width * 0.01))
 inner = image.crop((band, band, width - band, height - band))
-frame_width = inner.width // frames
+columns, rows = (4, 2) if frames == 8 else (frames, 1)
+slot_width, slot_height = inner.width // columns, inner.height // rows
 strip = Image.new("RGBA", (cell * frames, cell), (0, 0, 0, 0))
 for k in range(frames):
-    frame = inner.crop((k * frame_width, 0, (k + 1) * frame_width, inner.height)).resize((cell, cell), Image.NEAREST)
+    row, column = divmod(k, columns)
+    box = (column * slot_width, row * slot_height, (column + 1) * slot_width, (row + 1) * slot_height)
+    frame = inner.crop(box).resize((cell, cell), Image.NEAREST)
     pixels = np.array(frame)
     magenta = (pixels[..., 0] >= 200) & (pixels[..., 1] <= 60) & (pixels[..., 2] >= 200)
     pixels[magenta, 3] = 0
@@ -182,16 +185,19 @@ def draw_picture(path, body, background=(255, 0, 255), skip=(), oversize=None, s
     width, height = size or picture_size(body)
     image = Image.new("RGB", (width, height), background)
     band = max(1, round(width * 0.01))
-    frame_width = (width - 2 * band) // frames
+    # 8-frame pictures are upstream's 2x4 card: four columns, two rows, read row by row.
+    columns, rows = (4, 2) if frames == 8 else (frames, 1)
+    slot_width, slot_height = (width - 2 * band) // columns, (height - 2 * band) // rows
     draw = ImageDraw.Draw(image)
     for k in range(frames):
         if k in skip:
             continue
-        x0 = band + k * frame_width
+        row, column = divmod(k, columns)
+        x0, y0 = band + column * slot_width, band + row * slot_height
         if k == oversize:
-            box = (x0, band, x0 + frame_width - 1, height - band - 1)
+            box = (x0, y0, x0 + slot_width - 1, y0 + slot_height - 1)
         else:
-            box = (x0 + frame_width // 4, 4 * band, x0 + frame_width - frame_width // 4, height - 4 * band)
+            box = (x0 + slot_width // 4, y0 + 3 * band, x0 + slot_width - slot_width // 4, y0 + slot_height - 3 * band)
         draw.rectangle(box, fill=(30, 110, 220))
     image.save(path)
     return path
@@ -533,6 +539,49 @@ class PublishTests(PixelCharacterTests):
             with self.assertRaises(OSError):
                 module.publish(source, target)
         self.assertEqual(target.read_bytes(), b"older result")
+
+
+def draw_card(path, extra=()):
+    """A 4:3 studio_64 card: one figure in each of its eight upstream slots (four columns, two rows), plus `extra`
+    boxes in the figure colour. Slot borders at 1024x768: x 256, 512, 768 and y 384."""
+    image = Image.new("RGB", (1024, 768), (255, 0, 255))
+    draw = ImageDraw.Draw(image)
+    for frame in range(8):
+        row, column = divmod(frame, 4)
+        x0, y0 = column * 256, row * 384
+        draw.rectangle((x0 + 64, y0 + 80, x0 + 192, y0 + 300), fill=(30, 110, 220))
+    for box in extra:
+        draw.rectangle(box, fill=(30, 110, 220))
+    image.save(path)
+    return path
+
+
+class SlotBorderTests(PixelCharacterTests):
+    def test_a_staff_over_a_vertical_border_is_refused_and_both_frames_are_named(self):
+        picture = draw_card(self.tmp / "staff.png", extra=[(252, 120, 260, 330)])
+        out = self.work / "staff.png"
+        run = self.cut(picture, "studio_64", out)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("frame 1 and frame 2", run.stderr)
+        self.assertIn("smaller", run.stderr)
+        self.assertFalse(out.exists())
+
+    def test_a_hat_over_the_row_border_is_refused_and_both_rows_are_named(self):
+        picture = draw_card(self.tmp / "hat.png", extra=[(100, 330, 160, 400)])
+        out = self.work / "hat.png"
+        run = self.cut(picture, "studio_64", out)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("frame 1 and frame 5", run.stderr)
+        self.assertIn("smaller", run.stderr)
+        self.assertFalse(out.exists())
+
+    def test_a_figure_that_comes_close_to_a_border_without_crossing_is_not_refused(self):
+        picture = draw_card(self.tmp / "close.png", extra=[(230, 120, 250, 330)])
+        out = self.work / "close.png"
+        run = self.cut(picture, "studio_64", out)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotIn("crosses", run.stderr)
+        self.assertTrue(out.exists())
 
 
 if __name__ == "__main__":
