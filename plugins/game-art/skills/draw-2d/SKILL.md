@@ -23,6 +23,8 @@ from `ART.md`; all other art follows `ART.md`.
 | Sprite or icon of 8 to 48 px | pixel grid |
 | Concept image, texture, illustration, larger icon set | painted (`paint`) |
 
+A walking humanoid or four-legged animal in a 2D or mixed world is a pixel character: use `/game-art:pixel-character`, not this skill.
+
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
 python3 "$S" doctor

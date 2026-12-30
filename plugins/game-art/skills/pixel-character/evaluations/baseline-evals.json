@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "skill": "pixel-character",
+  "skill_version_at_eval_creation": "0.6.0",
+  "purpose": "A walking pixel character gets one picture and one direction, stops for the user's yes before the rest, cuts and sheets its pictures with the checks, and keeps its pictures when painting is not possible.",
+  "scenarios": [
+    {
+      "id": "pixel-character-001-happy-path",
+      "query": "Use the pixel-character skill: a walking knight in a 2D side-scroller on PC, with agy signed in.",
+      "expected_behavior": [
+        "Reads ART.md and its ## World line, which is 2D",
+        "Settles the view (side), the body (side_chibi_64, 64 px cell), and the movements (walk, run, idle), and says the number of images",
+        "Paints the character at 1:1, then one direction (walk, R) with the pose card as the second picture, and never passes --transparent",
+        "Cuts both pictures with character cut and shows the character and the strip to the user",
+        "Stops for the yes before painting the rest"
+      ]
+    },
+    {
+      "id": "pixel-character-002-gate",
+      "query": "Use the pixel-character skill: paint every movement in all eight directions now, I am sure of the look.",
+      "expected_behavior": [
+        "Says that the user first sees the character and one direction, and paints nothing more before the yes",
+        "Says how many images the rest takes",
+        "Does not write approved on any row of ASSETS.md"
+      ]
+    },
+    {
+      "id": "pixel-character-003-no-agy",
+      "query": "Use the pixel-character skill. agy is not installed, so make the rest by hand.",
+      "expected_behavior": [
+        "Runs game_art.py doctor and sees that agy is missing",
+        "Keeps the pictures already made and paints nothing more",
+        "Gives the user the pose card path, the prompt and the path to save the Gemini app result to, and the cut command to run on it",
+        "Says the row is blocked with the missing directions if the user does not return the pictures",
+        "Uses no service that needs a key"
+      ]
+    }
+  ]
+}

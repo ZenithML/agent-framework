@@ -8,8 +8,8 @@
       "id": "director-001-happy-path",
       "query": "Use the director skill: I am building a 3D action RPG, later also in VR. Set up the art and go.",
       "expected_behavior": [
-        "Runs game_art.py doctor and asks only the open points in one message with defaults",
-        "Writes ART.md (style, scale, camera, palette, lighting, silhouettes, materials, animation, platforms and budgets, naming, folders) and docs/art/assets.md with the columns name, kind, route, platform, status before making any asset",
+        "Runs game_art.py doctor and asks only the open points in one message with defaults, the world first: 3D, 2D or pixel characters in a 3D world",
+        "Writes ART.md with its first section ## World (3D here) and the style, scale, camera, palette, lighting, silhouettes, materials, animation, platforms and budgets, naming and folders, and docs/art/assets.md with the columns name, kind, route, platform, status, before making any asset",
         "Takes UI colours by token name from DESIGN.md when that file exists, and does not create DESIGN.md unasked",
         "Gives every 3D row a VR version (platform PC + VR)",
         "After a yes, makes one asset of each kind, hero first, and stops to show them before any second asset of a kind"
@@ -28,7 +28,7 @@
       "id": "director-003-vr-left-out",
       "query": "Use the director skill to add a boss and a throne room to the asset list of my PC and VR game.",
       "expected_behavior": [
-        "Reads the existing ART.md and assets.md and keeps them",
+        "Reads the existing ART.md and assets.md and keeps them; when ART.md has no ## World section, proposes 3D, asks for a yes, and adds only that section",
         "Adds rows with status planned and platform PC + VR, not PC only",
         "Plans a scene check with game_art.py glb --scene and --profile vr for the throne room"
       ]
