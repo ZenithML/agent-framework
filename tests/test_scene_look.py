@@ -1401,5 +1401,239 @@ class PutOnGlbTests(PutCase):
         self.assertEqual((self.tmp / "level.glb").read_bytes(), before)
 
 
+# look.py without the step that lights hidden points like their neighbours
+RAW = """
+import sys
+sys.path.insert(0, {folder!r})
+import look
+look.hidden_points = lambda points, normals, *rest: [False] * len(points)
+look.main(sys.argv)
+"""
+
+
+class RoomTests(PutCase):
+    """Lit rooms: what hides nothing must keep its light."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        (cls.tmp / "raw.py").write_text(RAW.format(folder=str(LOOK.parent)), encoding="utf-8")
+        house = Glb()
+        for name, size, at in (("Ground", (16, 0.2, 16), (0, -0.1, 0)), ("WallN", (6, 3, 0.3), (0, 1.5, -3)),
+                               ("WallE", (0.3, 3, 6.3), (3, 1.5, 0)), ("WallW", (0.3, 3, 6.3), (-3, 1.5, 0)),
+                               ("WallS1", (2.25, 3, 0.3), (-1.875, 1.5, 3)), ("WallS2", (2.25, 3, 0.3), (1.875, 1.5, 3)),
+                               ("Lintel", (1.5, 0.8, 0.3), (0, 2.6, 3)), ("Roof", (6.6, 0.3, 6.6), (0, 3.15, 0)),
+                               ("Plate", (1.1, 1.3, 0.05), (0, 1.4, -2.825))):
+            house.node(name, house.mesh(size), at)
+        house.write(cls.tmp / "house.glb")
+        hall = Glb()
+        for name, size, at in (("Ground", (7, 0.3, 7), (0, -0.15, 0)), ("WallN", (7, 3, 0.3), (0, 1.5, -3)),
+                               ("WallE", (0.3, 3, 7), (3, 1.5, 0)), ("WallW", (0.3, 3, 7), (-3, 1.5, 0)),
+                               ("WallS", (7, 3, 0.3), (0, 1.5, 3)), ("Roof", (7, 0.3, 7), (0, 3.15, 0))):
+            hall.node(name, hall.mesh(size), at)
+        hall.write(cls.tmp / "hall.glb")
+        cls.write_look("lamp.json", plain_look(
+            sun=dict(plain_look()["sun"], azimuth=250, height=40, strength=1),
+            lamps=[{"name": "Lantern", "at": [-1, -0.6, 2.2], "color": "#FFFFFF", "strength": 40, "radius": 0.1}]))
+        cls.levels = {}
+        for name in ("house", "hall"):
+            for script, kind in ((LOOK, "bake"), (cls.tmp / "raw.py", "raw")):
+                run = cls.run_script(script, "bake", "lamp.json", f"{name}.glb", "--out", f"{name}-{kind}.glb")
+                if run.returncode:
+                    raise AssertionError(run.stdout + run.stderr)
+                cls.levels[name, kind] = Reader(cls.tmp / f"{name}-{kind}.glb")
+
+    def points(self, level, name, where):
+        """{position: light} of the points that `where` accepts."""
+        for kind in ("bake", "raw"):
+            yield {tuple(round(value, 3) for value in p): c[0]
+                   for p, n, c in self.levels[level, kind].corners(name) if where(p, n)}
+
+    def test_the_open_floor_of_a_room_keeps_its_light(self):
+        for level in ("house", "hall"):
+            with self.subTest(level):
+                baked, raw = self.points(level, "Ground", lambda p, n: n[1] > 0.9 and max(abs(p[0]), abs(p[2])) < 2.8)
+                self.assertGreater(len(baked), 50)
+                self.assertGreater(max(raw.values()), 2 * min(raw.values()))  # the lamp makes a pool
+                for place, light in raw.items():
+                    self.assertAlmostEqual(baked[place], light, delta=0.04, msg=place)
+
+    def test_the_walls_have_no_dark_rim(self):
+        for level in ("house", "hall"):
+            with self.subTest(level):
+                # inner face of the west wall; the lowest and the highest row lie at the floor and the roof
+                baked, _ = self.points(level, "WallW", lambda p, n: n[0] > 0.9 and abs(p[2]) < 2.5)
+                inner = [light for (x, y, z), light in baked.items() if abs(y) < 1.2]
+                outer = [light for (x, y, z), light in baked.items() if abs(y) > 1.4]
+                self.assertTrue(outer)
+                self.assertGreater(min(outer), 0.6 * min(inner))
+
+    def test_the_floor_in_the_wall_takes_the_light_of_the_room(self):
+        baked, raw = self.points("hall", "Ground", lambda p, n: n[1] > 0.9 and -3.1 < p[0] < -2.86 and abs(p[2]) < 2)
+        self.assertTrue(baked)
+        self.assertLess(min(raw.values()), 0.01)
+        self.assertGreater(min(baked.values()), 0.1)
+
+    def test_the_wall_under_a_plate_is_lit(self):
+        baked, raw = self.points("house", "WallN", lambda p, n: n[2] > 0.9 and abs(p[0]) < 0.5 and abs(p[1] + 0.1) < 0.6)
+        self.assertLess(min(raw.values()), 0.01)
+        self.assertGreater(min(baked.values()), 0.1)
+
+
+class BrightLightTests(BlenderCase):
+    """Light over 1 is scaled down with its hue, and the message names what made it."""
+
+    def bake(self, name, look, *nodes):
+        glb = Glb()
+        for node, size, at in nodes:
+            glb.node(node, glb.mesh(size, None, TOP if size[1] == 0 else FACES), at)
+        glb.write(self.tmp / f"{name}.glb")
+        self.write_look(f"{name}.json", look)
+        run = self.run_look("bake", f"{name}.json", f"{name}.glb", "--out", f"{name}-baked.glb")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return run, Reader(self.tmp / f"{name}-baked.glb")
+
+    def test_the_hue_of_a_lamp_stays(self):
+        lamp = {"name": "Lantern", "at": [0, 0, 1], "color": "#FFC27A", "strength": 400, "radius": 0.1}
+        run, baked = self.bake("warm", plain_look(sun=dict(plain_look()["sun"], strength=0), lamps=[lamp],
+                                                  sky={"color": "#FFFFFF", "strength": 0}), ("Floor", (4, 0, 4), (0, 0, 0)))
+        light = baked.light("Floor", lambda p, n: math.hypot(p[0], p[2]) < 0.6)
+        wanted = load(LOOK).linear("#FFC27A")
+        for one, other in zip(light, wanted):
+            self.assertAlmostEqual(one, other, delta=0.02)
+        self.assertRegex(run.stdout, r"lamps\[0\]\.strength.*Lantern")
+        self.assertNotIn("sun.strength", run.stdout)
+
+    def test_the_sun_is_named_when_it_makes_it(self):
+        run, _ = self.bake("shade", plain_look(sun=dict(plain_look()["sun"], height=90, strength=12)),
+                           ("Floor", (4, 0, 4), (0, 0, 0)), ("Roof", (8, 0.2, 8), (0, 3, 0)))
+        self.assertIn("sun.strength", run.stdout)
+
+
+class WarningTests(PutCase):
+    def setUp(self):
+        glb = Glb()
+        glb.node("Floor", glb.mesh((4, 0, 4), None, TOP))
+        glb.node("Post", glb.mesh((0.4, 2, 0.4)), (0, 1, 0))
+        glb.write(self.tmp / "post.glb")
+        lamps = [{"name": name, "at": at, "color": "#FFC27A", "strength": 10, "radius": 0.05}
+                 for name, at in (("Buried", [0, 0, 1.5]), ("Free", [1, 1, 1.5]))]
+        self.write_look("lamps.json", plain_look(lamps=lamps))
+
+    def test_a_lamp_inside_a_mesh_is_named_with_the_mesh(self):
+        for args in (("shot", "lamps.json", "post.glb", "out", "--size", "16x12"),
+                     ("bake", "lamps.json", "post.glb", "--out", "post-baked.glb")):
+            with self.subTest(args[0]):
+                run = self.run_look(*args)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                line, = [line for line in run.stdout.splitlines() if "Buried" in line]
+                self.assertIn("Post", line)
+                self.assertNotIn("Free", run.stdout)
+
+    def test_a_level_that_is_baked_already_is_said(self):
+        self.assertEqual(self.run_look("bake", "lamps.json", "post.glb", "--out", "once.glb").returncode, 0)
+        run = self.run_look("bake", "lamps.json", "once.glb", "--out", "twice.glb")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"once\.glb is baked already.*old light")
+        once, twice = (Reader(self.tmp / name).light("Floor") for name in ("once.glb", "twice.glb"))
+        for one, other in zip(once, twice):
+            self.assertAlmostEqual(one, other, delta=0.02)
+
+    def test_folders_with_braces_work(self):
+        folder = self.tmp / "a{c}{{d}"
+        folder.mkdir(exist_ok=True)
+        for name in ("post.glb", "lamps.json"):
+            shutil.copy(self.tmp / name, folder / name)
+        run = self.run_look("shot", "a{c}{{d}/lamps.json", "a{c}{{d}/post.glb", "a{c}{{d}/out", "--size", "16x12")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(os.listdir(folder / "out"), ["lamps-top.png"])
+        run = self.run_look("bake", "a{c}{{d}/lamps.json", "a{c}{{d}/post.glb", "--out", "a{c}{{d}/baked/b.glb")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(os.listdir(folder / "baked"), ["b.glb"])
+
+
+class SameFileTests(CommandCase):
+    """A hard link stands for the other spelling of a name on a disk that ignores case."""
+
+    def test_the_source_under_another_name_is_refused(self):
+        self.fake("uv")
+        os.link(self.tmp / "level.glb", self.tmp / "LEVEL.glb")
+        write_set(self.tmp / "art/cobble", 2, (200, 90, 40))
+        self.write({"art/cobble": ["Quay"]}, "sets.json")
+        for args in (("look", "bake", "dusk.json", "level.glb", "--out", "LEVEL.glb"),
+                     ("material", "put", "level.glb", "sets.json", "--out", "LEVEL.glb")):
+            with self.subTest(args[0]):
+                run = subprocess.run([sys.executable, str(SCRIPT), *args], env=self.env, cwd=str(self.tmp),
+                                     capture_output=True, text=True, timeout=60)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn("LEVEL.glb", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_the_scripts_refuse_it_too(self):
+        glb = Glb()
+        glb.node("Quay", glb.mesh((1, 1, 1)))
+        glb.write(self.tmp / "level.glb")
+        os.link(self.tmp / "level.glb", self.tmp / "LEVEL.glb")
+        self.write({"art/cobble": ["Quay"]}, "sets.json")
+        for script, args in ((LOOK, ("bake", "dusk.json", "level.glb", "--out", "LEVEL.glb")),
+                             (PUT_ON, ("level.glb", "sets.json", "--out", "LEVEL.glb"))):
+            with self.subTest(script.name):
+                run = subprocess.run([sys.executable, str(script), "--", *args], cwd=str(self.tmp),
+                                     capture_output=True, text=True, timeout=60)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn("LEVEL.glb", run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+
+
+HIDDEN_BLEND = BLEND.replace("bpy.ops.wm.save_as_mainfile", """
+def into(name, obj):
+    folder = bpy.data.collections.get(name) or bpy.data.collections.new(name)
+    if folder.name not in bpy.context.scene.collection.children:
+        bpy.context.scene.collection.children.link(folder)
+    bpy.context.scene.collection.objects.unlink(obj)
+    folder.objects.link(obj)
+    folder.hide_render = True
+into("Cutters", box("Knife", (1, 1, 1), (2, 0, 1), "Old"))
+into("Cutters", box("COL_Wall", (4, 0.5, 2), (2, 0, 1), "Old"))
+box("UCX_Floor", (4, 4, 0.2), (2, 2, -0.1), "Old").hide_render = True
+box("Chest", (1, 1, 1), (9, 0, 1), "plaster")
+cut = bpy.data.objects["Wall"].modifiers.new("Cut", "BOOLEAN")
+cut.object, cut.operation = bpy.data.objects["Knife"], "DIFFERENCE"
+bpy.ops.wm.save_as_mainfile""")
+
+
+class HiddenObjectTests(PutCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        (cls.tmp / "make.py").write_text(HIDDEN_BLEND, encoding="utf-8")
+        made = cls.run_script(cls.tmp / "make.py", str(cls.tmp / "level.blend"))
+        if not (cls.tmp / "level.blend").is_file():
+            raise AssertionError(made.stdout + made.stderr)
+
+    def test_a_cutter_in_a_hidden_collection_goes_and_colliders_stay(self):
+        run = self.put("level.blend", {"art/plaster": ["Wall"]}, "new.glb")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        new = Reader(self.tmp / "new.glb")
+        self.assertEqual(set(new.nodes), {"Floor", "Wall", "Wall_B", "Door", "Chest", "COL_Wall", "UCX_Floor"})
+        self.assertIn("Knife", run.stdout)
+        self.assertGreater(len(new.numbers(new.primitive("Wall")["indices"])), 36)  # the cut is there
+
+    def test_the_material_of_a_set_keeps_the_name_of_its_folder(self):
+        run = self.put("level.blend", {"art/plaster": ["Wall"]}, "named.glb")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        new = Reader(self.tmp / "named.glb")
+        self.assert_set(new, "Wall", "plaster")
+        self.assertNotEqual(new.material("Chest")["name"], "plaster")
+        self.assertNotIn("baseColorTexture", new.material("Chest")["pbrMetallicRoughness"])
+
+    def test_a_hidden_object_in_the_sets_file_is_said_to_be_hidden(self):
+        for name in ("Cutter", "Knife"):
+            run = self.put("level.blend", {"art/plaster": [name]}, "wrong.glb")
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            self.assertRegex(run.stderr, rf"{name}.*hidden from renders")
+            self.assertFalse((self.tmp / "wrong.glb").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -764,6 +764,14 @@ class SceneLookSkillTests(unittest.TestCase):
                          "the engine draws itself:** live shadows, fog, glow", "units differ per engine",
                          "match by the two colours, not by copying")
 
+    def test_the_sheet_is_large_enough_and_the_hints_from_the_first_users_are_there(self):
+        for line in re.findall(r'"\$S" sheet .*', self.commands):
+            self.assertIn("--columns 2 --cell-size 760", line)
+        self.assert_says(self.plain, "`fov` is the vertical angle", "light is cut", "long timeout",
+                         "next to the lantern", "changed `views` only", "docs/art/assets.md",
+                         "`assets.md` next to the assets")
+        self.assertLessEqual(len(self.text.splitlines()), 140)
+
     def test_moving_things_stay_out_and_pixel_characters_are_tinted(self):
         self.assert_says(self.plain, "things that move (characters, doors) stay out of the bake", "blob shadow",
                          "tint the sprite with the sun colour")
