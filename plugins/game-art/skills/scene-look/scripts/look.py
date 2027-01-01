@@ -440,6 +440,25 @@ def shot(args, look):
 
 # --- bake
 
+def too_many(detail):
+    fail(f"the level would have more than {MOST_TRIANGLES:,} triangles at --detail {detail:g}. Give a larger --detail, "
+         "or bake the level in parts.")
+
+
+def least_triangles(obj, detail):
+    """How many triangles an object has at least when no edge is longer than `detail`."""
+    import numpy
+
+    mesh, place = obj.data, numpy.array(obj.matrix_world)[:3, :3]
+    mesh.calc_loop_triangles()
+    points, corners = numpy.empty(len(mesh.vertices) * 3, "f"), numpy.empty(len(mesh.loop_triangles) * 3, "i")
+    mesh.vertices.foreach_get("co", points)
+    mesh.loop_triangles.foreach_get("vertices", corners)
+    a, b, c = (points.reshape(-1, 3) @ place.T)[corners.reshape(-1, 3)].transpose(1, 0, 2)
+    area = numpy.linalg.norm(numpy.cross(b - a, c - a), axis=1).sum() / 2
+    return area / (math.sqrt(3) / 4 * detail * detail)
+
+
 def split_edges(obj, detail, room):
     """Turn a mesh into triangles without an edge longer than `detail` metres in the world.
 
@@ -466,7 +485,7 @@ def split_edges(obj, detail, room):
         bmesh.ops.subdivide_edges(work, edges=long, cuts=1, use_grid_fill=True)
         bmesh.ops.triangulate(work, faces=[face for face in work.faces if len(face.verts) > 3])
         if len(work.faces) > room:
-            fail(f"more than {MOST_TRIANGLES:,} triangles at --detail {detail:g} (at {obj.name}). Give a larger --detail.")
+            too_many(detail)
     work.to_mesh(mesh)
     work.free()
     normals = numpy.empty(len(mesh.loops) * 3, "f")
@@ -502,17 +521,43 @@ def stand_in(material):
     return copy
 
 
+def has_picture(socket):
+    """Whether a picture is behind an input."""
+    return any(link.from_node.type == "TEX_IMAGE" or any(map(has_picture, link.from_node.inputs))
+               for link in socket.links)
+
+
+def plain_colour(socket):
+    """The colour of an input without a picture. The importer multiplies it with the corner colours in a node."""
+    while socket.links:
+        socket = next((entry for entry in socket.links[0].from_node.inputs if entry.type == "RGBA" and not entry.links),
+                      None)
+        if socket is None:
+            return 1.0, 1.0, 1.0
+    return tuple(socket.default_value[:3])
+
+
+def brightness(colour):
+    return 0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]
+
+
 def strip_material(material):
-    """Leave only colour and alpha. Returns (whether it glows, whether a glow picture was lost)."""
+    """Leave only colour and alpha. Returns (whether the glow is the colour now, the faint glow to add to the baked
+    light or None, whether a glow picture was lost)."""
     shader = principled(material)
     nodes, links = material.node_tree.nodes, material.node_tree.links
     plain = nodes.new("ShaderNodeBsdfPrincipled")
     plain.inputs["Metallic"].default_value, plain.inputs["Roughness"].default_value = 0, 1
     copy_input(material, shader.inputs["Alpha"], plain.inputs["Alpha"])
     emission, strength = shader.inputs["Emission Color"], shader.inputs["Emission Strength"].default_value
-    picture = bool(emission.links) and strength > 0
-    glow = [min(value * strength, 1) for value in emission.default_value[:3]]
-    glows = not picture and max(glow) > 0
+    lost = bool(emission.links) and strength > 0
+    glow = [0, 0, 0] if lost else [min(value * strength, 1) for value in emission.default_value[:3]]
+    textured, colour = has_picture(shader.inputs["Base Color"]), plain_colour(shader.inputs["Base Color"])
+    glows, added = False, None
+    if max(glow) > 0:
+        glows = not textured and brightness(glow) >= brightness(colour) - 1e-6
+        # the corner colour is multiplied with the surface colour, so a plain one is divided out
+        added = None if glows else glow if textured else [one / max(other, 1e-3) for one, other in zip(glow, colour)]
     if glows:
         plain.inputs["Base Color"].default_value = (*glow, 1)
     else:
@@ -521,7 +566,7 @@ def strip_material(material):
     nodes.remove(shader)
     for node in [node for node in nodes if node.type == "GROUP"]:  # the importer's node for occlusion
         nodes.remove(node)
-    return glows, picture
+    return glows, added, lost
 
 
 def corner_colours(mesh, attribute):
@@ -670,10 +715,11 @@ def clean_light(obj, light, sky, tree):
     light[:, :3] = values[group]
 
 
-def store_light(obj, glowing, bare, sky, tree):
+def store_light(obj, glowing, faint, bare, sky, tree):
     """Multiply the baked light with the colours that were there, as the only colour attribute, `Color`.
 
-    Glowing materials get plain white, and `bare` ones (unlit before) keep what they had.
+    Glowing materials get plain white, `faint` ones their glow on top, and `bare` ones (unlit before) keep what
+    they had.
     Returns (corners over 1, corners that took light).
     """
     import numpy
@@ -694,6 +740,7 @@ def store_light(obj, glowing, bare, sky, tree):
     light *= before
     takes = ~(glows | was_unlit)
     over = int((light[takes, :3] > 1).any(axis=1).sum())
+    light[:, :3] += numpy.array([faint.get(material, (0, 0, 0)) for material in mesh.materials], "f")[used]
     for attribute in list(mesh.color_attributes):
         mesh.color_attributes.remove(attribute)
     stored = mesh.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
@@ -729,6 +776,8 @@ def bake(args, look, source):
     bpy.context.view_layer.update()
     before = sum(len(obj.data.polygons) for obj in lit)
     after = 0
+    if sum(least_triangles(obj, args.detail) for obj in lit) > MOST_TRIANGLES:
+        too_many(args.detail)
     tree = solid_tree(lit)
     for obj in lit:
         split_edges(obj, args.detail, MOST_TRIANGLES - after)
@@ -750,11 +799,13 @@ def bake(args, look, source):
         bpy.data.objects.remove(light)
 
     bare = {material for material in shared if principled(material) is None}
-    glowing, lost = set(), []
+    glowing, faint, lost = set(), {}, []
     for material in shared - bare:
-        glows, picture = strip_material(material)
+        glows, added, picture = strip_material(material)
         if glows:
             glowing.add(material)
+        if added:
+            faint[material] = added
         if picture:
             lost.append(material.name)
     sky = max(linear(look["sky"]["color"])) * look["sky"]["strength"]
@@ -762,7 +813,7 @@ def bake(args, look, source):
     for obj in lit:
         for index, material in enumerate(originals[obj]):
             obj.data.materials[index] = material
-        cut, counted = store_light(obj, glowing, bare, sky, tree)
+        cut, counted = store_light(obj, glowing, faint, bare, sky, tree)
         over, corners = over + cut, corners + counted
 
     write_checked(args.out, source)
