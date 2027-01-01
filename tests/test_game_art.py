@@ -78,7 +78,7 @@ class MarketplaceTests(unittest.TestCase):
     def test_game_art_manifest_agrees_with_its_listing(self):
         manifest = json.loads((GAME_ART / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "game-art")
-        self.assertEqual(manifest["version"], "0.6.0")
+        self.assertEqual(manifest["version"], "0.7.0")
         self.assertEqual(self.entries["game-art"]["version"], manifest["version"])
 
     def test_sdd_is_0_36_0_everywhere(self):
@@ -101,7 +101,7 @@ class NoOldNameTests(unittest.TestCase):
     def test_game_art_skills_are_invoked_under_game_art(self):
         names = sorted(p.parent.name for p in (GAME_ART / "skills").glob("*/SKILL.md"))
         self.assertEqual(names, ["dcg", "director", "draw-2d", "frames", "game-art-init", "level", "model-3d",
-                                 "pixel-character", "trap", "tune"])
+                                 "pixel-character", "scene-look", "trap", "tune"])
         init = (GAME_ART / "skills/game-art-init/SKILL.md").read_text(encoding="utf-8")
         self.assertRegex(init, r"(?m)^name: game-art-init$")
         self.assertIn("/game-art:frames", (GAME_ART / "skills/frames/SKILL.md").read_text(encoding="utf-8"))
@@ -1669,7 +1669,7 @@ class GameArtDocsTests(unittest.TestCase):
         section = (ROOT / "docs/plugins.md").read_text(encoding="utf-8").split("## game-art:", 1)[1]
         tree = section.split("```", 2)[1]
         skills_line = next(line for line in tree.splitlines() if line.strip().startswith("skills/<name>/SKILL.md"))
-        self.assertIn("\u2014 10 slash commands", skills_line)
+        self.assertIn("\u2014 11 slash commands", skills_line)
         self.assertNotIn(": 10", skills_line)
         for line in tree.splitlines():
             if line.startswith("  "):
@@ -2129,7 +2129,8 @@ class FlatInstallTests(unittest.TestCase):
                                      ".claude/skills/game-art-draw-2d/SKILL.md",
                                      ".claude/skills/game-art-level/SKILL.md",
                                      ".claude/skills/game-art-model-3d/SKILL.md",
-                                     ".claude/skills/game-art-pixel-character/SKILL.md"})
+                                     ".claude/skills/game-art-pixel-character/SKILL.md",
+                                     ".claude/skills/game-art-scene-look/SKILL.md"})
             for path in sorted(paths):
                 self.assertTrue((Path(target) / path).is_file(), path)
 

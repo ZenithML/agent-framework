@@ -1,5 +1,5 @@
-"""The game-art skills for worlds, levels and pixel characters (docs/specs/game-art, Architecture 6 to 10,
-Stories 9 and 13 to 17).
+"""The game-art skills for worlds, levels, pixel characters and looks (docs/specs/game-art, Architecture 6 to 11,
+Stories 9 and 13 to 20).
 
 These read the skill files: they check the behaviour the design names, not the exact sentences. No test
 needs Node.js, Blender, uv, agy or the network. The scripts behind the commands are tested in
@@ -13,9 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "plugins/game-art/skills"
 SCRIPT_LINE = 'S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"'
-NEW_SKILLS = ("level", "pixel-character")
+NEW_SKILLS = ("level", "pixel-character", "scene-look")
 SKILL_LINE_LIMIT = 140
-ROUTES = {"model-3d", "draw-2d", "dcg", "level", "pixel-character"}
+ROUTES = {"model-3d", "draw-2d", "dcg", "level", "pixel-character", "scene-look"}
 ASSET_HEADER = ["name", "kind", "route", "platform", "status"]
 KINDS = ("hero character", "creature", "weapon", "prop", "environment kit", "animation set", "texture",
          "icon", "UI frame")
@@ -485,7 +485,7 @@ class StandardKindsTests(unittest.TestCase):
 
     def test_a_2d_world_sends_no_humanoid_or_animal_to_models_or_levels(self):
         spec = self.plain.split("- **plan**", 1)[0]
-        for phrase in ("in a 2d world nothing goes to", "nothing goes to model-3d or level", "32 to 128 px",
+        for phrase in ("in a 2d world nothing goes to", "nothing goes to model-3d, level or scene-look", "32 to 128 px",
                        "route draw-2d", "sprite", "under 32 px", "bird", "slime"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, spec)
@@ -650,7 +650,7 @@ class LanguageTests(unittest.TestCase):
                     self.assertNotRegex(read(path), "[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]")
 
     def test_the_skills_on_chinese_tools_do_not_copy_their_language(self):
-        for name in NEW_SKILLS:
+        for name in ("level", "pixel-character"):  # scene-look runs no upstream tool
             with self.subTest(skill=name):
                 self.assertRegex(flat(skill(name)), r"never copy (its|their) chinese")
 
@@ -661,6 +661,153 @@ class EvalFileTests(unittest.TestCase):
         behaviour = " ".join(" ".join(s["expected_behavior"]) for s in data["scenarios"])
         for phrase in ("## World", "pixel character", "grey level"):
             self.assertIn(phrase, behaviour)
+
+
+class SceneLookSkillTests(unittest.TestCase):
+    """Stories 18 to 20: material sets, a look to approve, baked light for VR."""
+
+    def setUp(self):
+        self.text = skill("scene-look")
+        self.plain = flat(self.text)
+        self.commands = "\n".join(bash_blocks(self.text))
+
+    def assert_says(self, text, *phrases):
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_a_2d_world_stops_and_the_lighting_section_names_the_default_look(self):
+        self.assert_says(self.plain, "in a `2d` world stop: no look, no material set and no bake", "## lighting",
+                         "`look: art/looks/approved/<name>.json`", "once `lv_<name>_grey` is `approved`")
+
+    def test_the_steps_run_in_order_and_the_bake_waits_for_the_yes(self):
+        order = ["material fetch", "material make", "material check", "put_on.py", "look check", "look shot",
+                 '"$s" sheet', "stop for the yes", "look bake", "glb --scene", "assets.md"]
+        positions = [self.plain.index(phrase) for phrase in order]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_the_commands_are_the_ones_of_the_design(self):
+        self.assertEqual(set(re.findall(r'"\$S" material (\w+)', self.commands)), {"fetch", "make", "check"})
+        self.assertEqual(set(re.findall(r'"\$S" look (\w+)', self.commands)), {"check", "shot", "bake"})
+        options = set()
+        for line in self.commands.splitlines():
+            if re.search(r'"\$S" (material|look) ', line):
+                options.update(re.findall(r" (--[a-z]+)", line))
+        self.assertLessEqual(options, {"--out", "--size", "--metres", "--roughness", "--metal", "--depth", "--name",
+                                       "--author", "--licence", "--profile", "--detail"})
+
+    def test_the_bake_reads_the_approved_copy_and_is_checked_as_a_vr_scene(self):
+        self.assertRegex(self.commands, r"look bake art/looks/approved/\S+\.json assets/LV_Harbour\.glb "
+                                        r"--out assets/LV_Harbour_VR\.glb")
+        self.assertIn("glb --scene assets/LV_Harbour_VR.glb --profile vr", self.commands)
+
+    def test_it_stops_for_the_yes_then_copies_to_approved_and_never_edits_it(self):
+        five = flat(step_text(self.text, 5))
+        self.assert_says(five, "stop here and end the work", "after the user's yes", "art/looks/approved",
+                         "never edit `approved/` by hand")
+        self.assertLess(five.index("end the work"), five.index("art/looks/approved"))
+
+    def test_looks_share_their_views_and_two_colours_are_printed(self):
+        self.assert_says(self.plain, "two or three", "copy the same `views` into each", "two colours per look")
+
+    def test_the_example_look_is_complete_and_within_its_limits(self):
+        look, = json_blocks(self.text)
+        self.assertEqual(set(look), {"version", "name", "sun", "sky", "fog", "lamps", "views"})
+        self.assertEqual(look["version"], 1)
+        fields = {"sun": {"azimuth", "height", "color", "strength", "softness"}, "sky": {"color", "strength"},
+                  "fog": {"color", "start", "density"}}
+        for part, names in fields.items():
+            self.assertEqual(set(look[part]), names)
+        self.assertTrue(0 <= look["sun"]["azimuth"] <= 360 and 0 < look["sun"]["height"] <= 90)
+        self.assertTrue(0 <= look["sun"]["strength"] <= 20 and 0 <= look["sun"]["softness"] <= 20)
+        self.assertTrue(0 <= look["sky"]["strength"] <= 5)
+        for lamp in look["lamps"]:
+            self.assertEqual(set(lamp), {"name", "at", "color", "strength", "radius"})
+            self.assertTrue(len(lamp["at"]) == 3 and 0 <= lamp["strength"] <= 5000 and 0 <= lamp["radius"] <= 2)
+        self.assertTrue(look["views"])
+        for view in look["views"]:
+            self.assertEqual(set(view), {"name", "eye", "look_at", "fov"})
+            self.assertTrue(len(view["eye"]) == len(view["look_at"]) == 3 and 8 <= view["fov"] <= 100)
+        for item in look["lamps"] + look["views"]:
+            self.assertRegex(item["name"], r"\A[A-Za-z0-9_-]+\Z")
+        for part in [look["sun"], look["sky"], look["fog"], *look["lamps"]]:
+            self.assertRegex(part["color"], r"\A#[0-9A-Fa-f]{6}\Z")
+
+    def test_the_blender_block_puts_a_set_on_with_box_uvs_at_its_size_in_metres(self):
+        block, = re.findall(r"(?ms)^```python\n(.*?)^```", self.text)
+        compile(block, "put_on.py", "exec")
+        self.assert_says(block, '"sRGB" if part == "basecolor" else "Non-Color"', '"metres"', "/ metres",
+                         'link(split.outputs["Green"], shader["Roughness"])',
+                         'link(split.outputs["Blue"], shader["Metallic"])', "export_scene.gltf")
+        self.assertIn('blend art/build/put_on.py -- ', self.commands)
+
+    def test_the_engine_notes_give_the_test_square_the_fog_and_what_the_engine_draws(self):
+        self.assert_says(self.plain, "`#e7e7e7`", "roughness 1", "no specular", "nearer than `fog.start`",
+                         "1 - exp(-density x max(0, distance from the camera - start))",
+                         "the engine draws itself:** live shadows, fog, glow", "units differ per engine",
+                         "match by the two colours, not by copying")
+
+    def test_moving_things_stay_out_and_pixel_characters_are_tinted(self):
+        self.assert_says(self.plain, "things that move (characters, doors) stay out of the bake", "blob shadow",
+                         "tint the sprite with the sun colour")
+
+    def test_the_records_name_author_licence_and_the_visible_credit(self):
+        self.assert_says(self.text, "`material set`", "`look`", "LK_Harbour_Dusk", "author and licence",
+                         '"Textures from Poly Haven"', "estimated from the colour")
+
+
+class LookInTheOtherSkillsTests(unittest.TestCase):
+    def test_the_director_plans_both_kinds_after_the_grey_level(self):
+        text = skill("director")
+        rows = table_rows(text, ASSET_HEADER)
+        names = [row[0] for row in rows]
+        for kind in ("material set", "look"):
+            with self.subTest(kind=kind):
+                row, = [row for row in rows if row[1] == kind]
+                self.assertEqual(row[2], "scene-look")
+                self.assertGreater(names.index(row[0]), names.index("LV_Harbour_Grey"))
+        look, = [row for row in rows if row[1] == "look"]
+        self.assertEqual(look[0], "LK_Harbour_Dusk")
+        self.assertEqual(look[4], "blocked: needs a yes on LV_Harbour_Grey")
+        self.assertRegex(art_md_block(text), r"(?ms)^## Lighting\n.*?^Look: .*art/looks/approved/<Name>\.json.*?^## Sil")
+
+    def test_the_director_plans_no_look_in_a_2d_world(self):
+        text = skill("director")
+        planned = {row[0]: row[1:] for row in table_rows(text, ["world", "planned", "left out"])}
+        for world in ("3D", "pixel characters in a 3D world"):
+            self.assertIn("material sets and looks", planned[world][0])
+        self.assertNotIn("look", planned["2D"][0])
+        self.assertIn("material sets and looks", planned["2D"][1])
+        self.assertIn("there is no model, animation set, level, material set, look or vr row", flat(text))
+
+    def test_the_connection_standard_has_both_routes_with_their_checks(self):
+        plain = flat(standard_block(skill("game-art-init")))
+        spec, plan = plain.split("- **plan**", 1)
+        self.assertIn("nothing goes to model-3d, level or scene-look", spec)
+        self.assertIn("route scene-look", spec)
+        for phrase in ("skills/scene-look/skill.md", "material check <folder> [--profile vr]",
+                       "look check <look.json>", "look bake <approved look.json>", "glb --scene <lv_name_vr.glb> --profile vr",
+                       "a look gets a task only when the grey row is `approved`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, plan)
+        self.assertIn("`scene-look`", skill("game-art-init").split("## Step 8", 1)[1].split("under `## Stage rules`")[0])
+
+    def test_the_level_skill_points_to_the_look_before_it_records(self):
+        eight = step_text(skill("level"), 8)
+        self.assertIn("/game-art:scene-look", eight)
+        self.assertIn("LV_Harbour_VR.glb", eight)
+
+    def test_the_standard_credits_the_ideas_and_poly_haven(self):
+        text = read(ROOT / "plugins/game-art/standards/art.md")
+        row, = [line for line in text.splitlines() if line.startswith("| [hd2d-world-builder]")]
+        self.assertIn("`lighting.md`", row)
+        self.assertIn("`materials.md`", row)
+        row, = [line for line in text.splitlines() if line.startswith("| [Poly Haven]")]
+        for phrase in ("material fetch", "https://github.com/Poly-Haven/Public-API/blob/master/ToS.md",
+                       "2027-01-01", '"Textures from Poly Haven"', "CC0"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, row)
+        self.assertIn("`/game-art:scene-look`", text)
 
 
 if __name__ == "__main__":
