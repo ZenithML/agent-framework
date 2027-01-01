@@ -7,7 +7,9 @@ Poly Haven's addresses are constants; a test may pass others as arguments. No ke
 """
 import argparse
 import hashlib
+import http.client
 import json
+import math
 import os
 import re
 import shutil
@@ -36,10 +38,46 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9_]*$")
 SEAM_FACTOR, SEAM_LEVELS = 3, 2  # a seam: the edge difference is over 3 times the inside one, plus 2 levels
 NORMAL_BLUE, NORMAL_LENGTH, NORMAL_SHARE = 160, (0.8, 1.2), 0.95
 INFO_FIELDS = ("version", "name", "metres", "source", "author", "licence", "url", "estimated")
+MAX_METRES = 1000  # a tile or a set larger than this is not a surface
+SET_PICTURE = re.compile(r"^(basecolor|normal|orm)\.(jpg|jpeg|png)$")
+IGNORED_FILES = (".DS_Store",)  # a Finder file does not make a folder hold other things
 
 
 class Failure(Exception):
     """A set that cannot be made, fetched or passed. The message says what is wrong and what to do."""
+
+
+def valid_metres(value):
+    """A size in metres: a real number above 0 and at most MAX_METRES (not a bool, not NaN or infinite)."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+            and 0 < value <= MAX_METRES)
+
+
+def in_unit(value):
+    """A share from 0 to 1, with no NaN or infinity."""
+    return isinstance(value, (int, float)) and math.isfinite(value) and 0 <= value <= 1
+
+
+def refuse_unless_set(target):
+    """An --out folder may be missing, empty, or an older set: material.json and only a set's files. Else Failure.
+
+    Checked before any download or write, so that a folder that is not a set is left exactly as it was.
+    """
+    if not target.exists():
+        return
+    if not target.is_dir():
+        raise Failure(f"{target} is not a folder; choose another --out, nothing was changed")
+    names = sorted(p.name for p in target.iterdir() if p.name not in IGNORED_FILES)
+    if not names:
+        return
+    if "material.json" not in names or not (target / "material.json").is_file():
+        raise Failure(f"{target} holds {', '.join(names)} and no material.json, so it is not a set; choose another "
+                      "--out, nothing was changed")
+    others = [n for n in names if n != "material.json"
+              and not (SET_PICTURE.match(n) and (target / n).is_file())]
+    if others:
+        raise Failure(f"{target} holds {', '.join(others)}, which is not part of a set; choose another --out, "
+                      "nothing was changed")
 
 
 # --- pictures ---------------------------------------------------------------------------------
@@ -150,9 +188,8 @@ def info_problems(folder):
     if not isinstance(info, dict):
         return ["material.json: must be a JSON object"]
     problems = [f"material.json: {field} is missing" for field in INFO_FIELDS if field not in info]
-    metres = info.get("metres")
-    if "metres" in info and (isinstance(metres, bool) or not isinstance(metres, (int, float)) or metres <= 0):
-        problems.append("material.json: metres must be a number above 0")
+    if "metres" in info and not valid_metres(info["metres"]):
+        problems.append("material.json: metres must be a number above 0 and at most 1000")
     return problems
 
 
@@ -215,6 +252,15 @@ def make(color, out, metres, roughness=0.8, metal=0.0, depth=1.0, name=None, aut
     """Make a set from a painted seamless tile: height from its brightness, then normal, occlusion and packing."""
     color = Path(color)
     target = Path(out)
+    if not valid_metres(metres):
+        raise Failure(f"metres must be a number above 0 and at most {MAX_METRES}, not {metres}")
+    if not (in_unit(roughness) and in_unit(metal)):
+        raise Failure("roughness and metal must be numbers from 0 to 1")
+    if not (math.isfinite(depth) and depth > 0):
+        raise Failure("depth must be a number above 0")
+    refuse_unless_set(target)
+    if target.resolve() in color.resolve().parents:
+        raise Failure(f"{color} is inside {target}, which would be replaced; move the tile out of the folder first")
     try:
         rgb = read_rgb(color)
     except (OSError, ValueError) as error:
@@ -283,6 +329,9 @@ def get_json(url, origin, name):
         if error.code == 404:
             raise Failure(f"Poly Haven does not know {name}: check the name on its page address")
         raise Failure(f"Poly Haven answered HTTP {error.code} for {name}; try again later")
+    except (http.client.HTTPException, ValueError) as error:
+        raise Failure(f"Poly Haven's answer for {name} was cut off ({type(error).__name__}: {error}); "
+                      "nothing was changed, run this again")
     except OSError as error:
         raise Failure(f"Poly Haven cannot be reached ({error}); check the network")
     try:
@@ -315,6 +364,9 @@ def download(url, origin, path, label):
                 out.write(chunk)
     except urllib.error.HTTPError as error:
         raise Failure(f"the {label} picture failed to download: HTTP {error.code}")
+    except (http.client.HTTPException, ValueError) as error:
+        raise Failure(f"the {label} picture was cut off ({type(error).__name__}: {error}); "
+                      "nothing was changed, run this again")
     except OSError as error:
         raise Failure(f"the {label} picture failed to download: {error}")
     return digest.hexdigest()
@@ -351,6 +403,7 @@ def fetch(name, out, size="1k", api=None, files=None):
     """Fetch one texture set from Poly Haven into OUT. Nothing changes in OUT unless all of it arrives."""
     if not NAME.match(name):
         raise Failure(f"{name!r} is not a Poly Haven name: use the name from its page address")
+    refuse_unless_set(Path(out))
     api = api or API_ORIGIN
     files = files or DOWNLOAD_ORIGIN
     info = get_json(f"{api}/info/{name}", api, name)
@@ -361,6 +414,8 @@ def fetch(name, out, size="1k", api=None, files=None):
     if not (isinstance(dimensions, list) and len(dimensions) == 2 and all(
             isinstance(value, (int, float)) and value > 0 for value in dimensions)):
         raise Failure(f"Poly Haven gives no size in mm for {name}; make the set from a tile with --metres instead")
+    if not valid_metres(dimensions[0] / 1000):
+        raise Failure(f"Poly Haven's size of {name} is over {MAX_METRES} metres, which is not a surface")
     if not (isinstance(authors, dict) and authors):
         raise Failure(f"Poly Haven gives no author for {name}")
     target = Path(out)
@@ -384,16 +439,23 @@ def fetch(name, out, size="1k", api=None, files=None):
 
 # --- command line -----------------------------------------------------------------------------
 
-def positive(text):
+def metres_arg(text):
     value = float(text)
-    if not value > 0:
+    if not valid_metres(value):
+        raise argparse.ArgumentTypeError(f"{text} must be above 0 and at most {MAX_METRES}")
+    return value
+
+
+def depth_arg(text):
+    value = float(text)
+    if not (math.isfinite(value) and value > 0):
         raise argparse.ArgumentTypeError(f"{text} must be above 0")
     return value
 
 
 def unit(text):
     value = float(text)
-    if not 0 <= value <= 1:
+    if not in_unit(value):
         raise argparse.ArgumentTypeError(f"{text} must be from 0 to 1")
     return value
 
@@ -409,10 +471,10 @@ def build_parser():
     making = verbs.add_parser("make", help="a set from a painted seamless tile")
     making.add_argument("color", metavar="COLOR.png", help="the tile: square, a power of two, no seam")
     making.add_argument("--out", required=True, metavar="DIR", help="the set's folder; replaced only when complete")
-    making.add_argument("--metres", type=positive, required=True, help="the size of one tile in metres")
+    making.add_argument("--metres", type=metres_arg, required=True, help="the size of one tile in metres")
     making.add_argument("--roughness", type=unit, default=0.8, help="0 to 1 (default 0.8)")
     making.add_argument("--metal", type=unit, default=0.0, help="0 to 1 (default 0)")
-    making.add_argument("--depth", type=positive, default=1.0, help="how strong the bumps are (default 1.0)")
+    making.add_argument("--depth", type=depth_arg, default=1.0, help="how strong the bumps are (default 1.0)")
     making.add_argument("--name", help="the set's name (default: the folder's name)")
     making.add_argument("--author", default="own", help="default: own")
     making.add_argument("--licence", default="not stated", help="default: not stated")
