@@ -12,7 +12,7 @@ Order: world; material sets; put on; looks; check; pictures; yes; finished level
 Keep the sets in `art/materials/` and the looks in `art/looks/`. What to do depends on the level:
 
 - **Grey level:** steps 2 to 5, with the pictures made from `Harbour_surfaced.glb`, the grey level with its sets on, never from the bare `blockout.glb`. When it has looks but no approved one, go to the check in step 4. After the yes, stop: the bake waits for the finished level.
-- **Finished level:** do steps 2 and 3 again on the `.blend`, also when its look is already approved, because the sets on the grey level are not on the new models. Then, with an approved look, go to step 6; without one, go on with step 4.
+- **Finished level:** do steps 2 and 3 again on the `.blend`, also when its look is already approved, because the sets on the grey level are not on the new models. Only then, with an approved look, continue at step 6; without one, at step 4.
 
 Read `ART.md`. In a `2D` world stop: no look, no material set and no bake, because its light is painted into the pictures (`/game-art:draw-2d`). Every look fits `## Lighting`, whose line `Look: art/looks/approved/<Name>.json` names the default look for a level without one of its own. A look may be tried on the grey level once `LV_<Name>_Grey` is `approved`; before that, go back to `/game-art:level`. Run `game_art.py doctor` as in step 2: `material` needs `uv`; putting sets on, pictures of a look and the bake also need Blender, or `uv` for the `bpy` package; checking a look needs only Python.
 
