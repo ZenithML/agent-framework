@@ -26,8 +26,10 @@ UNLIT = "KHR_materials_unlit"
 TRIANGLES = (4, 5, 6)  # the glTF primitive modes with a surface
 
 SHOT_SAMPLES = 64
-BAKE_PASSES, PASS_SAMPLES = 10, 32  # a bake stops earlier when its light is even enough
-NOISE = 0.05  # the error that 9 of 10 points may have before `smooth`, as a share of their light
+PASS_SAMPLES = 32
+MOST_WORK = 10  # a bake takes at most as long as this many passes over all points
+MOST_PASSES = 64  # over the points that stay noisy the longest
+NOISE = 0.03  # a point is done when its error is this share of its light; `smooth` halves it again
 WHITE = 0.8  # the stand-in that light is baked on, and what bounces it
 CUT_SHARE = 0.02  # more corners over 1 than this are said
 MOST_TRIANGLES = 3_000_000
@@ -785,22 +787,24 @@ class Surface:
         self.used = numpy.minimum(used, len(mesh.materials) - 1)  # the material of each triangle
 
 
-def covering(triangles, points):
-    """Which triangles to bake so that each point is in one: about a third to half of them, and few points twice."""
+def covering(triangles, wanted):
+    """Which triangles to bake so that each wanted point is in one, with few points twice."""
     import numpy
 
-    taken, covered = numpy.zeros(len(triangles), bool), bytearray(points)
+    taken, covered = numpy.zeros(len(triangles), bool), bytearray((~wanted).tobytes())
+    useful = numpy.flatnonzero(wanted[triangles].any(axis=1))
     for new in (3, 2, 1):
-        for index, (a, b, c) in enumerate(triangles.tolist()):
-            if 3 - covered[a] - covered[b] - covered[c] >= new and not taken[index]:
+        for index, (a, b, c) in zip(useful.tolist(), triangles[useful].tolist()):
+            if 3 - covered[a] - covered[b] - covered[c] >= new:
                 taken[index] = covered[a] = covered[b] = covered[c] = True
     return taken
 
 
-def joined_meshes(surfaces, stand_ins):
-    """All surfaces as two meshes with one vertex per point: the triangles to bake, and the rest.
+def joined(surfaces, stand_ins):
+    """(triangles, a function that makes a mesh of some of them) of all surfaces, with one vertex per point.
 
-    Blender sets a bake up again for every object, and it samples every corner of the baked one on its own.
+    Blender sets a bake up again for every object, and it samples every corner of the baked one on its own. So all
+    surfaces are one mesh, and only some triangles of it are baked.
     """
     import bpy
     import numpy
@@ -834,9 +838,8 @@ def joined_meshes(surfaces, stand_ins):
             colours[part] = corner_colours(mesh, before)[order]
         vertex, corner = vertex + len(surface.points), corner + count
 
-    taken, made = covering(vertices.reshape(-1, 3), len(points)), []
-    for name, faces in (("baked", taken), ("rest", ~taken)):
-        mesh, mine = bpy.data.meshes.new(name), numpy.repeat(faces, 3)
+    def make(faces):
+        mesh, mine = bpy.data.meshes.new("part"), numpy.repeat(faces, 3)
         mesh.vertices.add(len(points))
         mesh.vertices.foreach_set("co", points.ravel())
         mesh.loops.add(int(mine.sum()))
@@ -852,50 +855,67 @@ def joined_meshes(surfaces, stand_ins):
             mesh.color_attributes.new("Color", "FLOAT_COLOR", "CORNER").data.foreach_set("color", colours[mine].ravel())
         mesh.update(calc_edges=True)
         mesh.normals_split_custom_set_from_vertices(normals.tolist())
-        made.append(mesh)
-    return made
+        mesh.color_attributes.active_color = mesh.color_attributes.new("Light", "FLOAT_COLOR", "POINT")
+        return mesh
+
+    return vertices.reshape(-1, 3), make
 
 
 def bake_points(surfaces, stand_ins):
-    """(light, error) of every point for each surface. Passes are added up until the light is even."""
+    """(light, error) of every point for each surface. Passes go on over the points whose light is not even yet."""
     import bpy
     import numpy
 
     scene = bpy.context.scene
-    mesh, others = joined_meshes(surfaces, stand_ins)
-    mesh.color_attributes.active_color = mesh.color_attributes.new("Light", "FLOAT_COLOR", "POINT")
-    level, rest = bpy.data.objects.new("baked", mesh), bpy.data.objects.new("rest", others)
-    scene.collection.objects.link(level)
-    scene.collection.objects.link(rest)
+    triangles, make = joined(surfaces, stand_ins)
+    level, rest = (bpy.data.objects.new(name, bpy.data.meshes.new(name)) for name in ("baked", "rest"))
+    for obj in (level, rest):
+        scene.collection.objects.link(obj)
     for obj in scene.objects:
         obj.select_set(obj is level)
     for surface in surfaces:
         surface.obj.hide_render = True
     bpy.context.view_layer.objects.active = level
     scene.cycles.samples, scene.cycles.use_adaptive_sampling = PASS_SAMPLES, False
-    total = squares = 0
-    rows = numpy.empty(len(mesh.vertices) * 4, "f")
-    started, told = time.monotonic(), False
-    for number in range(1, BAKE_PASSES + 1):
+
+    size = sum(len(surface.points) for surface in surfaces)
+    total, squares, counts = numpy.zeros((size, 3)), numpy.zeros((size, 3)), numpy.zeros(size)
+    rows = numpy.empty(size * 4, "f")
+    noisy, full, work, started, told = numpy.ones(size, bool), 0, 0, time.monotonic(), 0
+    for number in range(1, MOST_PASSES + 1):
+        if number == 1 or (number > 4 and number % 4 == 1):  # the meshes change only when enough points are done
+            faces = covering(triangles, noisy)
+            baked = numpy.unique(triangles[faces])
+            old = level.data, rest.data
+            level.data, rest.data = make(faces), make(~faces)
+            for mesh in old:
+                bpy.data.meshes.remove(mesh)
+            full = full or faces.sum()
         scene.cycles.seed = number
         bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, target="VERTEX_COLORS")
-        mesh.color_attributes["Light"].data.foreach_get("color", rows)
-        light = rows.reshape(-1, 4)[:, :3].astype("d")
-        total, squares = total + light, squares + light * light
-        mean = total / number
-        if number >= 4:
-            error = numpy.sqrt(numpy.maximum(squares / number - mean * mean, 0) / (number - 1)).max(axis=1)
-            if numpy.quantile(error / numpy.maximum(mean.max(axis=1), 0.05), 0.9) < NOISE:
-                break
+        level.data.color_attributes["Light"].data.foreach_get("color", rows)
+        light = rows.reshape(-1, 4)[baked, :3].astype("d")
+        total[baked] += light
+        squares[baked] += light * light
+        counts[baked] += 1
+        work += faces.sum() / full
         taken = time.monotonic() - started
-        if not told and taken / number * BAKE_PASSES > 45:
-            told = True
-            print(f"baking {len(mesh.vertices):,} points: up to {taken / number * BAKE_PASSES / 60:.1f} minutes",
-                  flush=True)
-        elif told:
-            print(f"pass {number} of at most {BAKE_PASSES}, {taken:.0f} s", flush=True)
-    bpy.data.objects.remove(level)
-    bpy.data.objects.remove(rest)
+        if told or taken / work * MOST_WORK > 45:
+            if not told:
+                print(f"baking {size:,} points: up to {taken / work * MOST_WORK / 60 + 0.1:.1f} minutes", flush=True)
+            elif taken - told > 10:
+                print(f"{taken:.0f} s, {noisy.mean():.0%} of the points are not done yet", flush=True)
+            if not told or taken - told > 10:
+                told = taken
+        if number >= 4 and number % 4 == 0:
+            mean = total / counts[:, None]
+            spare = numpy.maximum(squares / counts[:, None] - mean * mean, 0) / (counts[:, None] - 1)
+            error = numpy.sqrt(spare).max(axis=1)
+            noisy = error > NOISE * numpy.maximum(mean.max(axis=1), 0.05)
+            if not noisy.any() or work >= MOST_WORK:
+                break
+    for obj in (level, rest):
+        bpy.data.objects.remove(obj)
     ends = numpy.cumsum([len(surface.points) for surface in surfaces])[:-1]
     return list(zip(numpy.split(mean.astype("f"), ends), numpy.split(error.astype("f"), ends)))
 
