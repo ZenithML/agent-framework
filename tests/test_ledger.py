@@ -103,6 +103,9 @@ class RepoCase(unittest.TestCase):
 
     def render(self, cwd=None):
         r = run(["render"], cwd or self.root)
+        if r.returncode == 1:  # a ship run with an open check: read the section it would print
+            r = run(["render", "--unverified", "a test"], cwd or self.root)
+            r.stdout = r.stdout.replace("**Not fully verified:** a test\n\n", "")
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
@@ -220,6 +223,10 @@ class RenderTests(RepoCase):
         self.record("known-failures", "skipped", None, "--reason", "none")
         self.assertEqual(self.summary(), ["Checked: tests, code review, pre-PR checks."])
 
+    def test_summary_says_which_tests_ran(self):  # AT-19: the test stage shows its reason when it ran
+        self.record("test", "ran", "0", "--reason", "affected: 4 test files; CI tests the pull request")
+        self.assertEqual(self.summary(), ["Checked: tests (affected: 4 test files; CI tests the pull request)."])
+
     def test_summary_names_failed_missing_and_skipped_required_stages(self):
         self.record_ok("readiness", profile="standard")
         self.record("test", "ran", "1")
@@ -241,6 +248,42 @@ class RenderTests(RepoCase):
         self.record_ok("review", "test", "pre-pr")
         self.commit("src/a.py")
         self.assertTrue(any(line.startswith("- **tests:** stale") for line in self.summary()), self.summary())
+
+    def test_a_ship_run_with_an_open_check_gets_no_section(self):
+        self.record_ok("readiness", profile="fast")
+        self.record_ok("test")
+        r = run(["render"], self.root)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("FAIL: review: missing: no entry recorded", r.stderr)
+        self.assertIn("do not publish", r.stderr)
+        self.record_ok("review")
+        self.assertEqual(run(["render"], self.root).returncode, 0)
+
+    def test_a_dirty_readiness_entry_gets_no_section(self):
+        self.write("scratch.txt")
+        self.record("readiness", "ran", "0", "--profile", "fast")
+        r = run(["render"], self.root)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("FAIL: readiness: recorded on a dirty tree", r.stderr)
+
+    def test_a_reason_publishes_and_is_shown_first(self):
+        self.record_ok("readiness", profile="fast")
+        r = run(["render", "--unverified", "Dana said to\npublish"], self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[2], "**Not fully verified:** Dana said to publish")
+        self.assertIn("- **tests:** missing", r.stdout)
+        self.assertEqual(run(["render", "--unverified", " "], self.root).returncode, 2)
+
+    def test_a_reason_is_left_out_when_every_check_passed(self):
+        self.record_ok("readiness", profile="fast")
+        self.record_ok("test", "review")
+        self.assertNotIn("Not fully verified", run(["render", "--unverified", "x"], self.root).stdout)
+
+    def test_outside_a_ship_run_the_section_is_always_printed(self):
+        self.record("test", "ran", "1")
+        r = run(["render"], self.root)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("- **tests:** failed (exit 1)", r.stdout)
 
     def test_dirty_entry_is_marked_in_commit_column(self):
         self.write("scratch.txt")

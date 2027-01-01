@@ -138,7 +138,7 @@ list (they may drop bugs). With `--autonomous`, the fix list is every bug marked
    for each named bug, revert both its `test:` and `fix:` commits (`git revert --no-edit <fix> <test>`) and
    move it to "Not fixing" with the reason. An item naming no bug is logged and ignored. There
    is no second round.
-5. Run `<TEST_CMD>` (and `<LINT_CMD>` when configured). If it fails, revert the commits of the
+5. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py tests`, and `<LINT_CMD>` when configured. If it fails, revert the commits of the
    bug that breaks it and rerun until green.
 6. **Tidy before the PR.** On this unpushed branch, drop each reverted bug's commits and their
    reverts so the PR shows only surviving fixes (`git rebase --onto` or a rebuild with

@@ -249,6 +249,10 @@ change made without `/sdd:ship` (a standalone `create-pr` records no `readiness`
 could never pass the standard set). Drop the `if:` to require a ledger on every PR. The check makes
 a skipped or stale gate visible and red; it does not stop an agent that leaves the ledger out.
 
+Without this job the harness still checks itself: in a ship run, `ledger.py render` prints no Verification section
+while a required stage has not passed, and the run does not publish. When you say to publish anyway, your reason is
+shown on top of the pull request.
+
 A plugin install has no `.claude/scripts/` directory. Point the step at a copy of `ledger.py`; the
 script is one standard-library file, so vendoring it is enough. `ledger.py check --help` lists the
 flags (`--from-body`, `--head`, `--profile`, `--ledger`).

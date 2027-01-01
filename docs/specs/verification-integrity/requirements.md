@@ -167,15 +167,14 @@ tolerated failure to have an owner.
   the `test` of a valid entry. Given no known-failures file, Then every `--failing` name fails and
   a run with no `--failing` prints `OK: no known failures` and exits 0.
 - **VI-2.8 (pipeline)** After each executor task that adds test files, the ship runbook runs those files
-  with `--test-files` when `commands.testOne` is set, else takes two full snapshots, and runs `ran`, plus `listed` when `test.suiteList` is set; exit 1 goes
+  with `--test-files` and runs `ran` (since 0.38.0 without two full snapshots, see [affected-tests](../affected-tests/requirements.md)), plus `listed` when `test.suiteList` is set; exit 1 goes
   back to the executor like a red test (max 2 cycles). When `<TEST_CMD>` is red in a ship run or in
   `create-pr`, the agent runs `known --failing` with the failing names and continues only on exit
   0; the PR's Testing section names each tolerated failure with its owner and `expires`.
-- **VI-2.9 (pipeline)** Given the full `<TEST_CMD>` cannot finish or be trusted on this machine and CI runs
-  the whole suite, Then the run records `test` as skipped with a reason that starts `CI decides:` and names
+- **VI-2.9 (pipeline)** Given the tests that `evidence.py tests` picks cannot finish or be trusted on this machine and CI
+  tests the pull request, Then the run records `test` as skipped with a reason that starts `CI decides:` and names
   what passed locally (at least every test file the change adds or touches), and it is finished only when
-  CI's full suite is green. A failure in what ran locally is still red. Where CI does not run the whole
-  suite the rule does not apply.
+  CI is green. A failure in what ran locally is still red. Where CI does not test pull requests the rule does not apply.
 
 ### Story 3: Run ledger
 
@@ -196,6 +195,10 @@ commit, and CI to fail when that record is missing a stage or is out of date.
   table `| Stage | Status | Commit | Note |` with the latest entry per stage in the order of the
   stage list, and a last line `<!-- sdd-ledger:v1:<base64 of the compact JSON of the latest entry
   per stage> -->`.
+- **VI-3.4a** Given a ship run (the `readiness` entry names a profile) in which a required stage did not pass,
+  When `ledger.py render` runs, Then it prints no section, lists one `FAIL:` line per stage on stderr and exits 1.
+  Given `--unverified REASON`, Then it prints the section with `**Not fully verified:** REASON` first; an empty
+  reason exits 2. Outside a ship run the section is always printed (0.38.0).
 - **VI-3.5** Given `--profile P` (when a `readiness` entry records a stronger profile, the
   stronger one is used, in the order fast < standard < strict, so a run declared strict is never
   checked as fast; default: the `profile` of the latest `readiness` entry; with no

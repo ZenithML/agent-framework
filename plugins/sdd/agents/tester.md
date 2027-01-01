@@ -156,11 +156,8 @@ FEEDBACK FOR EXECUTOR:
 
 ## For Non-UI Features
 
-Run `<TEST_CMD>` instead of browser testing:
-```bash
-<TEST_CMD>
-```
-If tests fail, that is a behavioral issue — report it.
+Run the command, request or function of each QA scenario as a user would, instead of browser testing. Do not run the
+project's test suite: other stages do.
 
 For each QA scenario, record the command output as proof, whether it passed or failed. Pipe it in
 with `--stdin` (or pass it with `--text`):

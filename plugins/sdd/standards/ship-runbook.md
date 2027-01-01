@@ -111,7 +111,7 @@ scales the pipeline to the risk of the change. A stage marked `-` is skipped and
 
 `fast` is existing tests plus review-diff plus CI. It writes no domain docs: there is no
 requirements, design or tasks file, the executor gets the change description as its one task and
-adds a regression test with a fix, and the orchestrator runs `<TEST_CMD>` after it (red goes back to
+adds a regression test with a fix, and the Ledger refresh runs the affected tests (red goes back to
 the executor, max 2 cycles). Use it only for small bugfixes, UI tweaks and docs. If the work needs a
 design decision, pause and ask the user whether to go on at `standard` (`effort.py start --change --pick standard --reason "needs a design"`).
 
@@ -195,7 +195,7 @@ budget. The script decides; the cycle numbers written in the stages below are th
 | `spec-critic`, `design-critic` | revising requirements.md or design.md after a critic REVISE |
 | `design-gate` | revising design.md after `gate-design.py` fails |
 | `test-gate`, `readonly-gate` (per task) | sending that gate's failure to the executor |
-| `red-test` (per task) | sending a red `<TEST_CMD>` to the executor |
+| `red-test` (per task) | sending a red test to the executor |
 | `code-critic` (per task) | sending a code critic REVISE to the executor |
 | `qa` (per task) | sending a tester FAIL to the executor |
 | `review` | the fixes between pass 1 and pass 2 of Stage 4c |
@@ -220,7 +220,8 @@ call per pass, never one per finding, and never leave it out because the pass wa
 | `--false-alarms N` | a finding that turned out to be wrong |
 
 **Time.** Run `effort.py pause` before waiting for the user (the Spec gate, an escalation, any question) and
-`effort.py resume` when they answer. Exit 3 from `stage` or `spend` means the time limit is reached:
+`effort.py resume` when they answer. When no `effort.py` call, commit or ledger entry happens for more than an
+hour, only the first hour of that silence counts, and the Cost section shows the rest. Exit 3 from `stage` or `spend` means the time limit is reached:
 
 - Interactive: pause, tell the user what is done and what is left, and ask whether to go on. On yes, run
   `effort.py resume` and `effort.py extend --minutes <n>`. On no, run `effort.py finish`, stop there and leave the branch as it is.
@@ -350,22 +351,18 @@ Every invocation receives **only**:
 Do NOT pass: other tasks' diffs, tester history, your internal state.
 
 **Test gate (after each executor task).** Run the `ran` check on every task. For one that adds no test files,
-`gate-tests.py ran --added` prints `OK: no test files added`. When `commands.testOne` is set, run only the
-added files, after the executor commits:
+`gate-tests.py ran --added` prints `OK: no test files added`. Run only the added files, after the executor
+commits:
 ```
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label after-<task> --test-files <test files>
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py ran --files .review/evidence/after-<task>.json --added <test files>
 ```
-When it is not set, compare the test counts of two full runs, one before the executor starts and one after it
-commits:
-```
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label before-<task> --only test
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label after-<task> --only test
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py ran --before .review/evidence/before-<task>.json --after .review/evidence/after-<task>.json [--added <test files>]
-```
+The snapshot finds the command for one file itself (`commands.testOne` when it is set). When it exits 2 with
+`cannot run`, this runner cannot run one file: record `tests-ran` as
+`--status skipped --reason "this runner cannot run one test file; the whole test command runs at the end"`.
 `--added` lists the test files the task added. Exit 0 passes: record it at the task's commit with
 `ledger.py record --stage tests-ran --status ran --exit 0`. Exit 1 means an added file did not run, did not
-pass or holds no tests, or that the test count did not rise: the `FAIL:` line says which. Send it back to the executor
+pass or holds no tests: the `FAIL:` line says which. Send it back to the executor
 like a red test (max 2 cycles). If it is still exit 1 after two cycles, escalate and record
 `--status failed --exit 1 --reason "<FAIL line>"`. Exit 2 is a setup problem: escalate (see Exit 2 in
 the Ledger section).
@@ -397,12 +394,14 @@ the gate. `NOTE:` lines name old tests that a tests commit itself changed or ski
 gate; pass them to the Code Critique, which decides whether design.md calls for the change. Ignore a `NOTE:`
 on `START`: that commit is not part of the task.
 
-Under `fast`, after the executor commits, run `<TEST_CMD>` yourself. If it is red, send the output
-back to the executor (max 2 cycles), then escalate. Then run `effort.py fit` (see **Fit** in [Effort](#effort)). Go on to Stage 4b with
+Under `fast`, after the executor commits, run the Test gate above, then run `effort.py fit` (see **Fit** in [Effort](#effort)). Go on to Stage 4b with
 `--explore`, else to Stage 4c.
 
-**Known failures.** A red `<TEST_CMD>` (in Stage 3, Stage 4c, the Ledger refresh or `create-pr`) lets the
-run continue only when every failing test is known. Run
+**No whole-suite runs here.** While the change is built, only the tests of the task run. The tests that the whole
+change affects run once, in the Ledger refresh, and CI tests the pull request after the push.
+
+**Known failures.** A red test run (in the Ledger refresh or `create-pr`) lets the run continue only when every
+failing test is known. Run
 ```
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gate-tests.py known --failing <names>
 ```
@@ -413,15 +412,13 @@ section names each tolerated failure with its owner and `expires`. Exit 1 means 
 unknown: it is a red test, back to the executor as above. Exit 2 is a setup problem: stop and escalate.
 Never edit the known-failures file to get green.
 
-**CI decides.** When the full `<TEST_CMD>` cannot finish or be trusted on this machine (it runs out of time,
-the machine is overloaded, or the user asked not to run it here), and CI runs the whole suite on the pull
-request, do not record it as failed. Run every test file the change adds or touches, and the suites that cover
-the changed code, one at a time. When all of them pass, record
+**CI decides.** When the tests that `evidence.py tests` picks cannot finish or be trusted on this machine (they run
+out of time, the machine is overloaded, or the user asked not to run them here), and CI tests the pull request, do not
+record them as failed. Run every test file the change adds or touches, one at a time. When all of them pass, record
 `ledger.py record --stage test --status skipped --reason "CI decides: <why>; passed here: <what ran>"` and go
 on. The PR's Testing section says the same in an unticked line. A test that fails here is still a red test,
 unless it is known or fails the same way on the base commit; name those in the reason. The run is finished
-only when CI's full suite is green: red CI is a CI_FAIL (Stage 5). Where CI does not run the whole suite this
-rule does not apply.
+only when CI is green: red CI is a CI_FAIL (Stage 5). Where CI does not test pull requests this rule does not apply.
 
 ### Executor handoff
 
@@ -562,8 +559,8 @@ treat the stage as blocked: keep `Exploratory QA skipped: <its reason>` for the 
    both its `test:` and `fix:` commits (`git revert --no-edit <fix> <test>`, never a history rewrite; revert all of
    `<START>..HEAD` if the commits cannot be told apart) and move the bug to NOT FIXED with the
    critic's reason. Then record its `after` as NOT FIXED: `proof.py add --agent qa-engineer --bug <id> --phase after --kind output --text "NOT FIXED: <reason>"`.
-3. Run `<TEST_CMD>`. If it fails, revert the commits of the bug whose test or fix breaks it the
-   same way, and re-run until green; if it still fails, revert all of `<START>..HEAD`. Each bug reverted here gets the NOT FIXED `after` from step 2.
+3. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py tests --no-record --files <files the fixes changed>`. If a
+   test fails, revert the commits of the bug whose test or fix breaks it the same way, and re-run until green; if it still fails, revert all of `<START>..HEAD`. Each bug reverted here gets the NOT FIXED `after` from step 2.
 4. Keep the final report, with those moves applied, for Stage 5.
 
 Exploration findings never send the pipeline back to the planner or the executor: a bug that
@@ -646,8 +643,7 @@ because review-diff reads the committed change.
    gate checks that pass 2 follows the fix commit on the same base, lists only unresolved highs and proven
    regressions, and ends in `pass`. If it fails, record `review` failed and escalate with the remaining
    findings; there is no third pass and no new speculative findings in pass 2.
-5. Run `<TEST_CMD>` after any fix commit; red goes back to the executor once, then escalate, unless every failing
-   test is known (see Known failures in Stage 3).
+5. Do not run the suite after a fix commit: the Ledger refresh tests the whole change next.
 
 ## Ledger refresh
 
@@ -669,8 +665,12 @@ other stage is recorded again at HEAD:
    `gate-tests.py readonly --tests-commit C1 --tests-commit C2 ... --all-tests` with the first task's `START`
    and every tests commit of the run (each task's, each accepted dispute's, and the `test:` commits of Stage 4b
    and Stage 4c that were not reverted), then record it. Appended regression tests pass this check. Where skipped, record the skip again.
-4. `test`: run `<TEST_CMD>` at HEAD and record it, with the known-failures rule when it is red, or by the
-   CI decides rule in Stage 3.
+4. `test`: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py tests` on the clean tree. It runs the tests that the change
+   affects when CI tests pull requests, else the whole test command, and records the result itself. Pass
+   `--scope full` or `--scope affected` when the user asked for it: `--tests full|affected`, or words such as "run
+   all tests". Never ask the user which. A red test goes back to the executor (max 2 cycles, `red-test`), then
+   escalate, unless the known-failures or the CI decides rule in Stage 3 applies. After an affected run, tell the user
+   in one line what ran and that they can ask for all tests.
 5. `review`: if a code commit came after the last `review` record, the review is stale. Run the verification
    pass on the new commits. Keep the last audit pass as `.review/pass1.json` (copy `.review/findings.json` there only when its `pass_mode` is `audit`; after an earlier verification pass, `.review/pass1.json` already holds it, and `gate-review.py` accepts only an audit pass as `--previous`). Run `/sdd:review-diff --verify`,
    then `gate-review.py .review/findings.json --previous .review/pass1.json --final`,
@@ -678,7 +678,7 @@ other stage is recorded again at HEAD:
    escalates. If no code commit came after the last `review` record, the record stands.
 6. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py check --profile <profile>` from the repo root.
    Exit 0 goes on to Stage 5. Any other exit stops the run: tell the user which `FAIL:` lines remain (or
-   which setup problem exit 2 names), and do not publish.
+   which setup problem exit 2 names), and do not publish. `ledger.py render` refuses the same way in Stage 5.
 
 ---
 
@@ -687,6 +687,7 @@ other stage is recorded again at HEAD:
 Follow `${CLAUDE_PLUGIN_ROOT}/agents/publisher.md` yourself with the inputs below:
 - Domain name and domain path (`docs/specs/<domain>/`); under `fast` there is none, so skip the
   domain-doc steps and draft the description from the change description and the commits
+- The scope of the tests when the user chose one (`--tests`), so that create-pr passes the same `--scope`
 - When explore was on: the Stage 4b report, or its `Exploratory QA skipped: <reason>` line,
   for an "Exploratory QA" section of the PR description
 - The Stage 4c summary and non-blocking findings, for the "Review notes" section
@@ -712,6 +713,10 @@ Follow `${CLAUDE_PLUGIN_ROOT}/agents/publisher.md` yourself with the inputs belo
 }
 ```
 
+**When CI ran no tests.** The run is finished only when the checks of the pull request are green. When the test stage
+ran less than all tests, or was skipped, and no check on the pull request ran tests, run `evidence.py tests --scope full` and go on only when it passes;
+a red test is handled as a CI_FAIL.
+
 **If CI_FAIL (code issue):** route to executor for fixes. A fix is a code commit after the Ledger refresh, so before the push the Ledger refresh runs again (its step 5 runs the verification pass on the fix and re-records `review` at the new HEAD), then `ledger.py check --profile <profile>`, and only then the publish stage is re-run and pushes. Without this, CI's ledger check fails on the stale entries. At most three code fix rounds per PR; after the third, escalate. publisher.md
 hands a code failure to the orchestrator, which is this session; it routes the failure to the
 executor itself.
@@ -736,9 +741,9 @@ commit it attests, never on a dirty tree. The step that runs a gate records it:
 | Proof Gate | `ledger.py record --stage proof` |
 | Stage 4c review, after each `gate-review.py` run | `ledger.py record --stage review` |
 | Known-failures check | `ledger.py record --stage known-failures` |
-| `<TEST_CMD>` runs | `ledger.py record --stage test` |
+| `evidence.py tests`, in the Ledger refresh and `create-pr` | records `test` itself |
 | Ledger refresh | the stages it lists, again at the final HEAD |
-| `create-pr` Step 2 | `ledger.py record --stage review`, `ledger.py record --stage test`, `evidence.py lint` (records `lint`), `ledger.py record --stage pre-pr` |
+| `create-pr` Step 2 | `ledger.py record --stage review`, `evidence.py tests` (records `test`), `evidence.py lint` (records `lint`), `ledger.py record --stage pre-pr` |
 
 **Verdicts.** The critic and the tester record what they decided. A PASS (or an exit 0 gate) is
 `--status ran --exit 0`. A REVISE or FAIL that is still there after the retry budget, or an escalation,
@@ -794,7 +799,7 @@ QA               → PASS + more tasks → IMPLEMENTATION(task N+1)
                  → FAIL (cycle == 3) → ESCALATION
 
 EXPLORING        → skipped / blocked → PROOF_GATE (skip reason attached)
-                 → report            → CHECK_FIXES (critic + <TEST_CMD>)
+                 → report            → CHECK_FIXES (critic + affected tests)
 CHECK_FIXES      → PASS              → PROOF_GATE (report attached)
                  → REVISE / red      → revert those bugs' test + fix commits → PROOF_GATE
 

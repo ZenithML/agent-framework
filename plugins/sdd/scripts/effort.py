@@ -22,6 +22,9 @@ Usage:
 
   found: S is spec, plan, critique, qa, explore or review (default: the open stage). --fix needs --fixed.
 
+  Only the first hour of a silence counts as work: a time with no effort.py call, no commit and no ledger
+  entry. The rest is shown as time with no sign of work and uses up nothing of the limit.
+
   --effort and --profile are the user's flags. --pick is the session's own choice: a flag or
   pipeline.effort wins over it. A sensitive
   file (review.sensitivePaths, else the built-in list of detect.py) raises every level that no flag
@@ -34,6 +37,7 @@ Exit:  0 ok, 1 the loop's rounds are used up, 2 usage or setup problem, 3 the ti
 """
 import argparse
 import base64
+import datetime
 import importlib.util
 import json
 import os
@@ -49,6 +53,7 @@ LEVELS = {
     "thorough": {"minutes": 360, "critique_scope": "per task", "explore": "on",
                  "doc_lines": None, "session_reasoning": "high"},
 }
+SILENCE = 60 * 60  # seconds without a sign of work that still count as work
 FITS = {"fast": ("light",), "standard": ("standard", "thorough")}  # the first one is the profile's default
 SAME = {"design-gate": 2, "test-gate": 2, "readonly-gate": 1,
         "red-test": 2, "code-critic": 2, "review": 1, "pre-pr": 3, "ci": 3}
@@ -206,6 +211,7 @@ def well_formed(s):
             and all(k in STAGES and isinstance(v, dict) and is_number(v.get("seconds"))
                     and (v.get("tokens") is None or is_number(v["tokens"]))
                     for k, v in s["stages"].items())
+            and ("idle" not in s or is_number(s["idle"]))
             and ("stops" not in s or is_count(s["stops"]))
             and ("found" not in s or found_ok(s["found"]))
             and ("kept" not in s or kept_ok(s["kept"])))
@@ -225,6 +231,7 @@ def load(path):
     state.setdefault("stops", 0)  # states written before 0.31.0 have neither key
     state.setdefault("found", {})
     state.setdefault("kept", {"size": False, "paths": []})  # since 0.33.0
+    state.setdefault("idle", 0.0)  # since 0.38.0
     return state
 
 
@@ -243,16 +250,50 @@ def save(path, state):
         raise UsageError(f"cannot write {path}: {exc}")
 
 
-def tick(state):
+def work_times(since, folder):
+    """When this branch got a commit or the ledger beside the state got an entry, after `since`."""
+    times = []
+    try:  # --first-parent: what a merge brings in is someone else's work
+        r = subprocess.run(["git", "log", "--first-parent", f"--since=@{int(since)}", "--format=%ct"],
+                           capture_output=True, encoding="utf-8", errors="replace")
+        times += [float(t) for t in r.stdout.splitlines() if t.isdigit()] if r.returncode == 0 else []
+    except OSError:
+        pass
+    try:
+        entries = json.loads((folder / "ledger.json").read_text(encoding="utf-8"))["entries"]
+    except (OSError, ValueError, KeyError, TypeError):
+        entries = []
+    for entry in entries if isinstance(entries, list) else []:
+        try:
+            times.append(datetime.datetime.strptime(entry["created"], "%Y-%m-%dT%H:%M:%SZ")
+                         .replace(tzinfo=datetime.timezone.utc).timestamp())
+        except (KeyError, TypeError, ValueError):
+            pass
+    return [t for t in times if t > since]
+
+
+def worked(since, until, folder):
+    """The seconds of work between two calls: at most SILENCE of each stretch without a sign of work."""
+    if until - since <= SILENCE:
+        return until - since
+    marks = [since, *sorted(t for t in work_times(since, folder) if t < until), until]
+    return sum(min(b - a, SILENCE) for a, b in zip(marks, marks[1:]))
+
+
+def tick(state, folder):
     """Add the time since the last call to the open stage, or to the waiting time when paused."""
     if state["finished"]:
         return
     current = now()
-    gap = max(0.0, current - state["ticked_at"])  # a clock set back must not remove time
+    since = min(state["ticked_at"], current)  # a clock set back must not remove time
+    gap = current - since
     state["ticked_at"] = current
     if state["paused"]:
         state["waited"] += gap
         return
+    work = worked(since, current, folder)
+    state["idle"] += gap - work
+    gap = work
     state["active"] += gap
     if state["stage"]:
         state["stages"][state["stage"]]["seconds"] += gap
@@ -262,7 +303,7 @@ def open_run(path):
     state = load(path)
     if state["finished"]:
         raise UsageError("this run is finished: run `effort.py start` for a new one")
-    tick(state)
+    tick(state, path.parent)
     return state
 
 
@@ -348,12 +389,12 @@ def cmd_start(args):
     reason = "; ".join(r for r in ((args.reason or "").strip(), note) if r) or None
     current = now()
     state = {"version": 1, "effort": effort, "profile": profile, "source": source, "reason": reason,
-             "minutes": LEVELS[effort]["minutes"], "active": 0.0, "waited": 0.0, "ticked_at": current,
+             "minutes": LEVELS[effort]["minutes"], "active": 0.0, "waited": 0.0, "idle": 0.0, "ticked_at": current,
              "paused": False, "finished": False, "stage": None, "stages": {}, "rounds": {},
              "branch": branch(), "stops": 0, "found": {},
              "kept": {"size": False, "paths": []}}
     if old:  # a new level gives a new limit, never the used time, rounds, stops or findings back
-        state.update({k: old[k] for k in ("active", "waited", "stage", "stages", "rounds", "stops", "found", "kept")})
+        state.update({k: old[k] for k in ("active", "waited", "idle", "stage", "stages", "rounds", "stops", "found", "kept")})
         if rank(effort) >= rank(old["effort"]):
             state["minutes"] = max(state["minutes"], old["minutes"])  # time the user granted stays
     save(path, state)
@@ -531,10 +572,11 @@ def render_text(state):
         stage = LOOP_STAGE.get(key.split(":", 1)[0])
         rounds[stage] = rounds.get(stage, 0) + count
     names = [s for s in STAGES if s in state["stages"] or s in rounds or s in state["found"]]
-    waited = round(state["waited"] / 60)
+    waited, idle = round(state["waited"] / 60), round(state["idle"] / 60)
     tokens = sum(row["tokens"] or 0 for row in state["stages"].values())
     lines = [f"**Cost:** `{state['effort']}` effort, {time_line(state)}"
              + (f", plus {waited} waiting for the user" if waited else "")
+             + (f", plus {idle} with no sign of work (not counted)" if idle else "")
              + (f", {tokens:,} tokens reported" if tokens else "") + ".", "",
              "<details><summary>Cost per stage</summary>", "",
              "| Stage | Minutes | Fix rounds | Tokens | Found |", "|---|---|---|---|---|"]
@@ -556,7 +598,7 @@ def render_text(state):
                      f"| {'not reported' if tokens is None else format(tokens, ',')} | {shown} |")
     payload = {"v": 1, "effort": state["effort"], "profile": state["profile"],
                "limit": state["minutes"], "active": round(state["active"] / 60, 1),
-               "waited": round(state["waited"] / 60, 1), "stops": state["stops"],
+               "waited": round(state["waited"] / 60, 1), "idle": round(state["idle"] / 60, 1), "stops": state["stops"],
                "harness": harness_version(), "stages": rows}
     encoded = base64.b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
     return "\n".join([*lines, "", "</details>", "", f"<!-- sdd-cost:v1:{encoded} -->"]) + "\n"
@@ -567,7 +609,7 @@ def cmd_render(args):
     if path.exists():
         state = load(path)
         if state["branch"] == branch():  # another branch's cost does not belong on this one's PR
-            tick(state)  # in memory only: count the stage that is still open
+            tick(state, path.parent)  # in memory only: count the stage that is still open
             sys.stdout.write(render_text(state))
     return 0
 

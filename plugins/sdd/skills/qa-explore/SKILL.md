@@ -88,7 +88,7 @@ and a fix behind for every bug it confirms.
 - Treats an issue as a bug only after it reproduces twice.
 - For each bug, unless `--report-only`: a failing regression test in the project's existing
   conventions, root cause from source, a minimal fix, the test reverted-against to prove it
-  bites, `<TEST_CMD>`, then the test and the fix as two commits.
+  bites, the tests that the fix affects, then the test and the fix as two commits.
 - Reports UX friction (confusing labels, missing feedback, dead ends) and flaky or out-of-scope
   findings without changing them.
 - Reads credentials only from environment variables named by you or by

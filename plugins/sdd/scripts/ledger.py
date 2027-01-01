@@ -9,7 +9,7 @@ record at once keep both entries and readers never see a partial file.
 Usage:
   ledger.py record --stage S --status {ran,skipped,failed} [--exit N] [--reason R]
                    [--output F] [--profile P] [--ledger PATH]
-  ledger.py render [--ledger PATH]
+  ledger.py render [--unverified REASON] [--ledger PATH]
   ledger.py check [--profile P] [--head SHA] [--config PATH]   (default config: $SDD_CONFIG,
                                                               else .claude/sdd/config.json)
                   [--ledger PATH | --from-body FILE]
@@ -18,7 +18,9 @@ Usage:
           from git; a skipped stage needs --reason, a ran stage needs --exit.
   render  print the Verification section: what was checked in one line, one line for each stage a reader
           should know about, the latest entry per stage as a folded table, then a line
-          `<!-- sdd-ledger:v1:<base64> -->` that `check --from-body` reads in CI.
+          `<!-- sdd-ledger:v1:<base64> -->` that `check --from-body` reads in CI. In a ship run (the
+          readiness entry names a profile) with a required stage that did not pass, it prints no section
+          and exits 1. --unverified prints it with the user's reason on top.
   check   fail unless every stage the profile requires passed at HEAD (or at --head). The
           profile defaults to the latest readiness entry's profile; with neither, readiness is
           required too. --from-body reads the embedded line from a PR body (a GitHub event JSON
@@ -255,13 +257,18 @@ def summary_lines(latest, docs_root):
             if needed or stage in ("test", "lint", "review"):
                 notes.append(f"- **{WORDS[stage]}:** skipped, {md_cell(entry.get('reason'))}")
         elif stage not in ("readiness", "known-failures"):
-            passed.append(WORDS[stage])
+            if stage == "test" and entry.get("reason"):  # what ran: affected tests, or the whole command and why
+                passed.append(f"{WORDS[stage]} ({md_cell(entry['reason'])})")
+            else:
+                passed.append(WORDS[stage])
     return [f"Checked: {', '.join(passed) or 'nothing passed'}."] + ([""] + notes if notes else [])
 
 
-def render_text(entries, docs_root=DEFAULT_DOCS_ROOT):
+def render_text(entries, docs_root=DEFAULT_DOCS_ROOT, unverified=None):
     latest = latest_by_stage(entries)
     lines = ["## Verification", ""]
+    if unverified:
+        lines += [f"**Not fully verified:** {md_cell(unverified)}", ""]
     rows = [s for s in STAGES if s in latest]
     if not rows:
         lines.append("No verification recorded.")
@@ -281,7 +288,21 @@ def render_text(entries, docs_root=DEFAULT_DOCS_ROOT):
 
 
 def cmd_render(args):
-    sys.stdout.write(render_text(load_entries(Path(args.ledger)), load_docs_root(args.config)))
+    entries, docs_root = load_entries(Path(args.ledger)), load_docs_root(args.config)
+    latest = latest_by_stage(entries)
+    reason = None
+    if args.unverified is not None:
+        reason = args.unverified.strip()
+        if not reason:
+            raise UsageError("--unverified needs the user's reason")
+    required = required_stages(latest, None)  # None outside a ship run: there is no set of stages to hold it to
+    problems = open_problems(latest, required, resolve_commit("HEAD") or "", docs_root) if required else []
+    if problems and reason is None:
+        print("\n".join(problems), file=sys.stderr)
+        print("ledger: these checks did not pass, so do not publish. Run or record each one again on a clean tree. "
+              "Only when the user says to publish anyway, pass --unverified with their reason.", file=sys.stderr)
+        return 1
+    sys.stdout.write(render_text(entries, docs_root, reason if problems else None))
     return 0
 
 
@@ -360,6 +381,15 @@ def stage_problem(stage, e, head, docs_root, review_problem):
     return None
 
 
+def open_problems(latest, required, head, docs_root):
+    """One FAIL: line for each required stage that did not pass at head."""
+    if "readiness" in latest and "readiness" not in required:
+        required = ["readiness", *required]  # a recorded readiness run must not have been refused
+    review_problem = stage_problem("review", latest.get("review"), head, docs_root, None)
+    reasons = ((s, stage_problem(s, latest.get(s), head, docs_root, review_problem)) for s in required)
+    return [f"FAIL: {stage}: {reason}" for stage, reason in reasons if reason is not None]
+
+
 def well_formed_row(r):
     """Each decoded field has the type check relies on; anything else is malformed (exit 2)."""
     exit_code = r.get("x")
@@ -434,19 +464,11 @@ def cmd_check(args):
 
     # No profile to read: leaving it out must not weaken the check.
     required = required_stages(latest, args.profile) or ["readiness", *STANDARD]
-    if "readiness" in latest and "readiness" not in required:
-        required.insert(0, "readiness")  # a recorded readiness run must not have been refused
-
-    review_problem = stage_problem("review", latest.get("review"), head, docs_root, None)
-    problems = []
-    for stage in required:
-        reason = stage_problem(stage, latest.get(stage), head, docs_root, review_problem)
-        if reason is not None:
-            problems.append(f"FAIL: {stage}: {reason}")
+    problems = open_problems(latest, required, head, docs_root)
     if problems:
         print("\n".join(problems))
         return 1
-    print(f"OK: {len(required)} stages at {head[:7]}")
+    print(f"OK: {len(set(required) | ({'readiness'} & set(latest)))} stages at {head[:7]}")
     return 0
 
 
@@ -468,6 +490,8 @@ def build_parser():
 
     ren = sub.add_parser("render", help="print the Verification section")
     ren.add_argument("--ledger", default=DEFAULT_LEDGER)
+    ren.add_argument("--unverified", metavar="REASON",
+                     help="the user said to publish although a required stage did not pass, and why")
     ren.add_argument("--config", default=os.environ.get("SDD_CONFIG") or DEFAULT_CONFIG,
                      help="config file (default: $SDD_CONFIG, else .claude/sdd/config.json)")
     ren.set_defaults(func=cmd_render)

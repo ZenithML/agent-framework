@@ -210,8 +210,8 @@ as exactly one of:
    stash take a new file the fix created, too. If the pop conflicts,
    stop, restore the fix by hand from the stash and report it. A test that passes against both
    the buggy and the fixed code is worthless. This step is not optional.
-6. **Broader suite.** Run `<TEST_CMD>` (and `<LINT_CMD>` when configured). If something
-   unrelated breaks, revert your fix and record the bug under NOT FIXED with what broke.
+6. **Affected tests.** Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py tests --no-record --files <files you changed>`,
+   not the whole suite. If something unrelated breaks, revert your fix and record the bug under NOT FIXED with what broke.
 7. **Commit test and fix separately**, on the current branch:
    ```bash
    git add <test-file>

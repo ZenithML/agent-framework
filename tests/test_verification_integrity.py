@@ -32,7 +32,7 @@ VI_SCRIPTS = {
     "gate-tests": {"ran", "known", "readonly"},
     "ledger": {"record", "render", "check"},
     "escapes": set(),
-    "evidence": {"snapshot", "compare", "lint"},
+    "evidence": {"snapshot", "compare", "lint", "tests"},
     "detect": {"show", "sensitive"},
 }
 
@@ -118,8 +118,8 @@ class RunbookStageZeroAndLedgerTests(unittest.TestCase):
         ledger = flat(section(self.raw, "## Ledger", "## State Machine"))
         for stage in STAGES:
             with self.subTest(stage=stage):
-                if stage == "lint":  # the linter's own command records it
-                    self.assertIn("scripts/evidence.py lint", ledger)
+                if stage in ("lint", "test"):  # these commands record their own stage
+                    self.assertIn(f"scripts/evidence.py {stage.replace('test', 'tests')}", ledger)
                     continue
                 self.assertRegex(ledger, ledger_record(stage))
         self.assertIn("ran (with its exit code) or skipped (with a reason)", ledger)
@@ -177,8 +177,8 @@ class RunbookTestGateTests(unittest.TestCase):
         for needle in [
             "evidence.py snapshot --label after-<task> --test-files <test files>",
             "gate-tests.py ran --files .review/evidence/after-<task>.json --added <test files>",
-            "evidence.py snapshot --label before-<task> --only test",
-            "gate-tests.py ran --before .review/evidence/before-<task>.json",
+            "record `tests-ran` as `--status skipped --reason \"this runner cannot run one test file; "
+            "the whole test command runs at the end\"`",
             "Run the `ran` check on every task. For one that adds no test files, "
             "`gate-tests.py ran --added` prints `OK: no test files added`.",
             "ledger.py record --stage tests-ran --status ran --exit 0",
@@ -195,8 +195,8 @@ class RunbookTestGateTests(unittest.TestCase):
                   '"CI decides: <why>; passed here: <what ran>"')
         for text in (rule, create_pr):
             self.assertIn(record, text)
-            self.assertIn("finished only when CI's full suite is green", text)
-        self.assertIn("Where CI does not run the whole suite this rule does not apply.", rule)
+            self.assertIn("finished only when CI is green", text)
+        self.assertIn("Where CI does not test pull requests this rule does not apply.", rule)
 
     def test_optional_checks_that_are_off_get_no_ledger_entry(self):
         ledger = flat(section(self.raw, "## Ledger\n", "| Step | Record |"))
@@ -205,7 +205,7 @@ class RunbookTestGateTests(unittest.TestCase):
     def test_known_failures_rule_records_test_skipped_and_known_failures_ran(self):
         known = flat(section(self.raw, "**Known failures.**", "### Executor handoff"))
         for needle in [
-            "A red `<TEST_CMD>` (in Stage 3, Stage 4c, the Ledger refresh or `create-pr`) lets the run continue "
+            "A red test run (in the Ledger refresh or `create-pr`) lets the run continue "
             "only when every failing test is known.",
             "gate-tests.py known --failing <names>",
             "When it exits 0, the suite is red only on known failures",
@@ -266,7 +266,9 @@ class RunbookTestGateTests(unittest.TestCase):
             "3. `tests-readonly` (standard)",
             "`gate-tests.py readonly --tests-commit C1 --tests-commit C2 ... --all-tests` with the first task's `START` and every tests commit of the run",
             "Appended regression tests pass this check.",
-            "4. `test`: run `<TEST_CMD>` at HEAD and record it",
+            "4. `test`: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py tests` on the clean tree.",
+            "`--scope full` or `--scope affected` when the user asked for it",
+            "Never ask the user which.",
             "5. `review`: if a code commit came after the last `review` record, the review is stale.",
             "`gate-review.py` accepts only an audit pass as `--previous`",
             "Run `/sdd:review-diff --verify`, then",
@@ -278,9 +280,18 @@ class RunbookTestGateTests(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, refresh)
 
-    def test_existing_stage_three_text_is_kept(self):
-        stage3 = flat(section(self.raw, "## Stage 3: Implement", "### Executor handoff"))
-        self.assertIn("Under `fast`, after the executor commits, run `<TEST_CMD>` yourself.", stage3)
+    def test_the_whole_suite_never_runs_while_the_change_is_built(self):
+        stages = flat(section(self.raw, "## Stage 3: Implement", "## Ledger refresh"))
+        self.assertIn("only the tests of the task run", stages)
+        self.assertNotIn("<TEST_CMD>", stages)
+        self.assertNotIn("--only test", stages)
+        executor = flat(read(PLUGIN / "agents/executor.md"))
+        self.assertIn("Do not run the whole suite", executor)
+        self.assertIn("evidence.py tests --no-record --files <the files you will change>", executor)
+
+    def test_a_run_is_not_finished_when_ci_ran_no_tests(self):
+        publish = flat(section(self.raw, "## Stage 5: Publish", "## Ledger\n"))
+        self.assertIn("no check on the pull request ran tests, run `evidence.py tests --scope full`", publish)
 
 
 class CreatePrVerificationTests(unittest.TestCase):
@@ -293,7 +304,7 @@ class CreatePrVerificationTests(unittest.TestCase):
         for stage in ["review", "test", "pre-pr"]:
             with self.subTest(stage=stage):
                 self.assertRegex(self.step2, ledger_record(stage))
-        self.assertIn("(`evidence.py lint` records `lint` itself)", self.step2)
+        self.assertIn("`evidence.py tests` and `evidence.py lint` record `test` and `lint` themselves", self.step2)
         self.assertIn("`--no-verify <reason>` records `review`, `test` and `pre-pr` as skipped with that reason",
                       self.step2)
         self.assertNotIn("—", self.step2)
@@ -463,7 +474,7 @@ class CreatePrPushAndFixTests(unittest.TestCase):
             "**After a fix.** A fix commit from 2a to 2d is a code commit after the records above",
             "Run `/sdd:review-diff --verify` on the fix, then `gate-review.py .review/findings.json --previous .review/pass1.json --final`",
             "This verification pass does not repeat the review.",
-            "Run the 2b snapshot and `evidence.py lint` again and record `test` and `pre-pr` at the new HEAD.",
+            "Run 2b again, which records `test` and `lint` at the new HEAD, and record `pre-pr` there.",
             "ends with `ledger.py check --profile <profile>`",
         ]:
             with self.subTest(needle=needle):

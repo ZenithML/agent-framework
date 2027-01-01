@@ -44,7 +44,7 @@ The engine stays in the skill text plus two existing scripts; no new script, age
     The review is not repeated after later fix commits in this step; Review notes name them.
   - **2b Checks.** Reuse `.review/evidence/pre-pr.json` only when its `git.sha` is HEAD and
     `git.dirty` is false. Otherwise
-    `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label pre-pr --only typecheck,lint,test,build,verify`.
+    `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label pre-pr --only typecheck,build,verify`, `evidence.py lint` and `evidence.py tests`.
     The snapshot exits 0 whenever the commands ran; read each check's `pass` / `FAIL (exit N)`
     line (a timeout is exit 124, a failure). Skipped checks are reported as skipped.
   - **2c Run the change.** First of: the repository verify skill (`.claude/skills/verify/SKILL.md`

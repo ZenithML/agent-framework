@@ -46,6 +46,9 @@ that the repository never asked for. A person who reads one thinks that every re
   tool; a declared `lint` script in a part is kept unless the parent script runs the workspaces itself. For the
   other names a parent script covers the scripts below it. Files that git ignores do not count, and folders of
   examples, fixtures and vendored code do not either.
+- **NS-4a** Given `evidence.py snapshot --touched REF`, then a type check found in a subfolder runs only when the
+  change since REF has a file in that folder; the others are named as skipped. A type check at the root and a
+  configured one always run. When the change cannot be read, every one runs. `create-pr` passes the flag (0.38.0).
 - **NS-5** `detect.py show` prints every command with where it came from, `--json` for scripts. It runs nothing
   but git. The runbook, the skills and the agents take a command that is not set from it, not from their own guess.
 

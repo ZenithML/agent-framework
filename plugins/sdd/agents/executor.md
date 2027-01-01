@@ -101,13 +101,14 @@ Used for `[characterize]` tasks from `/sdd:productionize` and `/sdd:migrate`
 
 Used for `[tidy]` tasks and migration waves. Structure changes; behaviour does not.
 
-1. Run `<TEST_CMD>` first. If anything is red, stop and return `BLOCKED` with the output: a
-   structural change on a red suite proves nothing.
+1. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py tests --no-record --files <the files you will change>`
+   first. If anything is red, stop and return `BLOCKED` with the output: a
+   structural change on a red suite proves nothing. Run the same command again after the last step.
 2. Every test file is READ-ONLY, and you add none. The one exception is a task that names
    the tests themselves as the subject (a test framework migration): then translate them to the
    new framework, keeping every test, its name and its expected values, and never weakening,
    skipping or deleting an assertion.
-3. Work in small steps and run the tests after each. Change no exported name, signature,
+3. Work in small steps and run the closest test file after each. Change no exported name, signature,
    route, flag, config key or persisted format unless the task names it, and add no behaviour.
 4. If the change cannot be made without changing what a test expects, it is not a tidy: stop
    and return `BEHAVIOUR_CHANGE` with the test and the reason, `next_action: "planner"`, so it
@@ -170,16 +171,18 @@ Once tests are green, clean up:
 - Remove duplication
 - Improve naming
 - Extract helpers only if genuinely needed
-- Re-run tests after each refactor step
+- Re-run the task's test files after each refactor step
 
-### 5. Full test run
+### 5. Last check
 
+Run this task's test files, and the existing test files of the code you changed, once more:
 ```bash
-<TEST_CMD>
+<TEST_CMD> <test-file>
 ```
 
-All tests must pass before handing off. If unrelated tests break, fix the code, not
-the tests; an old test that contradicts design.md is a `TEST_DISPUTE`.
+Do not run the whole suite: the tests that the change affects run once at the end of the run, and CI tests the
+pull request. These files must pass before handing off. If an old test breaks, fix the code, not
+the test; an old test that contradicts design.md is a `TEST_DISPUTE`.
 
 ### 6. Handle design gaps
 
