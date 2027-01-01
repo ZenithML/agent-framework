@@ -681,13 +681,13 @@ class SceneLookSkillTests(unittest.TestCase):
                          "`look: art/looks/approved/<name>.json`", "once `lv_<name>_grey` is `approved`")
 
     def test_the_steps_run_in_order_and_the_bake_waits_for_the_yes(self):
-        order = ["material fetch", "material make", "material check", "put_on.py", "look check", "look shot",
+        order = ["material fetch", "material make", "material check", "material put", "look check", "look shot",
                  '"$s" sheet', "stop for the yes", "look bake", "glb --scene", "assets.md"]
         positions = [self.plain.index(phrase) for phrase in order]
         self.assertEqual(positions, sorted(positions))
 
     def test_the_commands_are_the_ones_of_the_design(self):
-        self.assertEqual(set(re.findall(r'"\$S" material (\w+)', self.commands)), {"fetch", "make", "check"})
+        self.assertEqual(set(re.findall(r'"\$S" material (\w+)', self.commands)), {"fetch", "make", "check", "put"})
         self.assertEqual(set(re.findall(r'"\$S" look (\w+)', self.commands)), {"check", "shot", "bake"})
         options = set()
         for line in self.commands.splitlines():
@@ -711,7 +711,7 @@ class SceneLookSkillTests(unittest.TestCase):
         self.assert_says(self.plain, "two or three", "copy the same `views` into each", "two colours per look")
 
     def test_the_example_look_is_complete_and_within_its_limits(self):
-        look, = json_blocks(self.text)
+        _, look = json_blocks(self.text)
         self.assertEqual(set(look), {"version", "name", "sun", "sky", "fog", "lamps", "views"})
         self.assertEqual(look["version"], 1)
         fields = {"sun": {"azimuth", "height", "color", "strength", "softness"}, "sky": {"color", "strength"},
@@ -733,13 +733,30 @@ class SceneLookSkillTests(unittest.TestCase):
         for part in [look["sun"], look["sky"], look["fog"], *look["lamps"]]:
             self.assertRegex(part["color"], r"\A#[0-9A-Fa-f]{6}\Z")
 
-    def test_the_blender_block_puts_a_set_on_with_box_uvs_at_its_size_in_metres(self):
-        block, = re.findall(r"(?ms)^```python\n(.*?)^```", self.text)
-        compile(block, "put_on.py", "exec")
-        self.assert_says(block, '"sRGB" if part == "basecolor" else "Non-Color"', '"metres"', "/ metres",
-                         'link(split.outputs["Green"], shader["Roughness"])',
-                         'link(split.outputs["Blue"], shader["Metallic"])', "export_scene.gltf")
-        self.assertIn('blend art/build/put_on.py -- ', self.commands)
+    def test_sets_are_put_on_by_the_command_with_an_example_of_its_file(self):
+        self.assertNotIn("```python", self.text)
+        sets, _ = json_blocks(self.text)
+        self.assertTrue(sets)
+        for folder, names in sets.items():
+            self.assertRegex(folder, r"\Aart/materials/\w+\Z")
+            self.assertTrue(names and all(isinstance(name, str) for name in names))
+        self.assertRegex(self.commands, r"material put art/levels/Harbour/preview-\d/blockout\.glb \S+\.json "
+                                        r"--out art/levels/Harbour/Harbour_surfaced\.glb")
+        self.assertRegex(self.commands, r"material put art/levels/Harbour/Harbour\.blend \S+\.json "
+                                        r"--out assets/LV_Harbour\.glb")
+
+    def test_a_grey_level_is_shown_with_its_sets_on(self):
+        shots = re.findall(r"look shot (\S+) (\S+) ", self.commands)
+        self.assertEqual({scene for _, scene in shots}, {"art/levels/Harbour/Harbour_surfaced.glb",
+                                                         "assets/LV_Harbour.glb"})
+
+    def test_a_finished_level_gets_its_sets_also_with_an_approved_look(self):
+        one = flat(step_text(self.text, 1))
+        self.assert_says(one, "**grey level:**", "**finished level:**", "steps 2 and 3 again",
+                         "also when its look is already approved")
+        self.assertNotIn("go to step 6", one)
+        self.assertRegex(self.commands, r"look shot art/looks/approved/\S+ assets/LV_Harbour\.glb ")
+        self.assert_says(self.plain, "a game without vr ends with")
 
     def test_the_engine_notes_give_the_test_square_the_fog_and_what_the_engine_draws(self):
         self.assert_says(self.plain, "`#e7e7e7`", "roughness 1", "no specular", "nearer than `fog.start`",

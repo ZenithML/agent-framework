@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import zlib
 from pathlib import Path
 
@@ -711,6 +712,8 @@ def runner():
 class BlenderCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if runner() is None and os.environ.get("GAME_ART_NEEDS_BPY"):
+            raise AssertionError("GAME_ART_NEEDS_BPY is set, and neither Blender nor the bpy package is here")
         if runner() is None:
             raise unittest.SkipTest("neither Blender nor the bpy package is here")
         holder = tempfile.TemporaryDirectory()
@@ -1013,6 +1016,389 @@ class ShotTests(BlenderCase):
         wanted = [self.screen(value * 0.6) for value in load(LOOK).linear("#8FA6D9")]
         self.assert_colour("open-sky.png", wanted)
         self.assert_colour("fog-sky.png", wanted)
+
+
+class NeededBpyTests(unittest.TestCase):
+    def test_a_run_that_needs_bpy_fails_without_it_and_another_skips(self):
+        with unittest.mock.patch.dict(globals(), runner=lambda: None):
+            with unittest.mock.patch.dict(os.environ, GAME_ART_NEEDS_BPY="1"), self.assertRaises(AssertionError):
+                BlenderCase.setUpClass()
+            with unittest.mock.patch.dict(os.environ, GAME_ART_NEEDS_BPY=""), self.assertRaises(unittest.SkipTest):
+                BlenderCase.setUpClass()
+
+
+class GlowTests(BlenderCase):
+    """Plates under the sky only, whose light is 0.108, with glows of several strengths."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        glb = Glb()
+        picture = glb.texture("tiles", png(4, 4, lambda x, y: (200, 90, 40)))
+        kinds = {"Faint": ((0.5, 0.5, 0.5, 1), None, [0.05, 0.05, 0.05]), "Equal": ((0.5, 0.5, 0.5, 1), None, [0.5] * 3),
+                 "FaintPicture": ((1, 1, 1, 1), picture, [0.05, 0, 0]), "StrongPicture": ((1, 1, 1, 1), picture, [1, 1, 1]),
+                 "Dark": ((0, 0, 0, 1), None, [0.05, 0.05, 0.05])}
+        for index, (name, (colour, texture, glow)) in enumerate(kinds.items()):
+            pbr = {"baseColorTexture": texture} if texture else None
+            glb.node(name, glb.mesh((2, 0, 2), glb.material(name, colour, pbr=pbr, emissiveFactor=glow), TOP),
+                     (index * 20, 0, 0))
+        glb.write(cls.tmp / "glow.glb")
+        cls.write_look("sky.json", plain_look(sun=dict(plain_look()["sun"], strength=0)))
+        run = cls.run_look("bake", "sky.json", "glow.glb", "--out", "glow-baked.glb")
+        if run.returncode:
+            raise AssertionError(run.stdout + run.stderr)
+        cls.baked = Reader(cls.tmp / "glow-baked.glb")
+
+    def colour(self, name):
+        return self.baked.material(name)["pbrMetallicRoughness"].get("baseColorFactor", [1, 1, 1, 1])[0]
+
+    def test_a_faint_glow_is_added_and_the_colour_stays(self):
+        self.assertAlmostEqual(self.colour("Faint"), 0.5, places=3)
+        self.assertAlmostEqual(self.baked.light("Faint")[0] * 0.5, 0.108 * 0.5 + 0.05, delta=0.01)
+
+    def test_a_glow_as_bright_as_the_surface_becomes_its_colour(self):
+        self.assertAlmostEqual(self.colour("Equal"), 0.5, places=3)
+        self.assertGreater(min(self.baked.light("Equal")), 0.999)
+        self.assertAlmostEqual(self.colour("Dark"), 0.05, places=3)
+        self.assertGreater(min(self.baked.light("Dark")), 0.999)
+
+    def test_a_colour_picture_stays_under_any_glow(self):
+        for name in ("FaintPicture", "StrongPicture"):
+            self.assertIn("baseColorTexture", self.baked.material(name)["pbrMetallicRoughness"])
+        red, green, _ = self.baked.light("FaintPicture")
+        self.assertAlmostEqual(red, 0.158, delta=0.01)
+        self.assertAlmostEqual(green, 0.108, delta=0.01)
+        self.assertGreater(min(self.baked.light("StrongPicture")), 0.999)
+
+
+class LampTests(BlenderCase):
+    """One lamp 2 m over a floor, without sun and sky."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        glb = Glb()
+        glb.node("Floor", glb.mesh((20, 0, 20), None, TOP))
+        glb.write(cls.tmp / "dark.glb")
+        cls.write_look("lamp.json", plain_look(
+            sun=dict(plain_look()["sun"], strength=0), sky={"color": "#FFFFFF", "strength": 0},
+            lamps=[{"name": "Lantern", "at": [5, 0, 2], "color": "#FFFFFF", "strength": 100, "radius": 0.1}],
+            views=[{"name": "near", "eye": [5, 0, 10], "look_at": [5, 0, 0], "fov": 5},
+                   {"name": "far", "eye": [-8, 0, 10], "look_at": [-8, 0, 0], "fov": 5}]))
+
+    def test_the_baked_floor_is_bright_under_the_lamp_only(self):
+        run = self.run_look("bake", "lamp.json", "dark.glb", "--out", "lamp.glb")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        baked = Reader(self.tmp / "lamp.glb")
+        near = baked.light("Floor", lambda p, n: math.hypot(p[0] - 5, p[2]) < 1)
+        far = baked.light("Floor", lambda p, n: p[0] < -7 and abs(p[2]) < 1)
+        self.assertGreater(near[0], 0.1)
+        self.assertGreater(near[0], 30 * far[0])
+
+    def test_the_picture_is_bright_under_the_lamp_only(self):
+        run = self.run_look("shot", "lamp.json", "dark.glb", "out", "--size", "32x24")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        near, far = (png_pixels(self.tmp / f"out/lamp-{name}.png")[2][12][16][0] for name in ("near", "far"))
+        self.assertGreater(near, 100)
+        self.assertLess(far, 40)
+
+
+class AlphaFogTests(BlenderCase):
+    def test_fog_covers_only_what_is_there_of_a_clear_surface(self):
+        glb = Glb()
+        for name, x, alpha in (("Clear", -20, 0), ("Half", 20, 0.5)):
+            material = glb.material(name, (0.8, 0.8, 0.8, alpha), alphaMode="BLEND")
+            glb.node(name, glb.mesh((10, 10, 0), material, FACES[4:5]), (x, 50, 0))
+        glb.write(self.tmp / "panes.glb")
+        views = [{"name": name, "eye": [x, 20, 50], "look_at": [x, 0, 50], "fov": 5}
+                 for name, x in (("clear", -20), ("half", 20))]
+        look = plain_look(sky={"color": "#8FA6D9", "strength": 0.6}, views=views,
+                          fog={"color": "#C9B7B0", "start": 0, "density": 1})
+        self.write_look("thick.json", look)
+        run = self.run_look("shot", "thick.json", "panes.glb", "out", "--size", "32x24")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        linear = load(LOOK).linear
+        sky, fog = [value * 0.6 for value in linear("#8FA6D9")], linear("#C9B7B0")
+        for name, wanted in (("clear", sky), ("half", [(a + b) / 2 for a, b in zip(sky, fog)])):
+            pixel = png_pixels(self.tmp / f"out/thick-{name}.png")[2][12][16]
+            for one, value in zip(pixel, wanted):
+                self.assertAlmostEqual(one, 255 * (1.055 * value ** (1 / 2.4) - 0.055), delta=3, msg=name)
+
+
+class TriangleCapTests(BlenderCase):
+    def test_a_level_too_large_for_the_detail_is_refused_at_once(self):
+        glb = Glb()
+        glb.node("Plain", glb.mesh((1000, 0, 1000), None, TOP))
+        glb.write(self.tmp / "plain.glb")
+        self.write_look("noon.json", plain_look())
+        run = self.run_look("bake", "noon.json", "plain.glb", "--out", "plain-baked.glb", "--detail", "0.5")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("3,000,000", run.stderr)
+        self.assertIn("--detail", run.stderr)
+        self.assertFalse((self.tmp / "plain-baked.glb").exists())
+
+
+# --- material put ---------------------------------------------------------------------------------
+
+PUT_ON = SKILLS / "scene-look/scripts/put_on.py"
+
+
+def write_set(folder, metres, colour):
+    """A small set as `material.py` writes it."""
+    folder.mkdir(parents=True)
+    for part, pixel in (("basecolor", colour), ("normal", (128, 128, 255)), ("orm", (250, 200, 0))):
+        (folder / f"{part}.png").write_bytes(png(16, 16, lambda x, y: pixel))
+    info = {"version": 1, "name": folder.name, "metres": metres, "source": "made", "author": "own",
+            "licence": "not stated", "url": "", "estimated": []}
+    (folder / "material.json").write_text(json.dumps(info), encoding="utf-8")
+
+
+class PutCommandTests(CommandCase):
+    def setUp(self):
+        super().setUp()
+        self.fake("uv")
+        self.write({"art/cobble": ["Quay*", "Bridge"], "art/plaster": ["House"]}, "sets.json")
+        for name in ("cobble", "plaster"):
+            write_set(self.tmp / "art" / name, 2, (200, 90, 40))
+
+    def put(self, *args, **env):
+        return subprocess.run([sys.executable, str(SCRIPT), "material", "put", *args], env=dict(self.env, **env),
+                              cwd=str(self.tmp), capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+
+    def test_each_set_is_checked_and_then_blender_runs_the_script(self):
+        run = self.put("level.glb", "sets.json", "--out", "new.glb")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        first, second, last = self.calls()
+        for call, folder in ((first, "art/cobble"), (second, "art/plaster")):
+            self.assertEqual(call["prog"], "uv")
+            self.assertEqual(call["argv"][-3:], [str(SKILLS / "scene-look/scripts/material.py"), "check", folder])
+        self.assertEqual(last, {"prog": "blender", "argv": [
+            "-b", "--factory-startup", "--python-exit-code", "1", "-P", str(PUT_ON), "--",
+            "level.glb", "sets.json", "--out", "new.glb"]})
+
+    def test_a_refused_set_stops_it(self):
+        self.assertEqual(self.put("level.glb", "sets.json", "--out", "new.glb", FAKE_EXIT="1").returncode, 1)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_without_uv_it_says_so_and_starts_nothing(self):
+        (self.tmp / "bin/uv").unlink()
+        run = self.put("level.glb", "sets.json", "--out", "new.glb")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("astral.sh/uv", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_wrong_files_are_named_and_start_nothing(self):
+        self.write("{", "broken.json")
+        self.write([], "list.json")
+        self.write({}, "empty.json")
+        self.write({"art/cobble": "Quay"}, "text.json")
+        self.write({"art/cobble": [""]}, "blank.json")
+        self.write({"art/gone": ["Quay"]}, "gone-set.json")
+        (self.tmp / "level.obj").write_bytes(b"x")
+        for args, words in ((("gone.glb", "sets.json", "--out", "new.glb"), "gone.glb"),
+                            (("level.obj", "sets.json", "--out", "new.glb"), "level.obj"),
+                            (("level.glb", "sets.json", "--out", "./level.glb"), "level.glb"),
+                            (("level.glb", "broken.json", "--out", "new.glb"), "broken.json"),
+                            (("level.glb", "list.json", "--out", "new.glb"), "list.json"),
+                            (("level.glb", "empty.json", "--out", "new.glb"), "empty.json"),
+                            (("level.glb", "text.json", "--out", "new.glb"), "art/cobble"),
+                            (("level.glb", "blank.json", "--out", "new.glb"), "art/cobble"),
+                            (("level.glb", "gone-set.json", "--out", "new.glb"), "art/gone")):
+            with self.subTest(args):
+                run = self.put(*args)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(words, run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_wrong_arguments_exit_2(self):
+        for args in ((), ("level.glb",), ("level.glb", "sets.json"), ("level.glb", "sets.json", "--out", "new.gltf")):
+            self.assertEqual(self.put(*args).returncode, 2)
+        self.assertEqual(self.calls(), [])
+
+
+class AssignTests(unittest.TestCase):
+    """Which set goes on which mesh; needs no bpy."""
+
+    def test_names_and_patterns(self):
+        assign = load(PUT_ON).assign
+        sets = {"cobble": ["Quay*", "Quay_A"], "plaster": ["House"]}
+        self.assertEqual(assign(sets, ["Quay_A", "Quay_B", "House", "house", "Tree"]),
+                         ({"Quay_A": "cobble", "Quay_B": "cobble", "House": "plaster"}, []))
+
+    def test_every_problem_is_named(self):
+        assign = load(PUT_ON).assign
+        _, problems = assign({"cobble": ["Quay*", "Gone"], "plaster": ["*_A", "Lost*"]}, ["Quay_A", "Quay_B"])
+        self.assertEqual(len(problems), 3, problems)
+        for words in ("Gone", "Lost*", "Quay_A"):
+            self.assertIn(words, " ".join(problems))
+
+
+class PutCase(BlenderCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        write_set(cls.tmp / "art/cobble", 2, (200, 90, 40))
+        write_set(cls.tmp / "art/plaster", 0.5, (220, 220, 210))
+
+    @classmethod
+    def run_script(cls, script, *args):
+        words = [str(script) if word == str(LOOK) else word for word in runner()]
+        return subprocess.run([*words, *args], cwd=str(cls.tmp), capture_output=True, text=True, timeout=110,
+                              stdin=subprocess.DEVNULL)
+
+    @classmethod
+    def put(cls, source, sets, out):
+        (cls.tmp / "sets.json").write_text(json.dumps(sets), encoding="utf-8")
+        return cls.run_script(PUT_ON, source, "sets.json", "--out", out)
+
+    def assert_tile(self, reader, name, metres):
+        """Every edge is as long on the picture as in the world."""
+        attributes = reader.primitive(name)["attributes"]
+        points, uvs = reader.numbers(attributes["POSITION"]), reader.numbers(attributes["TEXCOORD_0"])
+        corners = [int(row[0]) for row in reader.numbers(reader.primitive(name)["indices"])]
+        for i in range(0, len(corners), 3):
+            for a, b in ((0, 1), (1, 2), (2, 0)):
+                one, other = corners[i + a], corners[i + b]
+                self.assertAlmostEqual(math.dist(points[one], points[other]),
+                                       math.dist(uvs[one], uvs[other]) * metres, places=4)
+
+    def assert_set(self, reader, name, folder):
+        material = reader.material(name)
+        self.assertEqual(material["name"], folder)
+        pbr = material["pbrMetallicRoughness"]
+        self.assertEqual(material["occlusionTexture"]["index"], pbr["metallicRoughnessTexture"]["index"])
+        document = reader.document
+        for texture, part in ((pbr["baseColorTexture"], "basecolor"), (material["normalTexture"], "normal"),
+                              (pbr["metallicRoughnessTexture"], "orm")):
+            image = document["images"][document["textures"][texture["index"]]["source"]]
+            view = document["bufferViews"][image["bufferView"]]
+            self.assertIn(part, image["name"])
+            self.assertEqual(load(SCRIPT).image_size(reader.binary[view.get("byteOffset", 0):][:view["byteLength"]]),
+                             (16, 16))
+
+
+BLEND = """
+import bpy, sys
+bpy.ops.wm.read_factory_settings(use_empty=True)
+link = bpy.context.scene.collection.objects.link
+def box(name, size, at, material):
+    x, y, z = (value / 2 for value in size)
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([(a * x, b * y, c * z) for c in (-1, 1) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))], [],
+                     [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)])
+    mesh.materials.append(bpy.data.materials.get(material) or bpy.data.materials.new(material))
+    made = bpy.data.objects.new(name, mesh)
+    made.location = at
+    link(made)
+    return made
+floor = box("Floor", (4, 4, 0.2), (2, 2, -0.1), "Old")
+floor["walk"] = 7
+row = floor.modifiers.new("Row", "ARRAY")
+row.count, row.use_relative_offset, row.use_constant_offset = 2, False, True
+row.constant_offset_displace = (4, 0, 0)
+wall = box("Wall", (4, 0.5, 2), (2, 0, 1), "Old")
+other = bpy.data.objects.new("Wall_B", wall.data)
+other.location, other.rotation_euler = (0.3, 2, 1), (0, 0, 1.5707963)
+link(other)
+door = box("Door", (1, 0.1, 2), (5, 0, 1), "Wood")
+thick = door.modifiers.new("Row", "ARRAY")
+thick.count = 3
+for frame, turn in ((1, 0), (20, 1.5)):
+    door.rotation_euler.z = turn
+    door.keyframe_insert("rotation_euler", frame=frame)
+bpy.context.scene.frame_set(1)
+box("Cutter", (1, 1, 1), (2, 2, 1), "Old").hide_render = True
+bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])
+"""
+
+
+class PutOnBlendTests(PutCase):
+    """One put on a .blend with two instances, modifiers, an extra, an animation and a hidden cutter."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        (cls.tmp / "make.py").write_text(BLEND, encoding="utf-8")
+        made = cls.run_script(cls.tmp / "make.py", str(cls.tmp / "level.blend"))
+        before = (cls.tmp / "level.blend").read_bytes()
+        cls.put_run = cls.put("level.blend", {"art/cobble": ["Floor"], "art/plaster": ["Wall*"]}, "out/new.glb")
+        if cls.put_run.returncode:
+            raise AssertionError(made.stdout + made.stderr + cls.put_run.stdout + cls.put_run.stderr)
+        cls.same = before == (cls.tmp / "level.blend").read_bytes()
+        cls.new = Reader(cls.tmp / "out/new.glb")
+
+    def test_the_source_is_unchanged_and_nothing_else_is_written(self):
+        self.assertTrue(self.same)
+        self.assertEqual(os.listdir(self.tmp / "out"), ["new.glb"])
+
+    def test_both_sets_are_on_at_their_size_in_metres(self):
+        for name, folder, metres in (("Floor", "cobble", 2), ("Wall", "plaster", 0.5), ("Wall_B", "plaster", 0.5)):
+            with self.subTest(name):
+                self.assert_set(self.new, name, folder)
+                self.assert_tile(self.new, name, metres)
+
+    def test_the_modifier_is_applied_before_the_projection(self):
+        attributes = self.new.primitive("Floor")["attributes"]
+        points, normals, uvs = (self.new.numbers(attributes[key]) for key in ("POSITION", "NORMAL", "TEXCOORD_0"))
+        uvs = [uv for uv, normal in zip(uvs, normals) if normal[1] > 0.9]
+        self.assertAlmostEqual(max(p[0] for p in points) - min(p[0] for p in points), 8, places=4)
+        self.assertAlmostEqual(max(uv[0] for uv in uvs) - min(uv[0] for uv in uvs), 4, places=4)
+
+    def test_instances_stand_elsewhere_on_the_picture(self):
+        self.assertNotEqual(self.new.nodes["Wall"]["mesh"], self.new.nodes["Wall_B"]["mesh"])
+        one, other = (sorted(self.new.numbers(self.new.primitive(name)["attributes"]["TEXCOORD_0"]))
+                      for name in ("Wall", "Wall_B"))
+        self.assertGreater(max(math.dist(a, b) for a, b in zip(one, other)), 0.1)
+
+    def test_names_extras_animation_and_other_materials_stay(self):
+        self.assertEqual(set(self.new.nodes), {"Floor", "Wall", "Wall_B", "Door"})
+        self.assertIn("Cutter", self.put_run.stdout)
+        self.assertEqual(self.new.nodes["Floor"]["extras"]["walk"], 7)
+        self.assertEqual(self.new.material("Door")["name"], "Wood")
+        points = self.new.numbers(self.new.primitive("Door")["attributes"]["POSITION"])
+        self.assertAlmostEqual(max(p[0] for p in points) - min(p[0] for p in points), 3, places=4)
+        targets = {self.new.document["nodes"][channel["target"]["node"]]["name"]
+                   for animation in self.new.document["animations"] for channel in animation["channels"]}
+        self.assertEqual(targets, {"Door"})
+
+
+class PutOnGlbTests(PutCase):
+    def level(self):
+        glb = Glb()
+        cloth = glb.material("Cloth", pbr={"baseColorTexture": glb.texture("weave", png(8, 8, lambda x, y: (9, 200, 9)))})
+        glb.node("Floor", glb.mesh((4, 0, 4), cloth, TOP, colour=(0.5, 1, 1, 1)), extras={"walk": True})
+        glb.node("Rug", glb.mesh((1, 0, 1), cloth, TOP, colour=(1, 0.5, 1, 1)), (0, 1, 0))
+        glb.write(self.tmp / "level.glb")
+        return (self.tmp / "level.glb").read_bytes()
+
+    def test_vertex_colours_extras_and_other_materials_stay(self):
+        before = self.level()
+        run = self.put("level.glb", {"art/cobble": ["Floor"]}, "new.glb")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual((self.tmp / "level.glb").read_bytes(), before)
+        new = Reader(self.tmp / "new.glb")
+        self.assert_set(new, "Floor", "cobble")
+        self.assert_tile(new, "Floor", 2)
+        for name, channel in (("Floor", 0), ("Rug", 1)):
+            for _, _, colour in new.corners(name):
+                self.assertAlmostEqual(colour[channel], 0.5, delta=0.01)
+        self.assertEqual(new.nodes["Floor"]["extras"], {"walk": True})
+        rug = new.material("Rug")
+        self.assertEqual(rug["name"], "Cloth")
+        self.assertIn("baseColorTexture", rug["pbrMetallicRoughness"])
+
+    def test_a_wrong_name_writes_nothing(self):
+        before = self.level()
+        for sets, words in (({"art/cobble": ["Floor", "Roof*"]}, "Roof*"),
+                            ({"art/cobble": ["Floor"], "art/plaster": ["F*"]}, "Floor")):
+            with self.subTest(words):
+                run = self.put("level.glb", sets, "wrong.glb")
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(words, run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+                self.assertFalse((self.tmp / "wrong.glb").exists())
+        self.assertEqual((self.tmp / "level.glb").read_bytes(), before)
 
 
 if __name__ == "__main__":
