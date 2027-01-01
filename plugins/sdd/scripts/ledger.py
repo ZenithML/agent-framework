@@ -257,7 +257,10 @@ def summary_lines(latest, docs_root):
             if needed or stage in ("test", "lint", "review"):
                 notes.append(f"- **{WORDS[stage]}:** skipped, {md_cell(entry.get('reason'))}")
         elif stage not in ("readiness", "known-failures"):
-            passed.append(WORDS[stage])
+            if stage == "test" and entry.get("reason"):  # what ran: affected tests, or the whole command and why
+                passed.append(f"{WORDS[stage]} ({md_cell(entry['reason'])})")
+            else:
+                passed.append(WORDS[stage])
     return [f"Checked: {', '.join(passed) or 'nothing passed'}."] + ([""] + notes if notes else [])
 
 

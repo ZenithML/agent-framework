@@ -13,12 +13,17 @@ Harness-agnostic (python3 standard library only). Three subcommands:
             measured before and is missing after.
   lint      run the repository's own linter on the parts the change touches and record the `lint` stage
             in the ledger. Problems that the merge base has too do not count. No linter: nothing happens.
+  tests     run the tests that the change needs and record the `test` stage. With CI that tests pull requests
+            only the affected tests run (affected.py picks them); otherwise the whole test command runs.
+            A passing run is reused when only documentation changed since.
 
 Usage:
   evidence.py snapshot --label <name> [--out DIR] [--config PATH] [--only test,lint,...]
                        [--paths P ...] [--metric-cmd CMD ...] [--bench-runs N]
                        [--timeout SECONDS] [--json] [--test-files FILE ...] [--touched REF]
   evidence.py lint [--base REF] [--config PATH] [--timeout SECONDS]
+  evidence.py tests [--scope auto|affected|full] [--files F ...] [--base REF] [--config PATH]
+                    [--again] [--no-record] [--timeout SECONDS]
   evidence.py compare BEFORE.json AFTER.json [--max-coverage-drop PTS]
                        [--max-bench-regression PCT] [--allow-fewer-tests]
                        [--lower-is-better NAME ...] [--higher-is-better NAME ...]
@@ -34,7 +39,9 @@ is filled with --paths; without --paths that command is skipped and noted.
 --metric-cmd runs an extra command only for the `METRIC` lines it prints (for example a count of
 remaining uses of an old API); a failing --metric-cmd is a usage error, not evidence.
 --test-files runs `commands.testOne` once for each file (its `{file}` is filled in) and records the
-result per file under `test_files`. Without --only, nothing else runs.
+result per file under `test_files`. Without commands.testOne, each file runs with the runner of its test command
+(pytest, unittest, Jest, Vitest, node --test, go test); a runner that cannot run one file is a usage error.
+Without --only, nothing else runs.
 --touched REF skips a type check that detect.py found in a subfolder when the change since REF has no file there.
 A type check at the root and a configured one always run.
 Snapshots land in --out (default .review/evidence) as <label>.json; a .review/ directory gets a
@@ -46,8 +53,10 @@ import importlib.util
 import json
 import math
 import os
+import posixpath
 import re
 import shlex
+import signal
 import statistics
 import subprocess
 import sys
@@ -66,6 +75,8 @@ def sibling(name):
 
 
 detect = sibling("detect")
+affected = sibling("affected")
+ledger = sibling("ledger")
 VERSION = 1
 CHECKS = ["typecheck", "lint", "build", "test", "coverage", "bench", "verify"]
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -192,18 +203,34 @@ def git(root, *args):
         return ""
 
 
+def kill_tree(proc):
+    """Kill the shell and everything it started, so that a child holding the output pipe cannot block the run."""
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)  # the shell runs in its own session (start_new_session)
+        else:
+            proc.kill()
+    except OSError:
+        pass
+
+
 def run(cmd, root, timeout, ci=False):
     start = time.time()
     env = {**os.environ, "CI": "true"} if ci else None  # a test runner must not start to watch files
+    proc = subprocess.Popen(cmd, shell=True, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env=env,
+                            start_new_session=os.name == "posix")
     try:
-        proc = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=timeout, env=env,
-                              stdin=subprocess.DEVNULL)
-        code, out = proc.returncode, (proc.stdout or "") + "\n" + (proc.stderr or "")
-    except subprocess.TimeoutExpired as e:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        code, out = proc.returncode, (stdout or "") + "\n" + (stderr or "")
+    except subprocess.TimeoutExpired:
+        kill_tree(proc)
+        try:
+            stdout, _ = proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:  # a process that left the group still holds the pipe
+            stdout = ""
         code = 124
-        out = clean((e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or ""))
-        out += f"\n[evidence] timed out after {timeout}s"
+        out = clean(stdout) + f"\n[evidence] timed out after {timeout}s"
     return code, out, round(time.time() - start, 3), start
 
 
@@ -252,9 +279,25 @@ def snapshot(args):
     untouched = leave_untouched(found, cfg, root, args.touched) if args.touched else []
     commands.update({name: detect.one_line(parts) for name, parts in found.items()})
     test_one = commands.get("testOne") or ""
-    if args.test_files and "{file}" not in test_one:
+    if args.test_files and test_one and "{file}" not in test_one:
         print("--test-files needs commands.testOne with a {file} placeholder", file=sys.stderr)
         return 2
+    single = {}  # without commands.testOne: each file with the runner of its test command
+    if args.test_files and not test_one:
+        try:
+            parts = detect.commands(root, cfg, ["test"])[0]["test"]
+        except detect.DetectError as e:
+            print(e, file=sys.stderr)
+            return 2
+        repo = detect.Repo(root)
+        for given in args.test_files:
+            name = os.path.normpath(given).replace(os.sep, "/")
+            folder, cmd, why = affected.single_file(repo, parts, name)
+            if cmd is None:
+                print(f"--test-files cannot run {name}: {why}. Set commands.testOne with a {{file}} placeholder",
+                      file=sys.stderr)
+                return 2
+            single[name] = (folder, cmd)
 
     snap = {"version": VERSION, "label": args.label,
             "created": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
@@ -301,8 +344,11 @@ def snapshot(args):
             snap["bench"] = {"runs": durations, "median": statistics.median(durations)}
     for given in args.test_files:
         name = os.path.normpath(given).replace(os.sep, "/")
-        cmd = test_one.replace("{file}", shlex.quote(name))
-        code, out, secs, _ = run(cmd, root, args.timeout, ci=True)
+        if test_one:
+            folder, cmd = root, test_one.replace("{file}", shlex.quote(name))
+        else:
+            folder, cmd = root / single[name][0], single[name][1]
+        code, out, secs, _ = run(cmd, folder, args.timeout, ci=True)
         snap["test_files"] = snap["test_files"] or {}
         snap["test_files"][name] = {"cmd": cmd, "exit": code, "seconds": secs, "tests": parse_tests(out),
                                     "tail": "\n".join(clean(out).rstrip().splitlines()[-TAIL:])}
@@ -455,7 +501,12 @@ def nothing_to_lint(root, message):
 
 def record_lint(root, *result):
     """Write the result to the ledger. 0, or 2 when it could not be written."""
-    written = subprocess.run([sys.executable, str(Path(__file__).with_name("ledger.py")), "record", "--stage", "lint",
+    return record_stage(root, "lint", *result)
+
+
+def record_stage(root, stage, *result):
+    """Write one stage's result to the ledger. 0, or 2 when it could not be written."""
+    written = subprocess.run([sys.executable, str(Path(__file__).with_name("ledger.py")), "record", "--stage", stage,
                               *result], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if written.returncode != 0:
         print(written.stderr.strip() or "the ledger could not be written", file=sys.stderr)
@@ -532,6 +583,227 @@ def tree_state(root):
     """{tracked file that differs from HEAD: its content's id}, to see what a command edited."""
     names = (detect.git("diff", "--name-only", "-z", "HEAD", "--", cwd=root) or "").split("\0")[:-1]
     return {n: detect.git("hash-object", "--", n, cwd=root) for n in names}
+
+
+# ---------------------------------------------------------------- tests
+
+TESTS_RECORD = ".review/evidence/tests.json"
+MAX_PICKED = 200  # above this many test files the whole command runs: picking is not worth more
+
+
+def read_record(root):
+    try:
+        return json.loads((root / TESTS_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def write_record(root, state):
+    out = root / TESTS_RECORD
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if not (root / ".review/.gitignore").exists():
+        (root / ".review/.gitignore").write_text("*\n", encoding="utf-8")
+    out.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+
+def reusable(prev, head, base, commands, mode, root, docs_root):
+    """A passing run that still holds: same base and commands, a scope at least as wide, and HEAD is the same
+    commit or only documentation changed since."""
+    if not prev or prev.get("status") != "ran" or prev.get("base") != base or prev.get("commands") != commands:
+        return False
+    if mode == "full" and prev.get("scope") != "full":
+        return False
+    sha = prev.get("sha") or ""
+    return sha == head or (bool(sha) and ledger.docs_only_change(sha, head, docs_root))
+
+
+def settle(root, record, state, not_recorded, wf=None, hint=False, reused=None):
+    """Record the stage when the tree is clean, keep the run for reuse, and print the line that says what ran."""
+    if record:
+        args = ["--status", state["status"], "--reason", state["reason"]]
+        if state["exit"] is not None:
+            args += ["--exit", str(state["exit"])]
+        if record_stage(root, "test", *args):
+            return 2
+        write_record(root, state)
+    shown = state["reason"].replace("affected: ", "affected, ", 1)
+    if wf and "CI tests" in state["reason"]:
+        shown += f" ({wf})"
+    if reused:
+        shown += f" (reused from {reused[:7]})"
+    print(f"test: {shown}")
+    if not record:
+        print(f"test: not recorded: {not_recorded}")
+    if hint:
+        print("All tests: evidence.py tests --scope full")
+    return 1 if state["status"] == "failed" else 0
+
+
+def run_cmd(root, folder, cmd, timeout, none_ok):
+    """Run one command of the test step in its folder and print its line. Returns (failed, exit code, found none)."""
+    code, out, secs, _ = run(cmd, root / folder, timeout, ci=True)
+    none = none_ok and affected.reports_none(cmd, code, out)
+    failed = code != 0 and not none
+    verdict = "no test ran" if none else f"FAIL (exit {code})" if failed else f"pass in {secs}s"
+    print(f"  {cmd}: {verdict}")
+    if failed:
+        print("\n".join(clean(out).rstrip().splitlines()[-TAIL:]))
+    return failed, code, none
+
+
+def full_run(root, parts, args, state, record, not_recorded):
+    """Every command of the test step, as it is."""
+    for part in parts:
+        failed, code, _ = run_cmd(root, part["dir"], part["run"], args.timeout, none_ok=False)
+        if failed:
+            state.update(status="failed", reason=f"{part['run']} failed", exit=code)
+            break
+    return settle(root, record, state, not_recorded)
+
+
+def normal_file(name, root):
+    if Path(name).is_absolute():
+        name = os.path.relpath(name, root)
+    return posixpath.normpath(name.replace(os.sep, "/"))
+
+
+def tests(args):
+    root = detect.repo_root()
+    if root is None:
+        print("not inside a git repository", file=sys.stderr)
+        return 2
+    root = Path(root)
+    try:
+        cfg = detect.read_config(args.config)
+        found, broken = detect.commands(root, cfg, ["test"])
+        base, base_error = None, None
+        try:
+            base = detect.merge_base(args.base, cfg, root)
+        except detect.DetectError as e:
+            if args.base:
+                raise
+            base_error = str(e)
+    except detect.DetectError as e:
+        print(e, file=sys.stderr)
+        return 2
+    for name in broken:
+        print(f"NOTE: {name} is not valid JSON and was ignored")
+    parts = found["test"]
+    (root / ".review").mkdir(exist_ok=True)  # the ignore file first: the ledger's own folder must not make the tree dirty
+    if not (root / ".review/.gitignore").exists():
+        (root / ".review/.gitignore").write_text("*\n", encoding="utf-8")
+    dirty = bool(git(root, "status", "--porcelain").strip())
+    head = git(root, "rev-parse", "HEAD").strip()
+    not_recorded = ("the tree has uncommitted changes" if dirty else "--files was given" if args.files
+                    else "--no-record was given" if args.no_record else "there is no commit" if not head else None)
+    record = not_recorded is None
+    if not parts:
+        state = {"sha": head, "base": base, "scope": "full", "commands": [], "status": "skipped",
+                 "reason": "no test command in this repository", "exit": None}
+        return settle(root, record, state, not_recorded)
+    test_one = detect.section(cfg, "commands").get("testOne") or ""
+    glob = detect.section(cfg, "test").get("filePattern") or None
+    docs_root = str(detect.section(cfg, "docs").get("root") or "docs").strip("/") or "docs"
+    commands = [p["run"] for p in parts] + ([test_one] if test_one else [])
+    repo = detect.Repo(root)
+    branching = detect.section(cfg, "branching")
+    names = ([re.sub(r"^(refs/heads/|origin/)", "", args.base)] if args.base else
+             [n for n in (branching.get("devBranch"), branching.get("mainBranch")) if isinstance(n, str) and n]
+             or ["main", "master"])
+
+    wf = None
+    if args.scope == "full":
+        mode, why = "full", "all tests: requested with --scope full"
+    elif base is None:
+        mode, why = "full", f"all tests: {base_error}"
+    else:
+        wf = affected.ci_tests(repo, names, commands)
+        if wf:
+            mode, why = "affected", ""
+        else:
+            mode = "full"
+            why = ("all tests: nothing else tests this pull request" if args.scope == "affected"
+                   else "all tests: no workflow here tests pull requests")
+    state = {"sha": head, "base": base, "scope": mode, "commands": commands, "status": "ran", "reason": why,
+             "exit": 0}
+    prev = read_record(root)
+    if record and base and not args.again and reusable(prev, head, base, commands, mode, root, docs_root):
+        state.update(reason=prev["reason"], scope=prev["scope"])
+        return settle(root, True, state, None, wf, hint=mode == "affected", reused=prev.get("sha") or head)
+    if mode == "full":
+        return full_run(root, parts, args, state, record, not_recorded)
+
+    state.update(reason="", status="skipped", exit=None)
+    try:
+        changed = [normal_file(f, root) for f in args.files] if args.files else detect.changed(base, root)[0]
+    except detect.DetectError as e:
+        state.update(scope="full", reason=f"all tests: {e}", status="ran", exit=0)
+        return full_run(root, parts, args, state, record, not_recorded)
+    changed = list(dict.fromkeys(changed))
+    code_changed = [f for f in changed if not ledger.is_doc(f, docs_root)]
+    if not changed:
+        state["reason"] = "nothing changed"
+        return settle(root, record, state, not_recorded, wf, hint=True)
+    if not code_changed:
+        state["reason"] = "only documentation changed"
+        return settle(root, record, state, not_recorded, wf, hint=True)
+    picks = affected.pick(repo, code_changed, glob, docs_root)
+    tests_all = sorted({t for ts in picks.values() for t in ts})
+    if len(tests_all) > MAX_PICKED:
+        state.update(scope="full", reason=f"all tests: more than {MAX_PICKED} test files are affected",
+                     status="ran", exit=0)
+        return full_run(root, parts, args, state, record, not_recorded)
+    if tests_all:
+        n = len(tests_all)
+        print(f"picked {n} test file{'s' if n != 1 else ''}: " + ", ".join(tests_all[:10])
+              + (f" and {n - 10} more" if n > 10 else ""))
+    deps = affected.dependency_files(code_changed)
+    if deps:
+        print("files that can affect every test: " + ", ".join(deps))
+    explicit = set(args.files or [])
+    existing = [f for f in code_changed if f in repo.have]
+    by_path = {t for c, ts in picks.items() if c not in repo.have or c in explicit
+               or detect.LANGUAGES.get(posixpath.splitext(c)[1]) != "js" for t in ts}
+    covered, none, failure = [], [], None
+    for part in parts:
+        label = part["dir"] or "the root"
+        if not (detect.touched([part], code_changed) or detect.touched([part], tests_all)):
+            continue
+        p = affected.plan(repo, part, tests_all, by_path, existing, base, test_one)
+        if p["kind"] == "none":
+            none.append(label)
+            continue
+        ran = False
+        for cmd in p["runs"]:
+            failed, code, found_none = run_cmd(root, part["dir"], cmd, args.timeout, none_ok=True)
+            if failed:
+                failure = (cmd, code)
+                break
+            ran = ran or not found_none
+        if failure:
+            break
+        if ran:
+            covered.append((label, p))
+        else:
+            none.append(label)
+    if failure:
+        state.update(status="failed", reason=f"{failure[0]} failed", exit=failure[1])
+        return settle(root, record, state, not_recorded, wf, hint=True)
+    items = []
+    files_run = sorted({f for _, p in covered for f in p["files"]})
+    if files_run:
+        items.append(f"{len(files_run)} test file{'s' if len(files_run) != 1 else ''}")
+    items += sorted({p["note"] for _, p in covered if p["note"]})
+    if any(p["kind"] == "own" for _, p in covered):
+        items.append("the test command picks its own tests")
+    items += [f"the whole `{p['runs'][0]}`" for _, p in covered if p["kind"] == "whole"]
+    items += [f"no test covers {label}" for label in none]
+    if covered:
+        state.update(status="ran", exit=0, reason="affected: " + ", ".join(items) + "; CI tests the pull request")
+    else:
+        state.update(status="skipped", exit=None,
+                     reason="no test here covers the change; CI tests the pull request")
+    return settle(root, record, state, not_recorded, wf, hint=True)
 
 
 # ---------------------------------------------------------------- compare
@@ -701,6 +973,16 @@ def main(argv=None):
     p.add_argument("--config", help="default: $SDD_CONFIG, else .claude/sdd/config.json")
     p.add_argument("--timeout", type=int, default=1800, help="seconds per command run")
 
+    t = sub.add_parser("tests", help="run the tests that the change needs and record the test stage")
+    t.add_argument("--scope", choices=("auto", "affected", "full"), default="auto",
+                   help="auto: affected when CI tests pull requests, else full (default)")
+    t.add_argument("--files", nargs="+", metavar="F", help="the change is these files (repository-relative)")
+    t.add_argument("--base", help="the branch the change will merge into")
+    t.add_argument("--config", help="default: $SDD_CONFIG, else .claude/sdd/config.json")
+    t.add_argument("--again", action="store_true", help="run even when the same passing run is recorded")
+    t.add_argument("--no-record", action="store_true", help="do not write the ledger or the reuse record")
+    t.add_argument("--timeout", type=int, default=1800, help="seconds per command run")
+
     c = sub.add_parser("compare", help="diff two snapshots; exit 1 on regression")
     c.add_argument("before")
     c.add_argument("after")
@@ -721,6 +1003,8 @@ def main(argv=None):
         return snapshot(args)
     if args.cmd == "lint":
         return lint(args)
+    if args.cmd == "tests":
+        return tests(args)
     return compare(args)
 
 
