@@ -852,6 +852,59 @@ class BakeTests(BlenderCase):
         self.assertEqual(os.listdir(self.tmp / "out"), ["baked.glb"])
 
 
+class HiddenPointTests(BlenderCase):
+    """Points that no one sees must not darken the visible part of their face. The sun stands in the south."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        glb = Glb()
+        glb.node("Floor", glb.mesh((12, 0, 12), None, TOP))
+        glb.node("Wall", glb.mesh((6, 6, 0.5)), (0, 3, -5))  # its south face is at z -4.75
+        glb.node("Plate", glb.mesh((1.3, 1.5, 0.05)), (0, 3, -4.725))
+        glb.node("Sunk", glb.mesh((1.3, 2, 1.3)), (3, 0.5, 2))  # from 0.5 under the floor to 1.5 over it
+        glb.node("Shelf", glb.mesh((3, 0.1, 3)), (-3, 0.4, 2))  # the floor under it is in the open
+        glb.write(cls.tmp / "hidden.glb")
+        cls.write_look("south.json", plain_look(
+            sun={"azimuth": 180, "height": 30, "color": "#FFFFFF", "strength": 2, "softness": 1}))
+        run = cls.run_look("bake", "south.json", "hidden.glb", "--out", "hidden-baked.glb", "--detail", "0.4")
+        if run.returncode:
+            raise AssertionError(run.stdout + run.stderr)
+        cls.baked = Reader(cls.tmp / "hidden-baked.glb")
+        cls.open = cls.baked.light("Floor", lambda position, normal: position[2] > 5 and abs(position[0]) < 2)[0]
+
+    def levels(self, name, where):
+        found = [colour[0] for position, normal, colour in self.baked.corners(name) if where(position, normal)]
+        self.assertTrue(found, name)
+        return found
+
+    def test_the_wall_under_a_thin_plate_is_as_bright_as_beside_it(self):
+        beside = self.levels("Wall", lambda p, n: n[2] > 0.9 and 1.2 < abs(p[0]) < 2 and abs(p[1]) < 1)
+        under = self.levels("Wall", lambda p, n: n[2] > 0.9 and abs(p[0]) < 0.6 and abs(p[1]) < 0.7)
+        middle = sum(beside) / len(beside)
+        for value in under:
+            self.assertAlmostEqual(value, middle, delta=0.05)
+
+    def test_the_floor_inside_a_sunk_box_takes_the_light_in_front_of_it(self):
+        # the first row of points inside the south side, which share triangles with the visible floor
+        for value in self.levels("Floor", lambda p, n: abs(p[0] - 3) < 0.6 and 2.26 < p[2] < 2.64):
+            self.assertGreater(value, 0.8 * self.open)
+
+    def test_a_wall_under_the_floor_takes_the_light_above_it(self):
+        def south(low, high):
+            return self.levels("Sunk", lambda p, n: n[2] > 0.9 and low < p[1] + 0.5 < high)
+
+        above = south(0.2, 1.4)
+        for value in south(-0.6, -0.01):
+            self.assertGreater(value, 0.8 * sum(above) / len(above))
+
+    def test_cast_shadows_stay(self):
+        behind = self.levels("Floor", lambda p, n: abs(p[0] - 3) < 0.5 and 0 < p[2] < 1.2)
+        under_the_shelf = self.levels("Floor", lambda p, n: abs(p[0] + 3) < 0.8 and 1 < p[2] < 2)
+        self.assertLess(max(behind), 0.45 * self.open)
+        self.assertLess(max(under_the_shelf), 0.45 * self.open)
+
+
 class RefusedBakeTests(BlenderCase):
     def test_a_moving_mesh_is_named_and_nothing_is_written(self):
         glb = Glb()
