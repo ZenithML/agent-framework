@@ -99,6 +99,58 @@ class Scratch(unittest.TestCase):
         self.commit("change a")
 
 
+class MoreScopes(Scratch):
+    def test_auto_without_ci_is_full_but_documentation_only_is_skipped(self):  # AT-12, AT-2
+        os.remove(self.root / ".github/workflows/ci.yml")
+        self.commit("no workflow")
+        self.feature()
+        self.write("docs/guide.md", "words\n")
+        self.commit("docs")
+        r = self.run_tests()
+        self.assertIn("test: only documentation changed", r.stdout)
+        self.assertNotIn("pass in", r.stdout)
+        self.assertEqual(self.last_test()["reason"], "only documentation changed")
+
+    def test_nothing_changed_is_skipped_even_without_ci(self):  # AT-12
+        os.remove(self.root / ".github/workflows/ci.yml")
+        self.commit("no workflow")
+        self.feature()
+        r = self.run_tests("--scope", "affected")
+        self.assertIn("test: nothing changed", r.stdout)
+        self.assertNotIn("pass in", r.stdout)
+
+    def test_files_with_nothing_covering_them_run_the_whole_command_even_with_ci(self):  # AT-13
+        self.feature()
+        self.write("src/c.py", "def three():\n    return 3\n")
+        self.commit("module without a test")
+        r = self.run_tests("--files", "src/c.py")
+        self.assertIn(f"{FULL}: pass", r.stdout)  # --files is not recorded, so the output says it
+        self.assertIn("the whole", r.stdout)
+
+    def test_several_failures_all_run_and_are_counted(self):  # AT-4, run every part
+        self.feature()
+        self.change_a(value=2)
+        self.write("src/b.py", "def two():\n    return 3\n")
+        self.commit("break b")
+        r = self.run_tests()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("-p test_a.py: FAIL", r.stdout)
+        self.assertIn("-p test_b.py: FAIL", r.stdout)
+        self.assertIn("1 more failed", self.last_test()["reason"])
+
+    def test_the_remote_default_branch_is_a_base_too(self):  # detect fallback, names of the base
+        self.git("branch", "-m", "main", "trunk")
+        self.git("update-ref", "refs/remotes/origin/trunk", "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        self.workflow(WORKFLOW.format(run=FULL).replace("branches: [main]", "branches: [trunk]"))
+        self.commit("trunk workflow")
+        self.feature()
+        self.change_a()
+        r = subprocess.run([sys.executable, str(SCRIPT), "tests"], cwd=self.root, capture_output=True, text=True,
+                           env=ENV, timeout=120)
+        self.assertIn("CI tests the pull request", r.stdout)
+
+
 class AffectedRuns(Scratch):
     def test_s1_with_pull_request_ci_only_the_affected_test_runs(self):  # AT-1, AT-2, AT-19
         self.feature()
@@ -133,8 +185,9 @@ class AffectedRuns(Scratch):
         self.assertEqual(self.last_test()["reason"], "all tests: requested with --scope full")
         os.remove(self.root / ".github/workflows/ci.yml")  # not committed: this run is not recorded
         r = self.run_tests("--scope", "affected")
-        self.assertIn(f"{FULL}: pass", r.stdout)
-        self.assertIn("all tests: nothing else tests this pull request", r.stdout)
+        self.assertIn("-p test_a.py: pass", r.stdout)
+        self.assertNotIn("test_b", r.stdout)
+        self.assertIn("nothing else tests this pull request", r.stdout)
 
     def test_s4_a_failing_affected_test_fails_the_run(self):  # AT-4
         self.feature()
