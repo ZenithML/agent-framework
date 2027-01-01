@@ -43,6 +43,8 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9_]*$")
 # The same limits catch only 3 of 131 colour pictures cropped and resized back, and none shifted: a texture that
 # looks alike at its edges tiles by eye, and no edge measure tells it from a seamless one.
 SEAM_FACTOR, SEAM_LEVELS = 8, 6
+# From here on a tile may have been cropped, or may be genuine: `make` asks a person to look.
+LOOK_FACTOR, LOOK_LEVELS = 3, 2
 # A normal map points out of the surface: blue averages 200 or more. Genuine sets average 214 and up; colour
 # pictures 175 and down; an orm with metal everywhere, 252, fails on red. Red and green average within
 # NORMAL_WINDOW of the middle, 128: genuine sets are at most 27 off; the corrugated-iron orm is 126 off.
@@ -116,28 +118,37 @@ def to_bytes(values):
     return np.clip(np.round(values * 255), 0, 255).astype(np.uint8)
 
 
-def edge_problem(pixels):
-    """The seam rule across the first and last columns of PIXELS (int16, rows, columns, channels), or None.
-
-    Returns (edge, inside): the mean edge difference and the mean neighbour difference, in levels.
-    """
+def edge_differences(pixels):
+    """(edge, inside, high) of PIXELS (int16, rows, columns, channels), in levels: the mean difference between the
+    first and last column, and the mean and the 98th percentile of those between neighbouring columns."""
     edge_pixels = np.abs(pixels[:, 0] - pixels[:, -1]).sum(axis=1, dtype=np.int32) / 3.0
     inside_pixels = (np.abs(pixels[:, 1:] - pixels[:, :-1]).sum(axis=2, dtype=np.int32) / 3.0).ravel()
-    edge, inside = float(edge_pixels.mean()), float(inside_pixels.mean())
-    if edge > SEAM_FACTOR * inside + SEAM_LEVELS and edge > float(np.percentile(inside_pixels, 98)):
-        return edge, inside
-    return None
+    return float(edge_pixels.mean()), float(inside_pixels.mean()), float(np.percentile(inside_pixels, 98))
+
+
+def both_edges(rgb):
+    """(name, edge, inside, high) for the columns and then for the rows."""
+    pixels = rgb.astype(np.int16)
+    for axis, view in (("column", pixels), ("row", pixels.transpose(1, 0, 2))):
+        yield (axis, *edge_differences(view))
 
 
 def seam_problem(rgb):
     """The seam rule across the columns, then across the rows: a sentence saying so, or None."""
-    pixels = rgb.astype(np.int16)
-    for axis, view in (("column", pixels), ("row", pixels.transpose(1, 0, 2))):
-        found = edge_problem(view)
-        if found:
-            edge, inside = found
+    for axis, edge, inside, high in both_edges(rgb):
+        if edge > SEAM_FACTOR * inside + SEAM_LEVELS and edge > high:
             return f"has a visible seam: its first and last {axis} differ by {edge:.1f} levels, neighbours by {inside:.1f}"
     return None
+
+
+def seam_question(label, rgb):
+    """The `LOOK:` line for a tile whose edge may be a seam though the rule lets it pass, or None."""
+    found = [f"first and last {axis} differ by {edge:.1f} levels, neighbours by {inside:.1f}"
+             for axis, edge, inside, _ in both_edges(rgb) if edge > LOOK_FACTOR * inside + LOOK_LEVELS]
+    if not found:
+        return None
+    return (f"LOOK: {label} may not close at its edges ({'; '.join(found)}). View it repeated 2 x 2; if you see a line, "
+            "run `game_art.py edit background-tile` on it and make the set again.")
 
 
 def normal_problem(rgb):
@@ -319,6 +330,9 @@ def make(color, out, metres, roughness=0.8, metal=0.0, depth=1.0, name=None, aut
     except BaseException:
         shutil.rmtree(build, ignore_errors=True)
         raise
+    question = seam_question(color.name, rgb)
+    if question:
+        print(question)
 
 
 # --- fetch from Poly Haven ----------------------------------------------------------------------

@@ -30,7 +30,7 @@ PASS_SAMPLES = 32
 MOST_WORK = 10  # a bake takes at most as long as this many passes over all points
 MOST_PASSES = 64  # over the points that stay noisy the longest
 NOISE = 0.03  # a point is done when its error is this share of its light; `smooth` halves it again
-WHITE = 0.8  # the stand-in that light is baked on, and what bounces it
+WHITE = 0.8  # the baked point itself; what light bounces off keeps its own colour
 CUT_SHARE = 0.02  # more corners over 1 than this are said
 MOST_TRIANGLES = 3_000_000
 COVER = 0.1  # metres: what lies this close on a surface hides it, such as a window on its wall
@@ -501,24 +501,34 @@ def split_edges(obj, detail, room):
 
 
 def stand_in(material):
-    """A white diffuse copy to bake on. It keeps the alpha, for its shadow, and the glow, which lights its neighbours."""
+    """A diffuse copy to bake on. It keeps the colour for the light that bounces off it, the alpha for its shadow, and
+    the glow, which lights its neighbours."""
     copy = material.copy()
     shader = principled(copy)
     if shader is None:
         return copy
     nodes, links = copy.node_tree.nodes, copy.node_tree.links
-    white = nodes.new("ShaderNodeBsdfDiffuse")
-    white.inputs["Color"].default_value = (WHITE, WHITE, WHITE, 1)
+    for node in nodes:  # an empty name means the active colours, and here those are the light
+        if node.type == "VERTEX_COLOR":
+            node.layer_name = node.layer_name or "Color"
+    # The baked point itself is seen like a camera sees it. There the surface is white, so that its own colour is not
+    # in its light, and has light even where the picture is clear.
+    seen = nodes.new("ShaderNodeLightPath").outputs["Is Camera Ray"]
+    diffuse, colour = nodes.new("ShaderNodeBsdfDiffuse"), nodes.new("ShaderNodeMix")
+    colour.data_type = "RGBA"
+    links.new(seen, colour.inputs["Factor"])
+    copy_input(copy, shader.inputs["Base Color"], colour.inputs[6])
+    colour.inputs[7].default_value = (WHITE, WHITE, WHITE, 1)
+    links.new(colour.outputs[2], diffuse.inputs["Color"])
     glow, both = nodes.new("ShaderNodeEmission"), nodes.new("ShaderNodeAddShader")
     copy_input(copy, shader.inputs["Emission Color"], glow.inputs["Color"])
     copy_input(copy, shader.inputs["Emission Strength"], glow.inputs["Strength"])
-    links.new(white.outputs[0], both.inputs[0])
+    links.new(diffuse.outputs[0], both.inputs[0])
     links.new(glow.outputs[0], both.inputs[1])
-    # The baked point itself is seen like a camera sees it, and has light even where the picture is clear.
     share, mix = nodes.new("ShaderNodeMath"), nodes.new("ShaderNodeMixShader")
     share.operation = "MAXIMUM"
     copy_input(copy, shader.inputs["Alpha"], share.inputs[0])
-    links.new(nodes.new("ShaderNodeLightPath").outputs["Is Camera Ray"], share.inputs[1])
+    links.new(seen, share.inputs[1])
     links.new(share.outputs[0], mix.inputs[0])
     links.new(nodes.new("ShaderNodeBsdfTransparent").outputs[0], mix.inputs[1])
     links.new(both.outputs[0], mix.inputs[2])
@@ -556,7 +566,7 @@ def strip_material(material):
     copy_input(material, shader.inputs["Alpha"], plain.inputs["Alpha"])
     emission, strength = shader.inputs["Emission Color"], shader.inputs["Emission Strength"].default_value
     lost = bool(emission.links) and strength > 0
-    glow = [0, 0, 0] if lost else [min(value * strength, 1) for value in emission.default_value[:3]]
+    glow = [0, 0, 0] if lost else [value * strength for value in emission.default_value[:3]]
     textured, colour = has_picture(shader.inputs["Base Color"]), plain_colour(shader.inputs["Base Color"])
     glows, added = False, None
     if max(glow) > 0:
@@ -564,7 +574,8 @@ def strip_material(material):
         # the corner colour is multiplied with the surface colour, so a plain one is divided out
         added = None if glows else glow if textured else [one / max(other, 1e-3) for one, other in zip(glow, colour)]
     if glows:
-        plain.inputs["Base Color"].default_value = (*glow, 1)
+        over = max(*glow, 1)  # all three are scaled down together, which keeps the hue
+        plain.inputs["Base Color"].default_value = (*(value / over for value in glow), 1)
     else:
         copy_input(material, shader.inputs["Base Color"], plain.inputs["Base Color"])
     links.new(plain.outputs[0], material.node_tree.get_output_node("CYCLES").inputs["Surface"])
