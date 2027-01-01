@@ -223,6 +223,10 @@ class RenderTests(RepoCase):
         self.record("known-failures", "skipped", None, "--reason", "none")
         self.assertEqual(self.summary(), ["Checked: tests, code review, pre-PR checks."])
 
+    def test_summary_says_which_tests_ran(self):  # AT-19: the test stage shows its reason when it ran
+        self.record("test", "ran", "0", "--reason", "affected: 4 test files; CI tests the pull request")
+        self.assertEqual(self.summary(), ["Checked: tests (affected: 4 test files; CI tests the pull request)."])
+
     def test_summary_names_failed_missing_and_skipped_required_stages(self):
         self.record_ok("readiness", profile="standard")
         self.record("test", "ran", "1")
