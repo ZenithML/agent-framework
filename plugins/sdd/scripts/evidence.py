@@ -315,7 +315,8 @@ def snapshot(args):
                 continue
             snap["skipped"].update({f"{name} in {folder}": "the change does not touch it" for folder in untouched})
         if not cmd:
-            snap["skipped"][name] = "none in this repository" if name in detect.NAMES else f"commands.{name} is not configured"
+            snap["skipped"][name] = (
+                "none in this repository" if name in detect.NAMES else f"commands.{name} is not configured")
             continue
         if "{changed_files}" in cmd:
             if not args.paths:
@@ -454,7 +455,8 @@ def new_problems(command, code, out, base, root, timeout):
         return None
     with tempfile.TemporaryDirectory() as temp:
         tree, links = Path(temp).resolve() / "base", []
-        if detect.git("-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", str(tree), base, cwd=root) is None:
+        added = detect.git("-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", str(tree), base, cwd=root)
+        if added is None:
             return None
         try:
             if not (tree / command["dir"]).is_dir():
@@ -639,25 +641,42 @@ def settle(root, record, state, not_recorded, wf=None, hint=False, reused=None):
     return 1 if state["status"] == "failed" else 0
 
 
-def run_cmd(root, folder, cmd, timeout, none_ok):
-    """Run one command of the test step in its folder and print its line. Returns (failed, exit code, found none)."""
+def run_cmd(root, folder, cmd, timeout, none_ok, source="config", tool=None):
+    """Run one command of the test step in its folder and print its line.
+
+    Returns (status, exit code, output). The status is ran, failed, none (the runner found no test to run; only
+    checked when none_ok) or missing (the program is not installed here; only checked when none_ok).
+    """
     code, out, secs, _ = run(cmd, root / folder, timeout, ci=True)
-    none = none_ok and affected.reports_none(cmd, code, out)
-    failed = code != 0 and not none
-    verdict = "no test ran" if none else f"FAIL (exit {code})" if failed else f"pass in {secs}s"
+    if none_ok and affected.reports_none(cmd, code, out, parse_tests(out)):
+        status, verdict = "none", "no test ran"
+    elif none_ok and code != 0 and missing_program(code, out, {"run": cmd, "source": source, "tool": tool}):
+        status, verdict = "missing", "the program is not installed here"
+    elif code != 0:
+        status, verdict = "failed", f"FAIL (exit {code})"
+    else:
+        status, verdict = "ran", f"pass in {secs}s"
     print(f"  {cmd}: {verdict}")
-    if failed:
+    if status == "failed":
         print("\n".join(clean(out).rstrip().splitlines()[-TAIL:]))
-    return failed, code, none
+    return status, code, out
+
+
+def failed_reason(failures):
+    """The first failing command, and how many more failed."""
+    more = len(failures) - 1
+    return f"{failures[0][0]} failed" + (f"; {more} more failed" if more else "")
 
 
 def full_run(root, parts, args, state, record, not_recorded):
-    """Every command of the test step, as it is."""
+    """Every command of the test step, as it is. All of them run, so that one run shows every failure."""
+    failures = []
     for part in parts:
-        failed, code, _ = run_cmd(root, part["dir"], part["run"], args.timeout, none_ok=False)
-        if failed:
-            state.update(status="failed", reason=f"{part['run']} failed", exit=code)
-            break
+        status, code, _ = run_cmd(root, part["dir"], part["run"], args.timeout, False, part["source"], part.get("tool"))
+        if status == "failed":
+            failures.append((part["run"], code))
+    if failures:
+        state.update(status="failed", reason=failed_reason(failures), exit=failures[0][1])
     return settle(root, record, state, not_recorded)
 
 
@@ -665,6 +684,12 @@ def normal_file(name, root):
     if Path(name).is_absolute():
         name = os.path.relpath(name, root)
     return posixpath.normpath(name.replace(os.sep, "/"))
+
+
+def remote_default(root):
+    """The default branch of origin, as origin/HEAD names it, or None."""
+    ref = git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD").strip()
+    return ref.replace("refs/remotes/origin/", "", 1) if ref.startswith("refs/remotes/origin/") else None
 
 
 def tests(args):
@@ -689,7 +714,7 @@ def tests(args):
     for name in broken:
         print(f"NOTE: {name} is not valid JSON and was ignored")
     parts = found["test"]
-    (root / ".review").mkdir(exist_ok=True)  # the ignore file first: the ledger's own folder must not make the tree dirty
+    (root / ".review").mkdir(exist_ok=True)  # the ignore file first: the ledger's folder must not make the tree dirty
     if not (root / ".review/.gitignore").exists():
         (root / ".review/.gitignore").write_text("*\n", encoding="utf-8")
     dirty = bool(git(root, "status", "--porcelain").strip())
@@ -707,102 +732,122 @@ def tests(args):
     commands = [p["run"] for p in parts] + ([test_one] if test_one else [])
     repo = detect.Repo(root)
     branching = detect.section(cfg, "branching")
-    names = ([re.sub(r"^(refs/heads/|origin/)", "", args.base)] if args.base else
-             [n for n in (branching.get("devBranch"), branching.get("mainBranch")) if isinstance(n, str) and n]
-             or ["main", "master"])
+    configured = [n for n in (branching.get("devBranch"), branching.get("mainBranch")) if isinstance(n, str) and n]
+    if args.base:
+        names = [re.sub(r"^(refs/heads/|origin/)", "", args.base)]
+    elif configured:
+        names = configured
+    else:
+        names = ["main", "master"] + [n for n in [remote_default(root)] if n]
 
-    wf = None
+    real, wf, mode, why = None, None, None, None
     if args.scope == "full":
         mode, why = "full", "all tests: requested with --scope full"
     elif base is None:
         mode, why = "full", f"all tests: {base_error}"
     else:
-        wf = affected.ci_tests(repo, names, commands)
-        if wf:
-            mode, why = "affected", ""
-        else:
-            mode = "full"
-            why = ("all tests: nothing else tests this pull request" if args.scope == "affected"
-                   else "all tests: no workflow here tests pull requests")
-    state = {"sha": head, "base": base, "scope": mode, "commands": commands, "status": "ran", "reason": why,
+        try:
+            real = list(dict.fromkeys(detect.changed(base, root)[0]))
+        except detect.DetectError as e:
+            mode, why = "full", f"all tests: {e}"
+        if real is not None:
+            wf = affected.ci_tests(repo, names, commands, real, docs_root)
+            if wf or args.scope == "affected":
+                mode = "affected"
+            else:
+                mode, why = "full", "all tests: no workflow here tests pull requests"
+    # without CI the affected tests run, and a part with none runs its whole command (--files: always)
+    fallback = mode == "affected" and (wf is None or bool(args.files))
+    suffix = "CI tests the pull request" if wf else "nothing else tests this pull request"
+    state = {"sha": head, "base": base, "scope": mode, "commands": commands, "status": "ran", "reason": why or "",
              "exit": 0}
+
     prev = read_record(root)
     if record and base and not args.again and reusable(prev, head, base, commands, mode, root, docs_root):
         state.update(reason=prev["reason"], scope=prev["scope"])
         return settle(root, True, state, None, wf, hint=mode == "affected", reused=prev.get("sha") or head)
+    if real is not None and args.scope != "full":
+        listed = [normal_file(f, root) for f in args.files] if args.files else real
+        if not listed:
+            state.update(reason="nothing changed", status="skipped", exit=None)
+            return settle(root, record, state, not_recorded, wf, hint=mode == "affected")
+        if all(ledger.is_doc(f, docs_root) for f in listed):
+            state.update(reason="only documentation changed", status="skipped", exit=None)
+            return settle(root, record, state, not_recorded, wf, hint=mode == "affected")
     if mode == "full":
         return full_run(root, parts, args, state, record, not_recorded)
 
-    state.update(reason="", status="skipped", exit=None)
-    try:
-        changed = [normal_file(f, root) for f in args.files] if args.files else detect.changed(base, root)[0]
-    except detect.DetectError as e:
-        state.update(scope="full", reason=f"all tests: {e}", status="ran", exit=0)
-        return full_run(root, parts, args, state, record, not_recorded)
-    changed = list(dict.fromkeys(changed))
-    code_changed = [f for f in changed if not ledger.is_doc(f, docs_root)]
-    if not changed:
-        state["reason"] = "nothing changed"
-        return settle(root, record, state, not_recorded, wf, hint=True)
-    if not code_changed:
-        state["reason"] = "only documentation changed"
-        return settle(root, record, state, not_recorded, wf, hint=True)
+    code_changed = [f for f in (normal_file(x, root) for x in args.files) if not ledger.is_doc(f, docs_root)] \
+        if args.files else [f for f in real if not ledger.is_doc(f, docs_root)]
+    all_changed = list(dict.fromkeys([*code_changed, *(f for f in real or [] if not ledger.is_doc(f, docs_root))]))
     picks = affected.pick(repo, code_changed, glob, docs_root)
     tests_all = sorted({t for ts in picks.values() for t in ts})
     if len(tests_all) > MAX_PICKED:
-        state.update(scope="full", reason=f"all tests: more than {MAX_PICKED} test files are affected",
-                     status="ran", exit=0)
+        state.update(scope="full", reason=f"all tests: more than {MAX_PICKED} test files are affected", exit=0)
         return full_run(root, parts, args, state, record, not_recorded)
     if tests_all:
         n = len(tests_all)
         print(f"picked {n} test file{'s' if n != 1 else ''}: " + ", ".join(tests_all[:10])
               + (f" and {n - 10} more" if n > 10 else ""))
-    deps = affected.dependency_files(code_changed)
+    deps = affected.dependency_files(all_changed)
     if deps:
         print("files that can affect every test: " + ", ".join(deps))
     explicit = set(args.files or [])
-    existing = [f for f in code_changed if f in repo.have]
-    by_path = {t for c, ts in picks.items() if c not in repo.have or c in explicit
-               or detect.LANGUAGES.get(posixpath.splitext(c)[1]) != "js" for t in ts}
-    covered, none, failure = [], [], None
-    for part in parts:
+    selected = [p for p in parts if detect.touched([p], all_changed) or detect.touched([p], tests_all)]
+    if not selected and fallback:
+        selected = parts
+
+    def followed(c, part):  # a changed JavaScript file under the part that the graph run follows
+        return c in repo.have and c not in explicit and detect.below(c, part["dir"]) and \
+            detect.LANGUAGES.get(posixpath.splitext(c)[1]) == "js"
+
+    ran, notes, failures, none_labels = [], [], [], []
+    for part in selected:
         label = part["dir"] or "the root"
-        if not (detect.touched([part], code_changed) or detect.touched([part], tests_all)):
-            continue
-        p = affected.plan(repo, part, tests_all, by_path, existing, base, test_one)
+        by_path = {t for c, ts in picks.items() if not followed(c, part) for t in ts}
+        p = affected.plan(repo, part, tests_all, by_path, all_changed, base, test_one, glob)
+        runs, whole = p["runs"], p["kind"] == "whole"
         if p["kind"] == "none":
-            none.append(label)
+            if not fallback:
+                none_labels.append(p["note"] or f"no test covers {label}")
+                continue
+            runs, whole = [part["run"]], True
+            none_labels.append(f"no test covers {label}")
+        covered, missing = False, False
+        for cmd in runs:
+            status, code, _ = run_cmd(root, part["dir"], cmd, args.timeout, True, part["source"], part.get("tool"))
+            if status == "failed":
+                failures.append((cmd, code))
+            elif status == "ran":
+                covered = True
+            elif status == "missing":
+                missing = True
+        if failures:
             continue
-        ran = False
-        for cmd in p["runs"]:
-            failed, code, found_none = run_cmd(root, part["dir"], cmd, args.timeout, none_ok=True)
-            if failed:
-                failure = (cmd, code)
-                break
-            ran = ran or not found_none
-        if failure:
-            break
-        if ran:
-            covered.append((label, p))
-        else:
-            none.append(label)
-    if failure:
-        state.update(status="failed", reason=f"{failure[0]} failed", exit=failure[1])
+        if covered:
+            ran.append((p, label, whole or (p["kind"] == "none"), runs))
+        elif missing:
+            notes.append(f"no runner here for {len(p['files']) or 1} test files")
+        elif p["kind"] != "none" or p["note"]:
+            notes.append(p["note"] or f"no test covers {label}")
+    if failures:
+        state.update(status="failed", reason=failed_reason(failures), exit=failures[0][1])
         return settle(root, record, state, not_recorded, wf, hint=True)
     items = []
-    files_run = sorted({f for _, p in covered for f in p["files"]})
+    files_run = sorted({f for p, _, _, _ in ran for f in p["files"]})
     if files_run:
         items.append(f"{len(files_run)} test file{'s' if len(files_run) != 1 else ''}")
-    items += sorted({p["note"] for _, p in covered if p["note"]})
-    if any(p["kind"] == "own" for _, p in covered):
+    items += sorted({p["note"] for p, _, _, _ in ran if p["note"]})
+    if any(p["kind"] == "own" for p, _, _, _ in ran):
         items.append("the test command picks its own tests")
-    items += [f"the whole `{p['runs'][0]}`" for _, p in covered if p["kind"] == "whole"]
-    items += [f"no test covers {label}" for label in none]
-    if covered:
-        state.update(status="ran", exit=0, reason="affected: " + ", ".join(items) + "; CI tests the pull request")
+    items += [f"the whole `{runs[0]}`" for _, _, whole, runs in ran if whole]
+    items += [n for n in none_labels if n not in notes]
+    if ran:
+        state.update(status="ran", exit=0, reason="affected: " + ", ".join(items) + f"; {suffix}")
+    elif notes:
+        state.update(status="skipped", exit=None, reason="; ".join(dict.fromkeys(notes)) + f"; {suffix}")
     else:
-        state.update(status="skipped", exit=None,
-                     reason="no test here covers the change; CI tests the pull request")
+        state.update(status="skipped", exit=None, reason=f"no test here covers the change; {suffix}")
     return settle(root, record, state, not_recorded, wf, hint=True)
 
 
