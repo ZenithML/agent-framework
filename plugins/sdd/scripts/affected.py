@@ -64,7 +64,7 @@ NODE_VALUE_OPTIONS = {"--test-reporter", "--test-reporter-destination", "--test-
                       "--conditions", "-C"}
 PYTEST_VALUE_OPTIONS = {"-c", "-p", "-o", "-W", "--rootdir", "--config-file", "--confcutdir", "--basetemp",
                         "--ignore", "--ignore-glob", "--deselect", "--junitxml", "--cov-config"}
-FROM_PY = re.compile(r"^\s*from\s+(\.*)([\w.]*)\s+import\s+([^\n#]+)", re.M)
+FROM_PY = re.compile(r"^\s*from\s+(\.*)([\w.]*)\s+import\s+(\((?:[^)#]|#[^\n]*)*\)|(?:\\\n|[^\n#])+)", re.M)
 IMPORT_PY = re.compile(r"^\s*import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)", re.M)
 JS_SPEC = re.compile(r"""\b(?:from|import|require|mock)\s*\(?\s*['"]([^'"\n]+)['"]""")
 GO_SPEC = re.compile(r'^\s*(?:import\s+)?(?:[\w.]+\s+)?"([^"\n]+)"', re.M)
@@ -387,7 +387,7 @@ def imports_of(name, text):
                 else ("suffix", module.replace(".", "/"))
             if path:
                 keys.append((kind, path))
-            for part in names.split(","):
+            for part in re.sub(r"#[^\n]*|\\\n", " ", names).split(","):
                 n = part.split(" as ")[0].strip().strip("()").strip()
                 if n and n != "*":
                     keys.append((kind, clean_path(posixpath.join(path, n))))

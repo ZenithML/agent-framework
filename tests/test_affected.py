@@ -207,6 +207,14 @@ class PickTests(RepoCase):
     def pick(self, files, changed, docs="docs", pattern=None):
         return affected.pick(self.repo(files), changed, pattern, docs)
 
+    def test_a_python_import_over_several_lines_is_followed(self):
+        files = {"pkg/__init__.py": "", "pkg/alpha.py": "A = 1\n", "pkg/beta.py": "B = 1\n", "pkg/gamma.py": "C = 1\n",
+                 "tests/test_one.py": "from pkg import (  # the parts (all)\n    alpha,  # first, gamma\n    beta as b,\n)\n",
+                 "tests/test_two.py": "from pkg import alpha, \\\n    beta\n"}
+        for changed in ("pkg/alpha.py", "pkg/beta.py"):
+            self.assertEqual(sorted(self.pick(files, [changed])[changed]), ["tests/test_one.py", "tests/test_two.py"])
+        self.assertEqual(sorted(self.pick(files, ["pkg/gamma.py"])["pkg/gamma.py"]), [])
+
     def test_a_changed_test_is_its_own_test(self):
         self.assertEqual(self.pick({"tests/test_a.py": "x\n"}, ["tests/test_a.py"]), {"tests/test_a.py": ["tests/test_a.py"]})
 
