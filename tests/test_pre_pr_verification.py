@@ -82,7 +82,7 @@ class CreatePrTests(unittest.TestCase):
         t = collapsed(section(self.raw, "## Step 2: Verify before push"))
         for needle in [
             "Reuse `.review/evidence/pre-pr.json` only when its `git.sha` is HEAD and `git.dirty` is false",
-            "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label pre-pr --only typecheck,test,build,verify",
+            "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label pre-pr --only typecheck,test,build,verify --touched origin/<base-branch>",
             "scripts/evidence.py lint --base origin/<base-branch>` once",
             "Never judge style yourself and never install a linter or a git hook.",
             "a timeout is exit 124, a failure",

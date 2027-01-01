@@ -196,6 +196,10 @@ commit, and CI to fail when that record is missing a stage or is out of date.
   table `| Stage | Status | Commit | Note |` with the latest entry per stage in the order of the
   stage list, and a last line `<!-- sdd-ledger:v1:<base64 of the compact JSON of the latest entry
   per stage> -->`.
+- **VI-3.4a** Given a ship run (the `readiness` entry names a profile) in which a required stage did not pass,
+  When `ledger.py render` runs, Then it prints no section, lists one `FAIL:` line per stage on stderr and exits 1.
+  Given `--unverified REASON`, Then it prints the section with `**Not fully verified:** REASON` first; an empty
+  reason exits 2. Outside a ship run the section is always printed (0.38.0).
 - **VI-3.5** Given `--profile P` (when a `readiness` entry records a stronger profile, the
   stronger one is used, in the order fast < standard < strict, so a run declared strict is never
   checked as fast; default: the `profile` of the latest `readiness` entry; with no

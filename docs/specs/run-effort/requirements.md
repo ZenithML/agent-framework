@@ -47,6 +47,9 @@ cycle. Specs were about as long as the code. Nothing limits a run's time or reco
 - **AC-6** Given the active minutes have reached the limit, when a stage or a fix round is asked for,
   then the script exits 3. A fix round refused this way is not counted.
 - **AC-7** Given the run is paused while it waits for the user, then that time does not count.
+- **AC-7a** Given more than an hour without an `effort.py` call, a commit on the branch or a ledger entry, and the run
+  is not paused, then only the first hour of that silence counts as active time. The Cost section shows the rest, and
+  the `sdd-cost:v1` line carries it as `idle` (0.38.0).
 - **AC-8** Given the user agrees to go on, when `extend --minutes 60` runs, then the run has 60 more minutes
   from the limit, or from now when it is already past it.
 - **AC-9** Given a finished run, when the Cost section is rendered, then it lists each stage's minutes,

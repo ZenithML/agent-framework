@@ -282,5 +282,70 @@ class SnapshotCompareTests(unittest.TestCase):
         self.assertEqual(self.compare().returncode, 2)
 
 
+class TouchedTypecheckTests(unittest.TestCase):
+    """snapshot --touched: a type check found in a subfolder runs only when the change touches that folder."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.git("init", "-q", "-b", "main")
+        self.package("parked", "exit 2")
+        self.package("web", "exit 0")
+        (self.root / "app.py").write_text("x = 1\n")
+        self.commit()
+        self.git("switch", "-q", "-c", "work")
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=self.root, check=True,
+                       capture_output=True)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "c")
+
+    def package(self, folder, script):
+        (self.root / folder).mkdir(exist_ok=True)
+        (self.root / folder / "package.json").write_text(json.dumps({"scripts": {"typecheck": script}}))
+
+    def snap(self, *extra):
+        r = subprocess.run([sys.executable, str(SCRIPT), "snapshot", "--label", "s", "--root", str(self.root),
+                            "--only", "typecheck", *extra], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads((self.root / ".review/evidence/s.json").read_text()), r.stdout
+
+    def test_an_untouched_folder_is_skipped_and_named(self):
+        (self.root / "app.py").write_text("x = 2\n")
+        self.commit()
+        snap, out = self.snap("--touched", "main")
+        self.assertEqual(snap["commands"], {})
+        self.assertIn("typecheck: skipped, the change does not touch parked, web", out)
+
+    def test_only_the_touched_folder_runs_and_the_other_is_named(self):
+        (self.root / "web/a.ts").write_text("let a = 1\n")
+        snap, _ = self.snap("--touched", "main")
+        self.assertTrue(snap["commands"]["typecheck"]["ok"])
+        self.assertNotIn("parked", snap["commands"]["typecheck"]["cmd"])
+        self.assertEqual(snap["skipped"], {"typecheck in parked": "the change does not touch it"})
+
+    def test_a_touched_folder_still_fails(self):
+        (self.root / "parked/a.ts").write_text("let a = 1\n")
+        self.assertFalse(self.snap("--touched", "main")[0]["commands"]["typecheck"]["ok"])
+
+    def test_a_root_type_check_and_a_configured_one_always_run(self):
+        (self.root / "package.json").write_text(json.dumps({"scripts": {"typecheck": "exit 0"}}))
+        self.commit()
+        self.git("branch", "-f", "main")
+        self.assertTrue(self.snap("--touched", "main")[0]["commands"]["typecheck"]["ok"])
+        config = self.root / ".claude/sdd/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"commands": {"typecheck": "cd web && exit 3"}}))
+        self.assertEqual(self.snap("--touched", "main")[0]["commands"]["typecheck"]["exit"], 3)
+
+    def test_without_the_flag_or_a_base_every_folder_runs(self):
+        self.assertFalse(self.snap()[0]["commands"]["typecheck"]["ok"])
+        self.assertFalse(self.snap("--touched", "no-such-branch")[0]["commands"]["typecheck"]["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

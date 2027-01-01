@@ -45,7 +45,8 @@ Both are checked again on the real change before the review. When you say "stay"
 about something new. With a flag you get a note, not a question.
 
 `effort.py` counts fix rounds and active minutes, so a run cannot argue its way past them. Time spent
-waiting for you does not count. At the limit the run asks whether to go on; with `--autonomous` it finishes
+waiting for you does not count, and a silence of more than an hour, such as a night with the computer asleep, counts
+as one hour. At the limit the run asks whether to go on; with `--autonomous` it finishes
 the required stages without more fix rounds. The pull request gets a Cost table with minutes, fix rounds and,
 when the host reports them, tokens per stage. Each review pass also records what it found, in a Found column.
 
@@ -66,7 +67,9 @@ For `install`, `test`, `lint`, `typecheck`, `build` and `dev`, the first of thes
 3. a script of that name in `package.json`, run with npm, pnpm, yarn or bun by the lock file
 4. for `test`: pytest, `unittest`, `go test` or `cargo test`; for `lint`: a linter the repository has set up
 
-In a repository with several parts, such as a Python service beside a web app, each part uses its own.
+In a repository with several parts, such as a Python service beside a web app, each part uses its own. Before a pull
+request, a type check found in a subfolder runs only when the change touches that folder. When a change elsewhere can
+break it, let CI run it, or set `commands.typecheck`, which always runs.
 
 ## The linter
 

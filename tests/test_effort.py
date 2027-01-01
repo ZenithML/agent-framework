@@ -32,6 +32,10 @@ class EffortCase(unittest.TestCase):
         self.addCleanup(setattr, effort, "branch", effort.branch)
         effort.branch = lambda: self.branch
         self.addCleanup(setattr, effort, "now", real)
+        self.marks = None  # None: signs of work all the time
+        self.addCleanup(setattr, effort, "work_times", effort.work_times)
+        effort.work_times = lambda since, folder: (
+            [since + 600 * n for n in range(1, int((self.clock - since) // 600) + 1)] if self.marks is None else self.marks)
 
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -793,6 +797,91 @@ class HarnessVersionTests(EffortCase):
         (bare / ".claude-plugin").mkdir()
         (bare / ".claude-plugin/plugin.json").write_text("{")
         self.assertIsNone(effort.harness_version(bare / "scripts"))
+
+
+class SilenceTests(EffortCase):
+    """A long time without a sign of work is not work (a session that slept overnight)."""
+
+    def after(self, minutes, marks=()):
+        self.start("--effort", "standard")
+        self.run_cli("stage", "explore")
+        begin = self.clock
+        self.marks = [begin + m * 60 for m in marks]
+        self.wait(minutes)
+        self.run_cli("resume")
+        return json.loads(self.state.read_text())
+
+    def test_only_the_first_hour_of_a_silence_counts(self):
+        s = self.after(460)
+        self.assertEqual((s["active"], s["idle"], s["stages"]["explore"]["seconds"]), (3600, 400 * 60, 3600))
+
+    def test_an_hour_or_less_counts_in_full(self):
+        s = self.after(60)
+        self.assertEqual((s["active"], s["idle"]), (3600, 0))
+
+    def test_commits_and_ledger_entries_are_signs_of_work(self):
+        s = self.after(150, marks=(50, 100))
+        self.assertEqual((s["active"], s["idle"]), (150 * 60, 0))
+
+    def test_a_silence_beside_a_sign_of_work(self):
+        s = self.after(200, marks=(20,))
+        self.assertEqual((s["active"], s["idle"]), (80 * 60, 120 * 60))
+
+    def test_it_is_shown_and_does_not_use_up_the_limit(self):
+        self.after(460)
+        code, _ = self.run_cli("stage", "review")
+        self.assertEqual(code, 0)
+        out = self.run_cli("render")[1]
+        self.assertIn("60 of 180 minutes used, plus 400 with no sign of work (not counted)", out)
+        payload = json.loads(base64.b64decode(re.search(r"sdd-cost:v1:(\S+)", out).group(1)))
+        self.assertEqual(payload["idle"], 400)
+
+    def test_a_pause_stays_waiting_time(self):
+        self.start("--effort", "standard")
+        self.run_cli("pause")
+        self.marks = []
+        self.wait(300)
+        self.run_cli("resume")
+        s = json.loads(self.state.read_text())
+        self.assertEqual((s["waited"], s["idle"]), (300 * 60, 0))
+
+    def test_a_state_from_before_loads(self):
+        self.start("--effort", "standard")
+        s = json.loads(self.state.read_text())
+        del s["idle"]
+        self.state.write_text(json.dumps(s))
+        self.assertEqual(self.run_cli("stage", "spec")[0], 0)
+
+
+class WorkTimesTests(unittest.TestCase):
+    def test_reads_own_commits_and_the_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args, at="2027-01-01T00:00:00Z"):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp, check=True,
+                               capture_output=True, env={**os.environ, "GIT_COMMITTER_DATE": at, "GIT_AUTHOR_DATE": at})
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "a")
+            git("switch", "-q", "-c", "work")
+            git("commit", "-q", "--allow-empty", "-m", "b", at="2027-01-01T01:00:00Z")
+            git("switch", "-q", "main")
+            git("commit", "-q", "--allow-empty", "-m", "someone else", at="2027-01-01T02:00:00Z")
+            git("switch", "-q", "work")
+            git("merge", "-q", "--no-ff", "-m", "m", "main", at="2027-01-01T03:00:00Z")
+            folder = Path(tmp, ".review")
+            folder.mkdir()
+            (folder / "ledger.json").write_text(json.dumps({"version": 1, "entries": [
+                {"created": "2027-01-01T04:00:00Z"}, {"created": "no date"}, {}, 3]}))
+            midnight = 1798761600
+            old = os.getcwd()
+            os.chdir(tmp)
+            try:
+                found = effort.work_times(midnight + 60, folder)
+                (folder / "ledger.json").write_text("{")
+                broken = effort.work_times(midnight + 60, folder)
+            finally:
+                os.chdir(old)
+        self.assertEqual(sorted((t - midnight) / 3600 for t in found), [1, 3, 4])
+        self.assertEqual(sorted((t - midnight) / 3600 for t in broken), [1, 3])
 
 
 if __name__ == "__main__":

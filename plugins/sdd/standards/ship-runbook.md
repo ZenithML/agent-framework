@@ -220,7 +220,8 @@ call per pass, never one per finding, and never leave it out because the pass wa
 | `--false-alarms N` | a finding that turned out to be wrong |
 
 **Time.** Run `effort.py pause` before waiting for the user (the Spec gate, an escalation, any question) and
-`effort.py resume` when they answer. Exit 3 from `stage` or `spend` means the time limit is reached:
+`effort.py resume` when they answer. When no `effort.py` call, commit or ledger entry happens for more than an
+hour, only the first hour of that silence counts, and the Cost section shows the rest. Exit 3 from `stage` or `spend` means the time limit is reached:
 
 - Interactive: pause, tell the user what is done and what is left, and ask whether to go on. On yes, run
   `effort.py resume` and `effort.py extend --minutes <n>`. On no, run `effort.py finish`, stop there and leave the branch as it is.
@@ -678,7 +679,7 @@ other stage is recorded again at HEAD:
    escalates. If no code commit came after the last `review` record, the record stands.
 6. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py check --profile <profile>` from the repo root.
    Exit 0 goes on to Stage 5. Any other exit stops the run: tell the user which `FAIL:` lines remain (or
-   which setup problem exit 2 names), and do not publish.
+   which setup problem exit 2 names), and do not publish. `ledger.py render` refuses the same way in Stage 5.
 
 ---
 

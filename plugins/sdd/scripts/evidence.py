@@ -17,7 +17,7 @@ Harness-agnostic (python3 standard library only). Three subcommands:
 Usage:
   evidence.py snapshot --label <name> [--out DIR] [--config PATH] [--only test,lint,...]
                        [--paths P ...] [--metric-cmd CMD ...] [--bench-runs N]
-                       [--timeout SECONDS] [--json] [--test-files FILE ...]
+                       [--timeout SECONDS] [--json] [--test-files FILE ...] [--touched REF]
   evidence.py lint [--base REF] [--config PATH] [--timeout SECONDS]
   evidence.py compare BEFORE.json AFTER.json [--max-coverage-drop PTS]
                        [--max-bench-regression PCT] [--allow-fewer-tests]
@@ -35,6 +35,8 @@ is filled with --paths; without --paths that command is skipped and noted.
 remaining uses of an old API); a failing --metric-cmd is a usage error, not evidence.
 --test-files runs `commands.testOne` once for each file (its `{file}` is filled in) and records the
 result per file under `test_files`. Without --only, nothing else runs.
+--touched REF skips a type check that detect.py found in a subfolder when the change since REF has no file there.
+A type check at the root and a configured one always run.
 Snapshots land in --out (default .review/evidence) as <label>.json; a .review/ directory gets a
 `.gitignore` of `*` so evidence is never committed by accident.
 """
@@ -205,6 +207,21 @@ def run(cmd, root, timeout, ci=False):
     return code, out, round(time.time() - start, 3), start
 
 
+def leave_untouched(found, cfg, root, ref):
+    """Take the type checks of subfolders without a changed file out of `found`. Returns those folders.
+    When the change cannot be read, every check stays."""
+    try:
+        files, _ = detect.changed(detect.merge_base(ref, cfg, root), root)
+    except detect.DetectError:
+        return []
+    parts = found.get("typecheck")
+    if not parts:  # none found, or the config sets one
+        return []
+    out = [c for c in parts if c["dir"] and not any(detect.below(os.path.dirname(f), c["dir"]) for f in files)]
+    found["typecheck"] = [c for c in parts if c not in out]
+    return sorted(c["dir"] for c in out)
+
+
 def snapshot(args):
     root = Path(args.root).resolve()
     cfg_path = root / (args.config or os.environ.get("SDD_CONFIG") or detect.DEFAULT_CONFIG)
@@ -232,6 +249,7 @@ def snapshot(args):
     except detect.DetectError as e:
         print(e, file=sys.stderr)
         return 2
+    untouched = leave_untouched(found, cfg, root, args.touched) if args.touched else []
     commands.update({name: detect.one_line(parts) for name, parts in found.items()})
     test_one = commands.get("testOne") or ""
     if args.test_files and "{file}" not in test_one:
@@ -248,6 +266,11 @@ def snapshot(args):
 
     for name in only:
         cmd = commands.get(name)
+        if name == "typecheck" and untouched:
+            if not cmd:
+                snap["skipped"][name] = f"the change does not touch {', '.join(untouched)}"
+                continue
+            snap["skipped"].update({f"{name} in {folder}": "the change does not touch it" for folder in untouched})
         if not cmd:
             snap["skipped"][name] = "none in this repository" if name in detect.NAMES else f"commands.{name} is not configured"
             continue
@@ -670,6 +693,8 @@ def main(argv=None):
     s.add_argument("--bench-runs", type=int, default=5)
     s.add_argument("--timeout", type=int, default=1800, help="seconds per command run")
     s.add_argument("--json", action="store_true")
+    s.add_argument("--touched", metavar="REF",
+                   help="skip a type check found in a subfolder that the change since REF does not touch")
 
     p = sub.add_parser("lint", help="run the repository's own linter and record the result")
     p.add_argument("--base", help="the branch the change will merge into")
