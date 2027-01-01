@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Blender does not add it
-from look import principled, read_glb  # noqa: E402
+from look import COLLIDER, principled, read_glb, same_file  # noqa: E402
 
 PARTS = ("basecolor", "normal", "orm")
 PACKED = "glTF Material Output"  # the exporter reads occlusion from a node group with this name
@@ -37,13 +37,19 @@ def parse_args(argv):
     return parser.parse_args(argv[argv.index("--") + 1:] if "--" in argv else argv[1:])
 
 
-def assign(sets, meshes):
-    """({mesh object: set folder}, problems) from {set folder: names} and the names of the mesh objects."""
+def assign(sets, meshes, hidden=()):
+    """({mesh object: set folder}, problems) from {set folder: names} and the names of the mesh objects.
+
+    `hidden` names those that the file hides from renders; they are left out of the new file."""
     found, problems = {}, []
     for folder, names in sets.items():
         for name in names:
             matches = [mesh for mesh in meshes if fnmatch.fnmatchcase(mesh, name)]
-            if not matches:
+            unseen = [mesh for mesh in hidden if fnmatch.fnmatchcase(mesh, name)]
+            if not matches and unseen:
+                problems.append(f"{', '.join(unseen)}: hidden from renders, by itself or by its collection, and so not "
+                                f"in the new file; show it, or take it out of set {folder}")
+            elif not matches:
                 problems.append(f"no mesh is named {name} (set {folder})")
             for mesh in matches:
                 if found.setdefault(mesh, folder) != folder:
@@ -83,11 +89,25 @@ def load(source):
         bpy.ops.object.mode_set(mode="OBJECT")
 
 
-def drop_hidden():
-    """Take out what the file hides from a render, such as the cutter of a boolean. Its modifiers are applied by now."""
+def hidden_objects():
+    """What the file hides from a render, by itself or by its collections. Colliders are never shown, and stay."""
     import bpy
 
-    hidden = [obj for obj in bpy.context.scene.objects if obj.hide_render]
+    shown, layers = set(), [bpy.context.view_layer.layer_collection]
+    while layers:
+        layer = layers.pop()
+        if not layer.collection.hide_render:
+            layers += layer.children
+            if not layer.exclude:
+                shown.update(layer.collection.objects)
+    return [obj for obj in bpy.context.scene.objects
+            if (obj.hide_render or obj not in shown) and not COLLIDER.search(obj.name)]
+
+
+def drop_hidden(hidden):
+    """Take out what is hidden, such as the cutter of a boolean. The modifiers that need it are applied by now."""
+    import bpy
+
     for obj in bpy.context.scene.objects:
         if obj.parent in hidden and obj not in hidden:
             place = obj.matrix_world.copy()
@@ -215,6 +235,10 @@ def dress(objects, chosen):
     import bpy
 
     made = {}
+    for name in {Path(folder).resolve().name for folder in chosen.values()}:  # the sets keep their own names
+        older = bpy.data.materials.get(name)
+        if older:
+            older.name = f"{name}_old"
     for name, folder in chosen.items():
         obj, folder = objects[name], Path(folder).resolve()
         if obj.data.users > 1:  # every copy stands elsewhere on the picture
@@ -229,11 +253,6 @@ def dress(objects, chosen):
             slot.link = "DATA"
         obj.data.polygons.foreach_set("material_index", [0] * len(obj.data.polygons))
         project(obj, json.loads((folder / "material.json").read_text(encoding="utf-8-sig"))["metres"])
-    for (folder, _, _), material in made.items():  # a material of an earlier run may still have the name
-        older = bpy.data.materials.get(folder.name)
-        if older and older not in made.values() and not older.users:
-            bpy.data.materials.remove(older)
-            material.name = folder.name
 
 
 def write(out, meshes, dressed):
@@ -259,7 +278,7 @@ def main(argv):
     args = parse_args(argv)
     with open(args.sets, encoding="utf-8-sig") as stream:
         sets = json.load(stream)
-    if os.path.realpath(args.out) == os.path.realpath(args.source):
+    if same_file(args.out, args.source):
         fail(f"--out {args.out} is the source itself. Give another name.")
     # Blender may change the working folder when it opens a file
     source, out = os.path.abspath(args.source), os.path.abspath(args.out)
@@ -269,11 +288,14 @@ def main(argv):
 
     load(source)
     objects = {obj.name: obj for obj in bpy.context.view_layer.objects if obj.type == "MESH"}
-    chosen, problems = assign(sets, [name for name, obj in objects.items() if not obj.hide_render])
+    hidden = hidden_objects()
+    unseen = [obj.name for obj in hidden]
+    chosen, problems = assign(sets, [name for name in objects if name not in unseen],
+                              [name for name in objects if name in unseen])
     if problems:
         fail(f"{'; '.join(problems)}. Nothing was written. The meshes are: {', '.join(sorted(objects))}.")
     apply_modifiers(objects.values())
-    drop_hidden()
+    drop_hidden(hidden)
     meshes = [obj.name for obj in bpy.context.view_layer.objects if obj.type == "MESH" and obj.data.polygons]
     dress({name: bpy.data.objects[name] for name in chosen}, chosen)
     write(out, meshes, chosen)

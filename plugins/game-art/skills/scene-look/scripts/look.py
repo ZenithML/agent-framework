@@ -17,6 +17,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 
 LOD = re.compile(r"_LOD(\d+)$")
 COLLIDER = re.compile(r"^(COL_|UCX_)|-colonly$")
@@ -25,7 +26,8 @@ UNLIT = "KHR_materials_unlit"
 TRIANGLES = (4, 5, 6)  # the glTF primitive modes with a surface
 
 SHOT_SAMPLES = 64
-BAKE_SAMPLES = 512
+BAKE_PASSES, PASS_SAMPLES = 10, 32  # a bake stops earlier when its light is even enough
+NOISE = 0.05  # the error that 9 of 10 points may have before `smooth`, as a share of their light
 WHITE = 0.8  # the stand-in that light is baked on, and what bounces it
 CUT_SHARE = 0.02  # more corners over 1 than this are said
 MOST_TRIANGLES = 3_000_000
@@ -410,6 +412,7 @@ def shot(args, look):
     from mathutils import Vector
 
     lit, _, _ = load(args.scene)
+    warn_of_buried_lamps(look, Solids(lit))
     light_scene(look)
     if "fog" in look:
         for material in {material for obj in lit for material in obj.data.materials}:
@@ -433,7 +436,7 @@ def shot(args, look):
         camera.rotation_euler = (Vector(to_blender(view["look_at"])) - eye).to_track_quat("-Z", "Y").to_euler()
         camera.data.angle_y = math.radians(view["fov"])
         picture = picture_path(args.look, view["name"], args.out_dir)
-        scene.render.filepath = picture
+        scene.render.filepath = picture.replace("{", "{{").replace("}", "}}")  # Blender reads {name} as a variable
         bpy.ops.render.render(write_still=True)
         print(picture, flush=True)
 
@@ -583,37 +586,93 @@ def corner_colours(mesh, attribute):
     return rows
 
 
-def corner_groups(mesh):
-    """The corners that meet at a point on one side of an edge, as one group: (group of each corner, a corner of
-    each group, its size, the normal of each corner)."""
-    import numpy
+class Solids:
+    """What can hide a point, as trees for rays in the world. Made before the edges are split. Cut-out, clear and
+    unlit materials hide nothing."""
 
-    corners = numpy.empty(len(mesh.loops), "i")
-    mesh.loops.foreach_get("vertex_index", corners)
-    normals = numpy.empty(len(mesh.loops) * 3, "f")
-    mesh.corner_normals.foreach_get("vector", normals)
-    normals = normals.reshape(-1, 3)
-    keys = numpy.column_stack((corners, numpy.rint(normals * 100).astype("i")))
-    _, first, group, counts = numpy.unique(keys, axis=0, return_index=True, return_inverse=True, return_counts=True)
-    return group.ravel(), first, counts, normals
+    def __init__(self, objects):
+        from mathutils.bvhtree import BVHTree
+
+        self.parts, points, triangles, glowing = [], [], [], ([], [], [])
+        for obj in objects:
+            place, first, own = obj.matrix_world, len(points), []
+            corners = [place @ vertex.co for vertex in obj.data.vertices]
+            turned = place.determinant() < 0  # a mirrored object has its faces the other way round
+            for polygon in obj.data.polygons:
+                shader = principled(obj.data.materials[min(polygon.material_index, len(obj.data.materials) - 1)])
+                if shader and not shader.inputs["Alpha"].links and shader.inputs["Alpha"].default_value == 1:
+                    face = list(polygon.vertices)
+                    own.append(face[::-1] if turned else face)
+                    if strong_glow(shader):
+                        glowing[1].append([first + index for index in own[-1]])
+                        glowing[2].append(obj)
+            if not own:
+                continue
+            points += corners
+            triangles += [[first + index for index in face] for face in own]
+            low, high = ([side(corner[axis] for corner in corners) for axis in range(3)] for side in (min, max))
+            self.parts.append((obj, low, high, BVHTree.FromPolygons(corners, own)))
+        self.all = BVHTree.FromPolygons(points, triangles) if triangles else None
+        self.glowing = BVHTree.FromPolygons(points, glowing[1]) if glowing[1] else None
+        self.glow_owners = glowing[2]
+
+    def near(self, low, high):
+        """The solids whose bounds meet a box."""
+        return [part for part in self.parts
+                if all(part[1][axis] <= high[axis] and part[2][axis] >= low[axis] for axis in range(3))]
 
 
-def solid_tree(objects):
-    """What can hide a point, for rays in the world. Taken before the edges are split. Cut-out, clear and unlit
-    materials hide nothing."""
-    from mathutils.bvhtree import BVHTree
+def same_file(one, other):
+    """Whether two names are one file. A disk may ignore the case of names, so the names alone do not say it."""
+    return os.path.realpath(one) == os.path.realpath(other) or (
+        os.path.exists(one) and os.path.exists(other) and os.path.samefile(one, other))
 
-    points, triangles = [], []
-    for obj in objects:
-        first, place = len(points), obj.matrix_world
-        points += [place @ vertex.co for vertex in obj.data.vertices]
-        turned = place.determinant() < 0  # a mirrored object has its faces the other way round
-        for polygon in obj.data.polygons:
-            shader = principled(obj.data.materials[min(polygon.material_index, len(obj.data.materials) - 1)])
-            if shader and not shader.inputs["Alpha"].links and shader.inputs["Alpha"].default_value == 1:
-                face = [first + index for index in polygon.vertices]
-                triangles.append(face[::-1] if turned else face)
-    return BVHTree.FromPolygons(points, triangles) if triangles else None
+
+def strong_glow(shader):
+    emission, strength = shader.inputs["Emission Color"], shader.inputs["Emission Strength"].default_value
+    return strength > 0 and (bool(emission.links) or brightness(emission.default_value) * strength >= 0.3)
+
+
+def depth(point, parts):
+    """How many closed solids a point is in, at least; below 0 in one whose faces look inwards, such as a room.
+
+    Along a ray each face seen from behind is a way out of a solid, and each seen from the front a way in.
+    """
+    from mathutils import Vector
+
+    deepest = 0
+    for _, low, high, tree in parts:
+        if not all(low[axis] < point[axis] < high[axis] for axis in range(3)):
+            continue
+        votes = []
+        for ray in ((0.31, 0.17, 0.94), (-0.52, 0.81, 0.27), (0.44, -0.63, -0.64)):  # no wall looks that way
+            ray, start, count = Vector(ray).normalized(), point, 0
+            for _ in range(64):
+                place, face, _, _ = tree.ray_cast(start, ray)
+                if place is None:
+                    break
+                count += 1 if face.dot(ray) > 0 else -1
+                start = place + ray * 1e-4
+            votes.append(count)
+        middle = sorted(votes)[1]
+        if abs(middle) > abs(deepest):
+            deepest = middle
+    return deepest
+
+
+def under_ground(point, normal, tree):
+    """Whether a point is below a ground that is a single sheet: its back is right above, and nothing is below.
+
+    The rays lean away from the surface that the point is on."""
+    from mathutils import Vector
+
+    for x, y in ((0.03, 0.02), (-0.04, 0.01), (0.01, -0.03)):
+        x, y = x + 0.1 * normal.x, y + 0.1 * normal.y
+        up, down = Vector((x, y, 1)).normalized(), Vector((x, y, -1)).normalized()
+        face = tree.ray_cast(point, up, 2)[1]
+        if face is None or face.dot(up) <= 0 or tree.ray_cast(point, down)[1] is not None:
+            return False
+    return True
 
 
 def sides(normal):
@@ -622,58 +681,66 @@ def sides(normal):
     return side, normal.cross(side)
 
 
-def around(normal):
-    """Directions from a surface: straight up first, then rings that are less and less steep."""
-    side, other = sides(normal)
-    yield normal
-    for height in (60, 40, 25):
-        height = math.radians(height)
-        for step in range(8):
-            turn = math.radians(step * 45 + 10)  # 10: not along the walls of a square house
-            yield (normal * math.sin(height)
-                   + (side * math.cos(turn) + other * math.sin(turn)) * math.cos(height)).normalized()
+def hidden_points(points, normals, light, solids, owner, reach):
+    """Which points no one sees, so that their light says nothing about what one sees beside them.
 
-
-def enclosed(point, normal, dark, tree):
-    """Whether something lies on a point, or it is inside a solid or under the ground.
-
-    What lies within COVER straight above a point covers it. Else no ray may get out, and a point without light is
-    sealed in. One with light is enclosed when all that is around it lies on it, or when it is under the ground:
-    there only rays down get out, into nothing, and the others meet backs of faces, never a front.
+    Something lies on them, they are inside a solid or under the ground, or on the very edge of such a place, where
+    they are half dark by chance. Points so close to a strong glow that one triangle cannot show how fast its light
+    falls off count too. That a point sees no sky hides nothing: it may be in a room.
     """
-    start = point + normal * 0.002
-    far = front = below = above = False
-    for index, ray in enumerate(around(normal)):
-        _, face, _, distance = tree.ray_cast(start, ray)
-        if face is None:
-            if ray.z > 0.25:  # a flatter one can leave under the edge of a small ground
-                return False
-            below = True
-            continue
-        above = above or ray.z > 0
-        if distance * ray.dot(normal) <= COVER:
-            if index == 0:
-                return True
-        elif face.dot(ray) > 0:
-            far = True
-        else:
-            front = True
-    return dark or (not front and (above if below else not far))
+    from mathutils import Vector
+
+    if solids.all is None or not len(points):
+        return [False] * len(points)
+    margin = EDGE * 2
+    parts = solids.near(points.min(axis=0) - margin, points.max(axis=0) + margin)
+    found = []
+    for place, normal, brightest in zip(points.tolist(), normals.tolist(), light.max(axis=1).tolist()):
+        normal = Vector(normal)
+        start = Vector(place) + normal * 0.002
+        if solids.glowing:
+            _, _, index, _ = solids.glowing.find_nearest(start, reach)
+            if index is not None and solids.glow_owners[index] is not owner:
+                found.append(True)
+                continue
+        inside = depth(start, parts)
+        hidden = (solids.all.ray_cast(start, normal, COVER)[0] is not None or under_ground(start, normal, solids.all)
+                  or (inside != 0 and brightest < 0.01))
+        if not hidden:
+            for one in sides(normal):
+                for side in (one, -one):
+                    beside = start + side * EDGE
+                    if (solids.all.ray_cast(beside, normal, COVER)[0] is not None
+                            or under_ground(beside, normal, solids.all) or (inside == 0 and depth(beside, parts) > 0)):
+                        hidden = True
+                        break
+                if hidden:
+                    break
+        found.append(hidden)
+    return found
 
 
-def is_hidden(point, normal, light, sky, tree):
-    """Whether the baked light of a point says nothing about what one sees beside it."""
-    if light < 0.02 * sky:  # not even the sky gets there
-        return True
-    if enclosed(point, normal, light < 0.01, tree):
-        return True
-    # A point on the very edge of what hides its neighbour is half dark by chance.
-    return any(enclosed(point + side * EDGE, normal, True, tree)
-               for one in sides(normal) for side in (one, -one))
+def smooth(values, error, known, edges):
+    """Average neighbours that differ by no more than their noise. The edges of shadows differ by more, and stay."""
+    import numpy
+
+    one, other = numpy.concatenate((edges, edges[:, ::-1])).T
+    both = known[one] & known[other]
+    one, other = one[both], other[both]
+    for _ in range(2):
+        alike = (numpy.abs(values[one] - values[other]).max(axis=1)
+                 <= 2 * numpy.sqrt(error[one] ** 2 + error[other] ** 2))
+        source, target = one[alike], other[alike]
+        counts = 1 + numpy.bincount(target, minlength=len(values))
+        squares = error ** 2 + numpy.bincount(target, error[source] ** 2, minlength=len(values))
+        for channel in range(3):
+            total = numpy.bincount(target, values[source, channel], minlength=len(values))
+            values[:, channel] = (values[:, channel] + total) / counts
+        error = numpy.sqrt(squares) / counts
 
 
 def spread(values, known, edges):
-    """Give the groups that are not known the mean of their known neighbours, ring by ring, along the edges."""
+    """Give the points that are not known the mean of their known neighbours, ring by ring, along the edges."""
     import numpy
 
     one, other = numpy.concatenate((edges, edges[:, ::-1])).T
@@ -691,67 +758,227 @@ def spread(values, known, edges):
         known |= reached
 
 
-def clean_light(obj, light, sky, tree):
-    """Even out the light of corners that meet, and light hidden points like the nearest visible ones.
+class Surface:
+    """The points of one split mesh that get light, in the world: one per place and side of an edge."""
 
-    One value per point and side means less noise and a smaller file. A hidden point is black, and its black
-    would spread over the visible part of each triangle that it belongs to.
-    """
+    def __init__(self, obj):
+        import numpy
+
+        mesh, place = obj.data, numpy.array(obj.matrix_world)
+        self.obj = obj
+        corners = numpy.empty(len(mesh.loops), "i")
+        mesh.loops.foreach_get("vertex_index", corners)
+        normals = numpy.empty(len(mesh.loops) * 3, "f")
+        mesh.corner_normals.foreach_get("vector", normals)
+        normals = normals.reshape(-1, 3)
+        keys = numpy.column_stack((corners, numpy.rint(normals * 100).astype("i")))
+        _, first, group = numpy.unique(keys, axis=0, return_index=True, return_inverse=True)
+        self.group = group.ravel()  # the point of each corner
+        where = numpy.empty(len(mesh.vertices) * 3, "f")
+        mesh.vertices.foreach_get("co", where)
+        self.points = where.reshape(-1, 3)[corners[first]] @ place[:3, :3].T + place[:3, 3]
+        turned = normals[first] @ numpy.array(obj.matrix_world.to_3x3().inverted_safe())
+        self.normals = turned / numpy.maximum(numpy.linalg.norm(turned, axis=1, keepdims=True), 1e-9)
+        self.mirrored = obj.matrix_world.determinant() < 0
+        used = numpy.empty(len(mesh.polygons), "i")
+        mesh.polygons.foreach_get("material_index", used)
+        self.used = numpy.minimum(used, len(mesh.materials) - 1)  # the material of each triangle
+
+
+def covering(triangles, points):
+    """Which triangles to bake so that each point is in one: about a third to half of them, and few points twice."""
     import numpy
-    from mathutils import Vector
 
-    mesh = obj.data
-    group, first, counts, normals = corner_groups(mesh)
-    values = numpy.column_stack([numpy.bincount(group, light[:, channel]) / counts for channel in range(3)])
-    if tree is not None:
-        place, turn = obj.matrix_world, obj.matrix_world.to_3x3().inverted_safe().transposed()
-        known = numpy.ones(len(first), bool)
-        for index, corner in enumerate(first.tolist()):
-            point = place @ mesh.vertices[mesh.loops[corner].vertex_index].co
-            normal = (turn @ Vector(normals[corner])).normalized()
-            known[index] = not is_hidden(point, normal, values[index].max(), sky, tree)
-        triangles = group.reshape(-1, 3)  # split_edges left only triangles
-        spread(values, known, numpy.concatenate((triangles[:, :2], triangles[:, 1:], triangles[:, ::2])))
-    light[:, :3] = values[group]
+    taken, covered = numpy.zeros(len(triangles), bool), bytearray(points)
+    for new in (3, 2, 1):
+        for index, (a, b, c) in enumerate(triangles.tolist()):
+            if 3 - covered[a] - covered[b] - covered[c] >= new and not taken[index]:
+                taken[index] = covered[a] = covered[b] = covered[c] = True
+    return taken
 
 
-def store_light(obj, glowing, faint, bare, sky, tree):
+def joined_meshes(surfaces, stand_ins):
+    """All surfaces as two meshes with one vertex per point: the triangles to bake, and the rest.
+
+    Blender sets a bake up again for every object, and it samples every corner of the baked one on its own.
+    """
+    import bpy
+    import numpy
+
+    points = numpy.concatenate([surface.points for surface in surfaces]).astype("f")
+    normals = numpy.concatenate([surface.normals for surface in surfaces])
+    corners = sum(len(surface.group) for surface in surfaces)
+    vertices, used = numpy.empty(corners, "i"), numpy.empty(corners // 3, "i")
+    materials, layers, colours = [], {}, None
+    vertex = corner = 0
+    for surface in surfaces:
+        mesh, count = surface.obj.data, len(surface.group)
+        order = numpy.arange(count)
+        if surface.mirrored:  # its faces would look the other way
+            order = order.reshape(-1, 3)[:, ::-1].ravel()
+        part = slice(corner, corner + count)
+        vertices[part] = surface.group[order] + vertex
+        slots = []
+        for material in mesh.materials:
+            if material not in materials:
+                materials.append(material)
+            slots.append(materials.index(material))
+        used[corner // 3:(corner + count) // 3] = numpy.array(slots)[surface.used]
+        for layer in mesh.uv_layers:
+            rows = numpy.empty(count * 2, "f")
+            layer.uv.foreach_get("vector", rows)
+            layers.setdefault(layer.name, numpy.zeros((corners, 2), "f"))[part] = rows.reshape(-1, 2)[order]
+        before = mesh.color_attributes.get("Color")
+        if before is not None:
+            colours = numpy.ones((corners, 4), "f") if colours is None else colours
+            colours[part] = corner_colours(mesh, before)[order]
+        vertex, corner = vertex + len(surface.points), corner + count
+
+    taken, made = covering(vertices.reshape(-1, 3), len(points)), []
+    for name, faces in (("baked", taken), ("rest", ~taken)):
+        mesh, mine = bpy.data.meshes.new(name), numpy.repeat(faces, 3)
+        mesh.vertices.add(len(points))
+        mesh.vertices.foreach_set("co", points.ravel())
+        mesh.loops.add(int(mine.sum()))
+        mesh.loops.foreach_set("vertex_index", vertices[mine])
+        mesh.polygons.add(int(faces.sum()))
+        mesh.polygons.foreach_set("loop_start", numpy.arange(0, int(mine.sum()), 3, "i"))
+        for material in materials:
+            mesh.materials.append(stand_ins[material])
+        mesh.polygons.foreach_set("material_index", used[faces])
+        for layer, rows in layers.items():
+            mesh.uv_layers.new(name=layer).uv.foreach_set("vector", rows[mine].ravel())
+        if colours is not None:
+            mesh.color_attributes.new("Color", "FLOAT_COLOR", "CORNER").data.foreach_set("color", colours[mine].ravel())
+        mesh.update(calc_edges=True)
+        mesh.normals_split_custom_set_from_vertices(normals.tolist())
+        made.append(mesh)
+    return made
+
+
+def bake_points(surfaces, stand_ins):
+    """(light, error) of every point for each surface. Passes are added up until the light is even."""
+    import bpy
+    import numpy
+
+    scene = bpy.context.scene
+    mesh, others = joined_meshes(surfaces, stand_ins)
+    mesh.color_attributes.active_color = mesh.color_attributes.new("Light", "FLOAT_COLOR", "POINT")
+    level, rest = bpy.data.objects.new("baked", mesh), bpy.data.objects.new("rest", others)
+    scene.collection.objects.link(level)
+    scene.collection.objects.link(rest)
+    for obj in scene.objects:
+        obj.select_set(obj is level)
+    for surface in surfaces:
+        surface.obj.hide_render = True
+    bpy.context.view_layer.objects.active = level
+    scene.cycles.samples, scene.cycles.use_adaptive_sampling = PASS_SAMPLES, False
+    total = squares = 0
+    rows = numpy.empty(len(mesh.vertices) * 4, "f")
+    started, told = time.monotonic(), False
+    for number in range(1, BAKE_PASSES + 1):
+        scene.cycles.seed = number
+        bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, target="VERTEX_COLORS")
+        mesh.color_attributes["Light"].data.foreach_get("color", rows)
+        light = rows.reshape(-1, 4)[:, :3].astype("d")
+        total, squares = total + light, squares + light * light
+        mean = total / number
+        if number >= 4:
+            error = numpy.sqrt(numpy.maximum(squares / number - mean * mean, 0) / (number - 1)).max(axis=1)
+            if numpy.quantile(error / numpy.maximum(mean.max(axis=1), 0.05), 0.9) < NOISE:
+                break
+        taken = time.monotonic() - started
+        if not told and taken / number * BAKE_PASSES > 45:
+            told = True
+            print(f"baking {len(mesh.vertices):,} points: up to {taken / number * BAKE_PASSES / 60:.1f} minutes",
+                  flush=True)
+        elif told:
+            print(f"pass {number} of at most {BAKE_PASSES}, {taken:.0f} s", flush=True)
+    bpy.data.objects.remove(level)
+    bpy.data.objects.remove(rest)
+    ends = numpy.cumsum([len(surface.points) for surface in surfaces])[:-1]
+    return list(zip(numpy.split(mean.astype("f"), ends), numpy.split(error.astype("f"), ends)))
+
+
+def store_light(surface, light, error, hidden, glowing, faint, bare):
     """Multiply the baked light with the colours that were there, as the only colour attribute, `Color`.
 
     Glowing materials get plain white, `faint` ones their glow on top, and `bare` ones (unlit before) keep what
-    they had.
-    Returns (corners over 1, corners that took light).
+    they had. Where a channel is over 1, all three are scaled down together, which keeps the hue.
+    Returns (the visible points over 1, how many visible points took light).
     """
     import numpy
 
-    mesh = obj.data
-    light = corner_colours(mesh, mesh.color_attributes["Light"])
-    light[:, 3] = 1
-    clean_light(obj, light, sky, tree)
+    mesh, group = surface.obj.data, surface.group
+    triangles = group.reshape(-1, 3)
+    edges = numpy.concatenate((triangles[:, :2], triangles[:, 1:], triangles[:, ::2]))
+    smooth(light, error, ~hidden, edges)
+    spread(light, ~hidden, edges)
+    light = numpy.column_stack((light[group], numpy.ones(len(group), "f")))
     before = mesh.color_attributes.get("Color")
     before = numpy.ones_like(light) if before is None else corner_colours(mesh, before)
-    used = numpy.empty(len(mesh.polygons), "i")
-    mesh.polygons.foreach_get("material_index", used)
-    used = numpy.repeat(numpy.minimum(used, len(mesh.materials) - 1), 3)  # split_edges left only triangles
+    used = numpy.repeat(surface.used, 3)
     glows = numpy.array([material in glowing for material in mesh.materials])[used]
     was_unlit = numpy.array([material in bare for material in mesh.materials])[used]
     light[glows | was_unlit] = 1
     before[glows, :3] = 1
     light *= before
-    takes = ~(glows | was_unlit)
-    over = int((light[takes, :3] > 1).any(axis=1).sum())
+    takes = ~(glows | was_unlit) & ~hidden[group]
+    over = takes & (light[:, :3] > 1).any(axis=1)
     light[:, :3] += numpy.array([faint.get(material, (0, 0, 0)) for material in mesh.materials], "f")[used]
+    light[:, :3] /= numpy.maximum(light[:, :3].max(axis=1, keepdims=True), 1)
     for attribute in list(mesh.color_attributes):
         mesh.color_attributes.remove(attribute)
     stored = mesh.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
-    stored.data.foreach_set("color", numpy.clip(light, 0, 1).ravel())
+    stored.data.foreach_set("color", numpy.clip(light, 0, 1).astype("f").ravel())
     mesh.color_attributes.active_color = stored
     mesh.color_attributes.render_color_index = 0
-    return over, int(takes.sum())
+    return numpy.unique(group[over]), len(numpy.unique(group[takes]))
+
+
+def too_bright(look, places, solids):
+    """The field to lower: of the light that gives most, at most of the (point, normal) pairs."""
+    from mathutils import Vector
+
+    sun, sky, lamps = look["sun"], look["sky"], look.get("lamps", [])
+    towards = Vector(towards_sun(sun["azimuth"], sun["height"]))
+    found = collections.Counter()
+    for point, normal in places:
+        point, normal = Vector(point), Vector(normal)
+        start = point + normal * 0.002
+
+        def reaches(ray, far):
+            return solids.all is None or solids.all.ray_cast(start, ray, far)[0] is None
+
+        given = {"sky.strength": max(linear(sky["color"])) * sky["strength"] * reaches(normal, 1e6),
+                 "sun.strength": max(linear(sun["color"])) * sun["strength"] / math.pi
+                 * max(0, normal.dot(towards)) * reaches(towards, 1e6)}
+        for index, lamp in enumerate(lamps):
+            way = Vector(to_blender(lamp["at"])) - start
+            far = max(way.length, 0.01)
+            given[f"lamps[{index}].strength ({lamp['name']})"] = (
+                max(linear(lamp["color"])) * lamp["strength"] * max(0, normal.dot(way) / far)
+                / (4 * math.pi ** 2 * far * far) * reaches(way / far, far))
+        best = max(given, key=given.get)
+        if given[best] > 0:
+            found[best] += 1
+    return found.most_common(1)[0][0] if found else too_strong(look)
+
+
+def warn_of_buried_lamps(look, solids):
+    for lamp in look.get("lamps", []):
+        place = to_blender(lamp["at"])
+        for part in solids.parts:
+            from mathutils import Vector
+
+            if depth(Vector(place), [part]) > 0:
+                print(f"WARNING: the lamp {lamp['name']} is inside the mesh {part[0].name}, which keeps its light in. "
+                      "Move it out, beside the mesh.")
 
 
 def bake(args, look, source):
     import bpy
+    import numpy
 
     lit, colliders, dropped = load(args.scene)
     for obj in lit:  # every copy of a mesh stands in other light
@@ -774,31 +1001,28 @@ def bake(args, look, source):
             bpy.data.objects.remove(obj)
 
     bpy.context.view_layer.update()
+    bare = {material for material in shared if principled(material) is None}
+    baked_before = bare == shared and all(obj.data.color_attributes.get("Color") for obj in lit)
     before = sum(len(obj.data.polygons) for obj in lit)
-    after = 0
-    if sum(least_triangles(obj, args.detail) for obj in lit) > MOST_TRIANGLES:
+    takes_light = [obj for obj in lit if not bare.issuperset(obj.data.materials)]
+    if sum(least_triangles(obj, args.detail) for obj in takes_light) > MOST_TRIANGLES:
         too_many(args.detail)
-    tree = solid_tree(lit)
-    for obj in lit:
+    solids = Solids(lit)
+    warn_of_buried_lamps(look, solids)
+    after = before - sum(len(obj.data.polygons) for obj in takes_light)
+    for obj in takes_light:
         split_edges(obj, args.detail, MOST_TRIANGLES - after)
         after += len(obj.data.polygons)
 
-    originals = {obj: list(obj.data.materials) for obj in lit}
-    stand_ins = {material: stand_in(material) for material in shared}
-    for obj in bpy.context.scene.objects:
-        obj.select_set(obj in originals)
-    for obj in lit:
-        for index, material in enumerate(originals[obj]):
-            obj.data.materials[index] = stand_ins[material]
-        obj.data.color_attributes.active_color = obj.data.color_attributes.new("Light", "FLOAT_COLOR", "CORNER")
-    bpy.context.view_layer.objects.active = lit[0]
-    lights = light_scene(look)
-    bpy.context.scene.cycles.samples = BAKE_SAMPLES
-    bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, target="VERTEX_COLORS")
-    for light in lights:
-        bpy.data.objects.remove(light)
+    surfaces = [Surface(obj) for obj in lit]
+    if takes_light:
+        lights = light_scene(look)
+        baked = bake_points(surfaces, {material: stand_in(material) for material in shared})
+        for light in lights:
+            bpy.data.objects.remove(light)
+    else:
+        baked = [(numpy.ones_like(surface.points, "f"), numpy.zeros(len(surface.points), "f")) for surface in surfaces]
 
-    bare = {material for material in shared if principled(material) is None}
     glowing, faint, lost = set(), {}, []
     for material in shared - bare:
         glows, added, picture = strip_material(material)
@@ -808,23 +1032,27 @@ def bake(args, look, source):
             faint[material] = added
         if picture:
             lost.append(material.name)
-    sky = max(linear(look["sky"]["color"])) * look["sky"]["strength"]
-    over = corners = 0
-    for obj in lit:
-        for index, material in enumerate(originals[obj]):
-            obj.data.materials[index] = material
-        cut, counted = store_light(obj, glowing, faint, bare, sky, tree)
-        over, corners = over + cut, corners + counted
+    bright, counted = [], 0
+    for surface, (light, error) in zip(surfaces, baked):
+        hidden = numpy.array(hidden_points(surface.points, surface.normals, light, solids, surface.obj,
+                                           min(args.detail / 2, 0.25)), bool)
+        over, taking = store_light(surface, light, error, hidden, glowing, faint, bare)
+        bright += [(surface.points[index], surface.normals[index]) for index in over]
+        counted += taking
 
     write_checked(args.out, source)
     print(f"{args.out}: {before:,} triangles before, {after:,} after (--detail {args.detail:g})")
     if lost:
         print(f"lost their glow, because it is a picture: {', '.join(sorted(lost))}")
-    if bare:
+    if baked_before:
+        print(f"{os.path.basename(args.scene)} is baked already and keeps its old light. To change it, bake the level "
+              "from before its bake.")
+    elif bare:
         print(f"unlit before, kept without baked light: {', '.join(sorted(material.name for material in bare))}")
-    if over > CUT_SHARE * corners:
-        print(f"{over / corners:.0%} of the corners are brighter than 1 and were cut. "
-              f"Lower {too_strong(look)} in the look and bake again.")
+    if len(bright) > CUT_SHARE * counted:
+        field = too_bright(look, bright[::len(bright) // 500 + 1], solids)
+        print(f"{len(bright) / counted:.0%} of the points that one can see are brighter than 1 and were cut. "
+              f"Lower {field} in the look and bake again.")
 
 
 def write_checked(out, source):
@@ -868,6 +1096,8 @@ def main(argv):
     if moving:
         fail(f"these meshes move, so their light cannot be baked: {', '.join(moving)}. Leave them out of the level, "
              "and light them in the engine with the numbers of the look.")
+    if same_file(args.out, args.scene):
+        fail(f"--out {args.out} is the level itself. Give another name, so that the level can be baked again.")
     bake(args, look, source)
 
 

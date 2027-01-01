@@ -1137,6 +1137,12 @@ def read_sets(path):
     return sets
 
 
+def same_file(one, other):
+    """Whether two names are one file. A disk may ignore the case of names, so the names alone do not say it."""
+    return os.path.realpath(one) == os.path.realpath(other) or (
+        os.path.exists(one) and os.path.exists(other) and os.path.samefile(one, other))
+
+
 def put_sets(tokens, dry_run):
     parser = parser_for("material put", "Put material sets on named meshes and write a new GLB. Every set is checked "
                                         "first.\nOne tile is as large as the set's `metres`. Exits 1 and writes nothing "
@@ -1149,7 +1155,7 @@ def put_sets(tokens, dry_run):
         if not args.source.lower().endswith((".blend", ".glb")) or not os.path.isfile(args.source):
             say(f"there is no .blend or .glb file at {args.source}.")
             return 1
-        if os.path.realpath(args.out) == os.path.realpath(args.source):
+        if same_file(args.out, args.source):
             say(f"--out {args.out} is the source itself. Give another name, so that the source stays as it is.")
             return 1
         sets = read_sets(args.sets)
@@ -1380,7 +1386,7 @@ def look_command(tokens, dry_run):
         if not os.path.isfile(args.scene):
             say(f"there is no GLB at {args.scene}; export the level as glTF Binary (.glb) first.")
             return 1
-        if verb == "bake" and os.path.realpath(args.out) == os.path.realpath(args.scene):
+        if verb == "bake" and same_file(args.out, args.scene):
             say(f"--out {args.out} is the level itself. Give another name, so that the level can be baked again.")
             return 1
     options = ([args.out_dir, "--size", args.size] if verb == "shot" else
