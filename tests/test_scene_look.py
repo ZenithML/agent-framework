@@ -1635,5 +1635,86 @@ class HiddenObjectTests(PutCase):
             self.assertFalse((self.tmp / "wrong.glb").exists())
 
 
+class OwnColourTests(BlenderCase):
+    """Bounced light has the colour of what it comes from; the stored light leaves the lit surface's own out."""
+
+    def bake(self, name, look, glb):
+        glb.write(self.tmp / f"{name}.glb")
+        self.write_look(f"{name}.json", look)
+        run = self.run_look("bake", f"{name}.json", f"{name}.glb", "--out", f"{name}-baked.glb")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return Reader(self.tmp / f"{name}-baked.glb")
+
+    def test_a_closed_grey_room_looks_like_its_picture(self):
+        glb = Glb()
+        grey = glb.material("Grey", (0.3, 0.3, 0.3, 1), extensions={"KHR_materials_specular": {"specularFactor": 0}})
+        glb.document["extensionsUsed"] = ["KHR_materials_specular"]
+        for name, size, at in (("Ground", (7, 0.3, 7), (0, -0.15, 0)), ("WallN", (7, 3, 0.3), (0, 1.5, -3)),
+                               ("WallE", (0.3, 3, 7), (3, 1.5, 0)), ("WallW", (0.3, 3, 7), (-3, 1.5, 0)),
+                               ("WallS", (7, 3, 0.3), (0, 1.5, 3)), ("Roof", (7, 0.3, 7), (0, 3.15, 0))):
+            glb.node(name, glb.mesh(size, grey), at)
+        # two points of the floor and three of the walls, each at least 0.9 m from an edge of the room
+        places = {"floor1": [1.5, 1.2, 0], "floor2": [-1.5, -1.5, 0], "east": [2.85, 0.5, 1.5],
+                  "north": [-0.8, -2.85, 1.3], "south": [1, 2.85, 1.6]}
+        look = plain_look(lamps=[{"name": "Lamp", "at": [-0.5, 0.4, 2], "color": "#FFFFFF", "strength": 40,
+                                  "radius": 0.1}],
+                          views=[{"name": name, "eye": [0.3, 0.2, 1.4], "look_at": at, "fov": 8}
+                                 for name, at in places.items()])
+        self.bake("grey", look, glb)
+        for level in ("grey", "grey-baked"):
+            run = self.run_look("shot", "grey.json", f"{level}.glb", f"out-{level}", "--size", "32x24")
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        for name in places:
+            pictures = (png_pixels(self.tmp / f"out-{level}" / f"grey-{name}.png")[2] for level in ("grey", "grey-baked"))
+            lit, baked = (sum(pixel[0] for row in rows for pixel in row) / (32 * 24) for rows in pictures)
+            self.assertGreater(lit, 40, name)
+            self.assertAlmostEqual(baked, lit, delta=6, msg=name)  # of 255 levels on screen
+
+    def test_a_red_wall_tints_the_white_floor_beside_it(self):
+        picture = png(4, 4, lambda x, y: (230, 10, 10))
+        for kind in ("factor", "corner colour", "picture", "metal"):
+            with self.subTest(kind):
+                glb = Glb()
+                red, colour = (0.8, 0.02, 0.02, 1), None
+                if kind == "corner colour":
+                    wall, colour = glb.material("Wall"), red
+                elif kind == "picture":
+                    wall = glb.material("Wall", pbr={"baseColorTexture": glb.texture("red", picture)})
+                else:
+                    wall = glb.material("Wall", red, metal=int(kind == "metal"))
+                glb.node("Floor", glb.mesh((6, 0, 6), glb.material("White"), TOP))
+                glb.node("Wall", glb.mesh((0.3, 3, 6), wall, colour=colour), (-2, 1.5, 0))
+                baked = self.bake("red", plain_look(sun=dict(plain_look()["sun"], azimuth=90, strength=2)), glb)
+                near = baked.light("Floor", lambda p, n: -1.8 < p[0] < -1.2 and abs(p[2]) < 1.5)
+                far = baked.light("Floor", lambda p, n: p[0] > 2.5 and abs(p[2]) < 1.5)
+                self.assertGreater(near[0], 1.1 * near[1])
+                self.assertLess(far[0], 1.04 * far[1])
+                # its own colour is not in its light: only the white floor and the sky light the wall
+                if kind != "corner colour":
+                    light = baked.light("Wall", lambda p, n: n[0] > 0.9 and abs(p[1]) < 1)
+                    self.assertAlmostEqual(light[0], light[1], delta=0.02)
+                    self.assertGreater(light[1], 0.3)
+
+    def test_a_black_surface_has_the_light_of_a_white_one(self):
+        glb = Glb()
+        for index, (name, value) in enumerate((("White", 1), ("Dark", 0.002), ("Black", 0))):
+            glb.node(name, glb.mesh((2, 0, 2), glb.material(name, (value, value, value, 1)), TOP), (index * 9, 0, 0))
+        baked = self.bake("black", plain_look(), glb)
+        white = baked.light("White")[0]
+        for name in ("Dark", "Black"):
+            for _, _, colour in baked.corners(name):
+                self.assertAlmostEqual(colour[0], white, delta=0.02, msg=name)
+
+    def test_a_glow_over_one_keeps_its_hue(self):
+        glb = Glb()
+        glb.node("Window", glb.mesh((1, 1, 1), glb.material(
+            "Window", (0.8, 0.8, 0.8, 1), emissiveFactor=[1, 0.45, 0.08],
+            extensions={"KHR_materials_emissive_strength": {"emissiveStrength": 3}})))
+        glb.document["extensionsUsed"] = ["KHR_materials_emissive_strength"]
+        found = self.bake("window", plain_look(), glb).material("Window")["pbrMetallicRoughness"]["baseColorFactor"]
+        for one, other in zip(found, (1, 0.45, 0.08)):
+            self.assertAlmostEqual(one, other, delta=0.01)
+
+
 if __name__ == "__main__":
     unittest.main()

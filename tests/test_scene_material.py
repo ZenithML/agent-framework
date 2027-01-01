@@ -965,6 +965,38 @@ class CurrentFolderTests(StandCase):
         self.assertEqual(self.leftovers(), [])
 
 
+class EdgeHintTests(unittest.TestCase):
+    """An edge that only looks cropped is a question for a person, not a failure."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name).resolve()
+
+    def make(self, pixels):
+        tile, shown = save(pixels, self.tmp / "tile.png"), io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            code = material.main(["make", str(tile), "--out", str(self.tmp / "set"), "--metres", "1"])
+        return code, [line for line in shown.getvalue().splitlines() if "LOOK:" in line]
+
+    def test_an_edge_over_the_lower_limit_prints_one_look_line_and_passes(self):
+        # neighbours differ by 2 levels across; the edge by 12: over 3 x 2 + 2, under 8 x 2 + 6
+        row = np.where(np.arange(256) % 2, 102, 100)
+        row[-6:] = 100 + 2 * np.arange(1, 7)
+        across = np.stack([np.tile(row.astype(np.uint8), (256, 1))] * 3, axis=2)
+        for name, pixels in (("columns", across), ("rows", across.transpose(1, 0, 2))):
+            with self.subTest(name):
+                code, lines = self.make(pixels)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(lines), 1, lines)
+                self.assertIn("tile.png", lines[0])
+                self.assertIn("2 x 2", lines[0])
+                self.assertTrue((self.tmp / "set/material.json").is_file())
+
+    def test_a_closed_tile_prints_none(self):
+        self.assertEqual(self.make(tile_array(256)), (0, []))
+
+
 
 if __name__ == "__main__":
     unittest.main()
