@@ -256,7 +256,7 @@ def work_times(since, folder):
     try:  # --first-parent: what a merge brings in is someone else's work
         r = subprocess.run(["git", "log", "--first-parent", f"--since=@{int(since)}", "--format=%ct"],
                            capture_output=True, encoding="utf-8", errors="replace")
-        times += [float(t) for t in r.stdout.split()] if r.returncode == 0 else []
+        times += [float(t) for t in r.stdout.splitlines() if t.isdigit()] if r.returncode == 0 else []
     except OSError:
         pass
     try:

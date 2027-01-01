@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/sdd"
@@ -878,10 +879,15 @@ class WorkTimesTests(unittest.TestCase):
                 found = effort.work_times(midnight + 60, folder)
                 (folder / "ledger.json").write_text("{")
                 broken = effort.work_times(midnight + 60, folder)
+                real = effort.subprocess.run  # log.showSignature puts text and numbers of its own in the log
+                with mock.patch.object(effort.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+                        a, 0, "gpg: Signature made 1 Jan 2027\n" + real(*a, **k).stdout)):
+                    signed = effort.work_times(midnight + 60, folder)
             finally:
                 os.chdir(old)
         self.assertEqual(sorted((t - midnight) / 3600 for t in found), [1, 3, 4])
         self.assertEqual(sorted((t - midnight) / 3600 for t in broken), [1, 3])
+        self.assertEqual(sorted(signed), sorted(broken))
 
 
 if __name__ == "__main__":
