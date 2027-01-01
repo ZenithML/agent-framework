@@ -35,8 +35,18 @@ SIZES = {"1k": 1024, "2k": 2048, "4k": 4096}
 ROLES = (("basecolor", "Diffuse"), ("normal", "nor_gl"), ("orm", "arm"))
 EXTENSIONS = (".jpg", ".jpeg", ".png")
 NAME = re.compile(r"^[a-z0-9][a-z0-9_]*$")
-SEAM_FACTOR, SEAM_LEVELS = 3, 2  # a seam: the edge difference is over 3 times the inside one, plus 2 levels
-NORMAL_BLUE, NORMAL_LENGTH, NORMAL_SHARE = 160, (0.8, 1.2), 0.95
+# Seam and normal limits, picked from 131 real Poly Haven sets (the design's 3 and 2 did not fit them).
+# A seam: the mean difference across the edge is over SEAM_FACTOR times the mean difference between
+# neighbouring pixels inside, plus SEAM_LEVELS, and over the 98th percentile of those inside differences (a
+# joint on the edge is then not enough). With 3 and 2, 14 genuine sets were refused (10 by their orm, whose smooth
+# inside differences are small); 8 and 6 refuse none, and the closest genuine picture is 5.8 levels under.
+# The same limits catch only 3 of 131 colour pictures cropped and resized back, and none shifted: a texture that
+# looks alike at its edges tiles by eye, and no edge measure tells it from a seamless one.
+SEAM_FACTOR, SEAM_LEVELS = 8, 6
+# A normal map points out of the surface: blue averages 200 or more. Genuine sets average 214 and up; colour
+# pictures 175 and down; an orm with metal everywhere, 252, fails on red. Red and green average within
+# NORMAL_WINDOW of the middle, 128: genuine sets are at most 27 off; the corrugated-iron orm is 126 off.
+NORMAL_BLUE, NORMAL_WINDOW = 200, 40
 INFO_FIELDS = ("version", "name", "metres", "source", "author", "licence", "url", "estimated")
 MAX_METRES = 1000  # a tile or a set larger than this is not a surface
 SET_PICTURE = re.compile(r"^(basecolor|normal|orm)\.(jpg|jpeg|png)$")
@@ -63,6 +73,10 @@ def refuse_unless_set(target):
 
     Checked before any download or write, so that a folder that is not a set is left exactly as it was.
     """
+    here = Path.cwd().resolve()
+    if target.resolve() == here or target.resolve() in here.parents:
+        raise Failure(f"{target} is the current folder or one of its parents; choose a folder of its own for --out, "
+                      "nothing was changed")
     if not target.exists():
         return
     if not target.is_dir():
@@ -102,15 +116,27 @@ def to_bytes(values):
     return np.clip(np.round(values * 255), 0, 255).astype(np.uint8)
 
 
+def edge_problem(pixels):
+    """The seam rule across the first and last columns of PIXELS (int16, rows, columns, channels), or None.
+
+    Returns (edge, inside): the mean edge difference and the mean neighbour difference, in levels.
+    """
+    edge_pixels = np.abs(pixels[:, 0] - pixels[:, -1]).sum(axis=1, dtype=np.int32) / 3.0
+    inside_pixels = (np.abs(pixels[:, 1:] - pixels[:, :-1]).sum(axis=2, dtype=np.int32) / 3.0).ravel()
+    edge, inside = float(edge_pixels.mean()), float(inside_pixels.mean())
+    if edge > SEAM_FACTOR * inside + SEAM_LEVELS and edge > float(np.percentile(inside_pixels, 98)):
+        return edge, inside
+    return None
+
+
 def seam_problem(rgb):
-    """The seam rule of Story 18, or None. Columns and rows are compared separately."""
+    """The seam rule across the columns, then across the rows: a sentence saying so, or None."""
     pixels = rgb.astype(np.int16)
-    for axis, edge, inside in (
-            ("column", np.abs(pixels[:, 0] - pixels[:, -1]).mean(), np.abs(pixels[:, 1:] - pixels[:, :-1]).mean()),
-            ("row", np.abs(pixels[0] - pixels[-1]).mean(), np.abs(pixels[1:] - pixels[:-1]).mean())):
-        if edge > SEAM_FACTOR * inside + SEAM_LEVELS:
-            return (f"has a visible seam: its first and last {axis} differ by {edge:.1f} levels, neighbours by "
-                    f"{inside:.1f}; run `game_art.py edit background-tile` to close it")
+    for axis, view in (("column", pixels), ("row", pixels.transpose(1, 0, 2))):
+        found = edge_problem(view)
+        if found:
+            edge, inside = found
+            return f"has a visible seam: its first and last {axis} differ by {edge:.1f} levels, neighbours by {inside:.1f}"
     return None
 
 
@@ -118,12 +144,11 @@ def normal_problem(rgb):
     """Why a picture is not an OpenGL normal map, or None."""
     blue = rgb[..., 2].mean()
     if blue < NORMAL_BLUE:
-        return f"its blue averages {blue:.0f}, where a normal map points out of the surface at 160 or more"
-    vectors = rgb.astype(np.float32) / 127.5 - 1.0
-    lengths = np.sqrt((vectors ** 2).sum(axis=2))
-    share = ((lengths >= NORMAL_LENGTH[0]) & (lengths <= NORMAL_LENGTH[1])).mean()
-    if share < NORMAL_SHARE:
-        return f"only {share:.0%} of its pixels decode to a length between 0.8 and 1.2"
+        return f"its blue averages {blue:.0f}, where a normal map points out of the surface at {NORMAL_BLUE} or more"
+    red, green = rgb[..., 0].mean(), rgb[..., 1].mean()
+    if max(abs(red - 128), abs(green - 128)) > NORMAL_WINDOW:
+        return (f"its red averages {red:.0f} and its green {green:.0f}; a normal map has both near 128, "
+                f"within {NORMAL_WINDOW}")
     return None
 
 
@@ -135,7 +160,7 @@ def tile_problem(label, rgb):
     if width & (width - 1):
         return f"{label} is {width} pixels, not a power of two: resize it to 256, 512, 1024 or 2048"
     seam = seam_problem(rgb)
-    return f"{label} {seam}" if seam else None
+    return f"{label} {seam}; run `game_art.py edit background-tile` to close it" if seam else None
 
 
 # --- check ------------------------------------------------------------------------------------
@@ -168,7 +193,8 @@ def picture_problems(name, rgb, role, profile, reference):
         return f"{name} is {width} x {height}, other pictures are {reference[0]} x {reference[1]}"
     seam = seam_problem(rgb)
     if seam:
-        return f"{name} {seam}"
+        return (f"{name} {seam}; fetch the set again, or make it again from a painted tile with "
+                "`game_art.py material make`")
     if role == "normal":
         problem = normal_problem(rgb)
         if problem:
