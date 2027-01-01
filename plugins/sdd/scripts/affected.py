@@ -51,7 +51,7 @@ TEST_RUNNER = re.compile(r"(?<![\w-])(pytest|go test|npm (?:run )?test|npm t|pnp
                          r"(?![\w-]|:(?:lint|types?|typecheck|format)\b)")
 INSTALL = re.compile(r"\b(pip3?|pipx|npm|pnpm|yarn|bun|cargo|gem|bundle|poetry|uv|uv tool|uv pip|apt(?:-get)?|brew|composer)\s+"
                      r"(-\S+\s+)*(install|add|get|i|ci)\b")
-SAFE_IF = re.compile(r"""!?\s*cancelled\(\)|success\(\)|always\(\)|github\.event_name\s*==\s*['"]pull_request['"]"""
+SAFE_IF = re.compile(r"""!\s*cancelled\(\)|success\(\)|always\(\)|github\.event_name\s*==\s*['"]pull_request['"]"""
                      r"""|github\.event_name\s*!=\s*['"](?:push|schedule|workflow_dispatch)['"]"""
                      r"""|!\s*github\.event\.pull_request\.draft|github\.event\.pull_request\.draft\s*==\s*false"""
                      r"""|!\s*startsWith\(github\.head_ref,\s*'[^']+'\)|github\.actor\s*!=\s*'[^']+'"""

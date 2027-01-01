@@ -110,7 +110,7 @@ class CiTests(RepoCase):
 
     def test_only_a_condition_known_to_hold_on_a_pull_request_counts(self):
         for cond, counts in (("${{ false }}", False), ("github.event_name == 'workflow_dispatch'", False),
-                             ("vars.RUN_TESTS == 'true'", False), ("${{ !github.event.pull_request.draft }}", True),
+                             ("vars.RUN_TESTS == 'true'", False), ("cancelled()", False), ("${{ !github.event.pull_request.draft }}", True),
                              ("${{ !cancelled() && needs.scope.outputs.kind != 'light' }}", True),
                              ("github.event_name == 'push' || github.event_name == 'pull_request'", True)):
             with self.subTest(cond=cond):
