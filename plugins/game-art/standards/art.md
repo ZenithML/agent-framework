@@ -1,7 +1,7 @@
 # Game art — Standard
 
 The rules behind `/game-art:director`, `/game-art:model-3d`, `/game-art:draw-2d`, `/game-art:level`,
-`/game-art:pixel-character` and `/game-art:scene-look`. A game's own art direction
+`/game-art:pixel-character`, `/game-art:scene-look` and `/game-art:art-review`. A game's own art direction
 (`ART.md`, at the repository root) holds its choices and wins where it is stricter.
 
 ## Where a fact lives
@@ -80,6 +80,9 @@ One exception: a 128 px pixel character takes three images for its first directi
 - Pixel characters: `game_art.py character cut` on each picture and `character sheet` on the strips; then
   `game_art.py check <sheet> --expect-size <WxH> --require-alpha`, and the sheet looked at at three times its size.
 - Every asset is looked at in the real screen at its real size.
+- A picture under review: `game_art.py squint PICTURE --out FILE.png` prints the brightness numbers, and
+  `/game-art:art-review` names at most three changes from `standards/art-terms.md`. The numbers are read against
+  `ART.md`; nothing is changed before the user's pick.
 
 ## Source record
 
@@ -120,6 +123,9 @@ commit shown and is credited for ideas only. Dates are `YYYY-MM-DD`: the commit'
 | [nb3-pixel-craft](https://github.com/cayden970207/nb3-pixel-craft) | cayden970207 | MIT (code); CC0 (pictures) | `4735224b41d8a8e888bca3c7c32e063b5e872add` | 2026-12-29 | 2026-12-30 | run | the cutter and sheet tools (`character`), with its pose cards and mannequins |
 | [agent-sprite-forge](https://github.com/0x0funky/agent-sprite-forge) | 0x0funky | MIT | `d8a39eb98e0ce78d101f70b383ac660b5221348b` | 2026-12-27 | 2026-12-27 | idea | 2D game art made with agent skills from a fixed hero look |
 | [ply2d](https://github.com/danielwh2/ply2d) (formerly sprite-stacking) | Daniel White | MIT | `ff25a42226608bbe260a7e44b9a68554c56145b4` | 2026-12-26 | 2026-12-27 | idea | sprites made from a 3D model |
+| [agent-prompts](https://github.com/melodic-software/agent-prompts) | Melodic Software | MIT | `8dadc2efed08520e2ac2015c48f717ed3e9dd99a` | 2027-01-01 | 2027-01-01 | idea | the order of a review: rank the faults by how much they hurt the picture, and keep a change only when the new picture is better |
+| [game-polish-skill](https://github.com/adewale/game-polish-skill) | Ade Oshineye | MIT | `7665f4e356791e21c1c9373c227ff9691d5c86b9` | 2026-12-28 | 2027-01-01 | idea | from a symptom someone reports to a term: judgement comes first, and the vocabulary second |
+| [vibedgames](https://github.com/kyh/vibedgames) | Kaiyu Hsu | MIT | `75f669c3d2849fe228c6866a620bdcd7ec1ecb43` | 2027-01-01 | 2027-01-01 | idea | statements that pass or fail when a picture is looked at, such as one tone curve per level |
 
 ### Ideas
 
@@ -128,3 +134,4 @@ Sources with no commit (an article, a hosted tool). `Page date` is the date on t
 | Source | Author | Page date | Read | What we took |
 |---|---|---|---|---|
 | [Meta: Quest performance ranges](https://developers.meta.com/vr/documentation/unity/unity-perf/) | Meta | undated | 2026-12-27 | the scene budget: the low end of the Quest 3 range, 1,300,000 triangles and 200 draw calls (`glb --scene`) |
+| [Facebook post](https://www.facebook.com) | AI Zhi Ban Suo | undated | 2027-01-01 | when asking an AI for a picture, name the exact effect (the light, the shadow, the lens) and not only a mood; the post's own link is not known |
