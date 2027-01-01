@@ -47,12 +47,21 @@ METACHAR = re.compile(r"[|<>`$(){}\\]")
 TEST_RUNNER = re.compile(r"(?<![\w-])(pytest|go test|npm (?:run )?test|npm t|pnpm (?:run )?test|yarn (?:run )?test"
                          r"|bun (?:run )?test|make test|node --test|mvn (?:verify|test)|gradle test"
                          r"|gradlew\s+(?:\S+\s+)*(?:test|check)|mvnw\s+(?:\S+\s+)*(?:test|verify)|cargo test|rspec"
-                         r"|jest|vitest|mocha|ctest|tox|nox|phpunit|dotnet test|just test|unittest)\b")
-INSTALL = re.compile(r"\b(pip3?|npm|pnpm|yarn|bun|cargo|gem|bundle|poetry|uv|apt(?:-get)?|brew|composer)\s+"
-                     r"(install|add|get|i|ci)\b")
+                         r"|jest|vitest|mocha|ctest|(?:tox|nox)(?= *$| -p| run *$)|phpunit|dotnet test|just test|unittest)"
+                         r"(?![\w-]|:(?:lint|types?|typecheck|format)\b)")
+INSTALL = re.compile(r"\b(pip3?|pipx|npm|pnpm|yarn|bun|cargo|gem|bundle|poetry|uv|uv tool|uv pip|apt(?:-get)?|brew|composer)\s+"
+                     r"(-\S+\s+)*(install|add|get|i|ci)\b")
+SAFE_IF = re.compile(r"""!?\s*cancelled\(\)|success\(\)|always\(\)|github\.event_name\s*==\s*['"]pull_request['"]"""
+                     r"""|github\.event_name\s*!=\s*['"](?:push|schedule|workflow_dispatch)['"]"""
+                     r"""|!\s*github\.event\.pull_request\.draft|github\.event\.pull_request\.draft\s*==\s*false"""
+                     r"""|!\s*startsWith\(github\.head_ref,\s*'[^']+'\)|github\.actor\s*!=\s*'[^']+'"""
+                     r"""|(?:needs|steps)\.[\w.-]+\s*[!=]=\s*'[^']*'""")
 NONE_MARKER = re.compile(r"No tests? found|No (?:\w+ )?test files found|\bRan 0 tests\b|\bno test files\b|\bno tests ran\b",
                          re.I)
 PICKS_ITSELF = re.compile(r"(^|\s)--affected\b|\bnx affected\b|--changed(Since)?(=|\s+)[^\s-]")
+NODE_VALUE_OPTIONS = {"--test-reporter", "--test-reporter-destination", "--test-name-pattern", "--test-skip-pattern",
+                      "--test-concurrency", "--test-timeout", "--import", "--require", "-r", "--loader", "--env-file",
+                      "--conditions", "-C"}
 PYTEST_VALUE_OPTIONS = {"-c", "-p", "-o", "-W", "--rootdir", "--config-file", "--confcutdir", "--basetemp",
                         "--ignore", "--ignore-glob", "--deselect", "--junitxml", "--cov-config"}
 FROM_PY = re.compile(r"^\s*from\s+(\.*)([\w.]*)\s+import\s+([^\n#]+)", re.M)
@@ -85,7 +94,7 @@ def tree(text):
             top = stack[-1]
             keeps = top.indent == indent and body.startswith("- ") and top.text.endswith(":") \
                 and not top.text.startswith("- ")  # `steps:` with its items at the same column
-            if top.indent < indent or (top.indent == indent and keeps):
+            if top.indent < indent or keeps:
                 break
             stack.pop()
         node = Node(body, indent)
@@ -154,15 +163,21 @@ def gh_match(path, patterns):
     return matched
 
 
+def condition_ok(text):
+    """Whether an `if:` is known to hold on an ordinary pull request. An unknown condition is not."""
+    text = re.sub(r"^\$\{\{\s*(.*?)\s*\}\}$", r"\1", text.strip())
+    if not text:
+        return True
+    return any(all(SAFE_IF.fullmatch(part.strip()) for part in way.split("&&")) for way in text.split("||"))
+
+
 def job_off(node):
-    """A job or step that does not count: allowed to fail, switched off, or only for pushes."""
+    """A job or step that does not count: allowed to fail, or with a condition that a pull request may not meet."""
     cont = child(node, "continue-on-error")
     if cont is not None and parse(cont)[1].lower() == "true":
         return True
     cond = child(node, "if")
-    text = parse(cond)[1] if cond is not None else ""
-    return text.lower() == "false" or any(s in text for s in ("refs/heads/", "== 'push'", '== "push"',
-                                                            "!= 'pull_request'"))
+    return cond is not None and (bool(cond.children) or not condition_ok(parse(cond)[1]))
 
 
 def test_level(repo, text, commands):
@@ -171,9 +186,8 @@ def test_level(repo, text, commands):
     Installs do not count. A script counts when its own text runs tests, or runs the repository's command; it is read
     one level, from the repository, and a script with `test` in its name alone does not count.
     """
-    if re.search(r"\|\|\s*true\b", text):
-        return 0
-    body = " && ".join(s for s in re.split(r"&&|;|\n", text) if s.strip() and not INSTALL.search(s))
+    body = " && ".join(s for s in re.split(r"&&|;|\n", text)  # a command with `||` may be allowed to fail
+                       if s.strip() and not INSTALL.search(s) and "||" not in s)
     if not body:
         return 0
     if any(c in body for c in commands):
@@ -186,7 +200,7 @@ def test_level(repo, text, commands):
             content = repo.read(posixpath.dirname(name), posixpath.basename(name))
             if any(c in content for c in commands) or any(name in c for c in commands):
                 return 2
-            if TEST_RUNNER.search(content):
+            if TEST_RUNNER.search(re.sub(r"(?m)^\s*(#|//).*$", "", content)):
                 return 1
     return 0
 
@@ -195,6 +209,8 @@ def trigger_ok(node, bases, changed):
     """Whether a pull request trigger covers the change: its types, paths and branch filters, as GitHub reads them."""
     if node is None:
         return True
+    if parse(node)[1]:  # filters written on one line, `{branches: [x]}`, are not read
+        return False
     filters = {parse(c)[0]: c for c in node.children if parse(c)[0]}
     if "types" in filters and not {"opened", "synchronize"} & set(items(filters["types"])):
         return False
@@ -214,7 +230,7 @@ def pr_triggers(root):
     on = child(root, "on")
     if on is None:
         return []
-    out = [None for name in items(on) if name.split(":")[0].strip() in PR_EVENTS]
+    out = [None for name in items(on) if name in PR_EVENTS]
     for c in on.children:
         name = parse(c)[0] or parse(c)[1]
         if name in PR_EVENTS:
@@ -255,7 +271,7 @@ def gitlab_level(repo, text, commands):
     best = 0
     for job in tree(text).children:
         name = parse(job)[0]
-        if not name or name in GITLAB_RESERVED or child(job, "script") is None:
+        if not name or name in GITLAB_RESERVED or name.startswith(".") or child(job, "script") is None:
             continue
         allow, when = child(job, "allow_failure"), child(job, "when")
         if allow is not None and parse(allow)[1].lower() == "true":
@@ -265,7 +281,9 @@ def gitlab_level(repo, text, commands):
         if child(job, "only") is not None or child(job, "except") is not None:
             continue
         rules = child(job, "rules")
-        if rules is not None and "merge_request" not in "\n".join(n.text for n in walk(rules)):
+        if rules is not None and not any("merge_request_event" in t and "!=" not in t and "when: never" not in t
+                                         and "when: manual" not in t
+                                         for t in ("\n".join(n.text for n in walk(r)) for r in rules.children)):
             continue
         best = max([best] + [test_level(repo, s, commands) for s in items(child(job, "script"))])
     return best
@@ -409,8 +427,8 @@ class Index:
             if is_test(name, pattern):
                 self.tests.add(name)
                 self.subjects.setdefault(subject(name), set()).add(name)
-            for _, key in imports_of(name, text):
-                for s in suffixes(key):
+            for kind, key in imports_of(name, text):
+                for s in [key] if kind == "exact" else suffixes(key):
                     self.imports.setdefault(s, set()).add(name)
             for token in set(re.findall(r"[\w./-]+", text)):
                 token = token.lstrip("./").rstrip(".")
@@ -485,8 +503,11 @@ def pick(repo, files, pattern=None, docs_root="docs"):
 
 # ---- running single tests ---------------------------------------------------
 
-def result(kind, runs=(), files=(), note=""):
-    return {"kind": kind, "runs": list(runs), "files": sorted(set(files)), "note": note}
+def result(kind, runs=(), covers=(), note=""):
+    """covers holds, for each run, the test files it was given."""
+    runs = list(runs)
+    covers = [list(c) for c in covers] or [[] for _ in runs]
+    return {"kind": kind, "runs": runs, "covers": covers, "files": sorted({f for c in covers for f in c}), "note": note}
 
 
 def rel(name, folder):
@@ -548,17 +569,20 @@ def runner_of(text):
 
 
 def make_recipe(repo, target):
-    """The recipe of a Makefile target, its lines joined with `&&`, or None."""
+    """The one command of a Makefile target, or None: a target with prerequisites or several lines only runs whole."""
     text = next((t for t in (repo.read("", n) for n in ("Makefile", "makefile", "GNUmakefile")) if t), "")
     lines, inside = [], False
     for line in text.splitlines():
         if re.match(rf"^{re.escape(target)}\s*:(?![:=])", line):
+            if line.split(":", 1)[1].split("#")[0].strip():
+                return None
             inside = True
         elif inside and line.startswith("\t"):
             lines.append(line[1:].strip().lstrip("@-"))
         elif inside and line.strip() and not line.startswith("#"):
             break
-    return " && ".join(line for line in lines if line) or None
+    lines = [line for line in lines if line]
+    return lines[0] if len(lines) == 1 else None
 
 
 def resolved(repo, part):
@@ -574,6 +598,11 @@ def resolved(repo, part):
             break
         text = nxt
     return text
+
+
+def picks_itself(repo, part):
+    """Whether the test command already picks the tests that a change affects."""
+    return bool(PICKS_ITSELF.search(resolved(repo, part)))
 
 
 def extend(part, body, args):
@@ -604,8 +633,8 @@ def value_of(tokens, option):
 def package_chain(repo, top, folder):
     """Whether every folder from top down to folder is a package (holds __init__.py)."""
     cur = top
-    for seg in folder[len(top) + 1:].split("/"):
-        cur = f"{cur}/{seg}"
+    for seg in rel(folder, top).split("/"):
+        cur = posixpath.join(cur, seg)
         if f"{cur}/__init__.py" not in repo.have:
             return False
     return True
@@ -688,69 +717,76 @@ def plan(repo, part, tests, by_path, changed, base, test_one="", pattern=None):
     body = resolved(repo, part)
     prefix, last = split_last(body)
     mine = sorted(t for t in tests if detect.touched([part], [t]))
-    if PICKS_ITSELF.search(body):
+    if picks_itself(repo, part):
         return result("own", [outer])
     if test_one and mine:
         globs = split_pattern(pattern)
         fits = [t for t in mine if not globs or any(detect.matches_glob(t, g) for g in globs)]
         rest = [t for t in mine if t not in fits]
-        one = [test_one.replace("{file}", shlex.quote(rel(t, folder))) for t in fits]
+        up = f"cd {shlex.quote(posixpath.relpath('.', folder))} && " if folder else ""  # commands.testOne runs at the root
+        one, each = [up + test_one.replace("{file}", shlex.quote(t)) for t in fits], [[t] for t in fits]
         if not rest:
-            return result("files", one, fits)
+            return result("files", one, each)
         other = plan(repo, part, rest, by_path, changed, base, "", pattern)
         if other["kind"] in ("own", "whole"):
             return other
         if other["kind"] == "none":
             note = f"no runner here for {len(rest)} test files"
-            return result("files", one, fits, note) if one else result("none", (), (), note)
-        return result("files", one + other["runs"], fits + other["files"], other["note"])
+            return result("files", one, each, note) if one else result("none", (), (), note)
+        return result("files", one + other["runs"], each + other["covers"], other["note"])
     name, tokens = runner_of(last)
-    if name is None or (METACHAR.search(last) and (name in ("pytest", "unittest", "node", "go")
-                                                   or (name in ("jest", "vitest") and body != outer))):
+    by_manager = bool(re.match(r"(npm|pnpm|yarn|bun) ", outer))  # it runs the script itself, with more arguments
+    if name is None or re.search(r"\bcd\s", prefix):
         return result("whole", [outer])
+    if name not in ("jest", "vitest") or not (by_manager or body == outer):  # the command is written again
+        globbed = name == "pytest" and re.search(r"[*?\[]", body)  # the other runners get their paths anew
+        if METACHAR.search(body) or globbed or (body != outer and (prefix or "cross-env" in tokens)):
+            return result("whole", [outer])
     where = repo.root / folder
     if name in ("jest", "vitest"):
-        runs, note = [], ""
+        runs, covers, note = [], [], ""
         if base and any(detect.below(c, folder) and c in repo.have and detect.LANGUAGES.get(
                 posixpath.splitext(c)[1]) == "js" for c in changed):
             flags = (f"--changedSince={base} --passWithNoTests --coverage=false" if name == "jest"
                      else f"--changed={base} --passWithNoTests --coverage.enabled=false")
             runs.append(extend(part, body, flags))
+            covers.append([])
             note = "tests that import the change"
         byp = [t for t in mine if t in by_path]
         if byp:
             names = " ".join(shlex.quote(rel(t, folder)) for t in byp)
-            runs.append(extend(part, body, f"--coverage=false --runTestsByPath {names}" if name == "jest"
-                               else f"--coverage.enabled=false {names}"))
-        return result("files" if runs else "none", runs, byp, note)
+            runs.append(extend(part, body, f"--passWithNoTests --coverage=false --runTestsByPath {names}"
+                               if name == "jest" else f"--passWithNoTests --coverage.enabled=false {names}"))
+            covers.append(byp)
+        return result("files" if runs else "none", runs, covers, note)
     if name == "pytest":
         if not mine:
             return result("none")
         extra = ["--no-cov"] if cov_flag(repo, folder, last) else []
         args = keep_args(tokens, where) + [rel(t, folder) for t in mine] + extra
-        return result("files", [join_cmd(prefix, join_tokens(args))], mine)
+        return result("files", [join_cmd(prefix, join_tokens(args))], [mine])
     if name == "unittest":
         if not mine:
             return result("none")
         idx = tokens.index("unittest")
         head = tokens[:idx + 1] if idx >= 2 and tokens[idx - 1] == "-m" else ["python3", "-m", "unittest"]
         s_cmd, t_cmd = value_of(tokens, "-s"), value_of(tokens, "-t")
-        top = posixpath.normpath(posixpath.join(folder, s_cmd)) if s_cmd else None
+        top = clean_path(posixpath.join(folder, s_cmd or "."))
         runs = []
         for t in mine:
             d, f = posixpath.dirname(t), posixpath.basename(t)
-            start = top if top and (d == top or (d.startswith(top + "/") and package_chain(repo, top, d))) else d
+            start = top if d == top or (detect.below(d, top) and package_chain(repo, top, d)) else d
             args = head + ["discover", "-s", "." if start == folder else rel(start, folder), "-p", f]
             args += ["-t", t_cmd] if t_cmd else []
             runs.append(join_cmd(prefix, join_tokens(args)))
-        return result("files", runs, mine)
+        return result("files", runs, [[t] for t in mine])
     if name == "node":
         if not mine:
             return result("none")
         i = tokens.index("--test")
-        flags = [t for t in tokens[i + 1:] if t.startswith("-")]
+        flags = [t for j, t in enumerate(tokens) if j > i and (t.startswith("-") or tokens[j - 1] in NODE_VALUE_OPTIONS)]
         return result("files", [join_cmd(prefix, join_tokens(tokens[:i + 1] + flags + [rel(t, folder) for t in mine]))],
-                      mine)
+                      [mine])
     if name == "go":
         if "./..." not in tokens:
             return result("whole", [outer])
@@ -764,12 +800,14 @@ def plan(repo, part, tests, by_path, changed, base, test_one="", pattern=None):
 
 def reports_none(cmd, code, out, counted):
     """Whether the runner says that it found no test to run. `counted` is {passed, failed} as the output reads, or
-    None. A run with counted tests, a go `ok` or `FAIL` line, or a failure without the marker is not that."""
+    None. A failing run is never that, except for the exit code 5 that pytest and unittest use for it."""
+    if code != 0 and not (code == 5 and ("pytest" in cmd or "unittest" in cmd)):
+        return False
     if counted and counted.get("passed", 0) + counted.get("failed", 0) > 0:
         return False
     if re.search(r"^(ok\s|FAIL\b|--- (PASS|FAIL))", out or "", re.M):
         return False
-    return bool(NONE_MARKER.search(out or "")) or (code == 5 and ("pytest" in cmd or "unittest" in cmd))
+    return code == 5 or bool(NONE_MARKER.search(out or ""))
 
 
 def single_file(repo, parts, name):
@@ -780,7 +818,7 @@ def single_file(repo, parts, name):
         return None, None, "no test command covers it"
     if runner_of(split_last(resolved(repo, part))[1])[0] == "go":
         pkg = posixpath.dirname(name)
-        return part["dir"], f"go test -v {'.' if pkg == part['dir'] else './' + rel(pkg, part['dir'])}", ""
+        return part["dir"], f"go test -v {shlex.quote('.' if pkg == part['dir'] else './' + rel(pkg, part['dir']))}", ""
     res = plan(repo, part, [name], {name}, [name], None)
     if res["kind"] != "files" or len(res["runs"]) != 1:
         return part["dir"], None, f"`{part['run']}` cannot run one test file"

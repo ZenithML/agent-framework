@@ -108,6 +108,27 @@ class CiTests(RepoCase):
         self.assertIsNone(self.ci(PR_STEP.replace("      - run:", "      - continue-on-error: true\n        run:")))
         self.assertIsNone(self.ci(PR_STEP.replace("      - run:", "      - if: github.ref == 'refs/heads/main'\n        run:")))
 
+    def test_only_a_condition_known_to_hold_on_a_pull_request_counts(self):
+        for cond, counts in (("${{ false }}", False), ("github.event_name == 'workflow_dispatch'", False),
+                             ("vars.RUN_TESTS == 'true'", False), ("${{ !github.event.pull_request.draft }}", True),
+                             ("${{ !cancelled() && needs.scope.outputs.kind != 'light' }}", True),
+                             ("github.event_name == 'push' || github.event_name == 'pull_request'", True)):
+            with self.subTest(cond=cond):
+                found = self.ci(PR_STEP.replace("    runs-on:", f"    if: {cond}\n    runs-on:"))
+                self.assertEqual(found is not None, counts)
+
+    def test_filters_on_one_line_are_not_read_so_they_do_not_count(self):
+        on = "on:\n  pull_request: {branches: [release]}\njobs:"
+        self.assertIsNone(self.ci(on + PR_STEP.split("jobs:", 1)[1]))
+
+    def test_commands_that_only_look_like_tests_do_not_count(self):
+        for run in ("tox -e lint", "pipx install tox", "npm run test-types", "npm run test:types", "pytest || :"):
+            with self.subTest(run=run):
+                self.assertIsNone(self.ci(PR_STEP.replace("python3 -m unittest discover -s tests", run)))
+        for run in ("tox", "npm run test:unit"):
+            with self.subTest(run=run):
+                self.assertIsNotNone(self.ci(PR_STEP.replace("python3 -m unittest discover -s tests", run)))
+
     def test_or_true_does_not_count(self):
         self.assertIsNone(self.ci(PR_STEP.replace("discover -s tests", "discover -s tests || true")))
 
@@ -177,6 +198,9 @@ class CiTests(RepoCase):
         self.assertIsNone(gitlab(job + "  allow_failure: true\n"))
         self.assertIsNone(gitlab(job + "  when: manual\n"))
         self.assertIsNone(gitlab(job + "  only: [main]\n"))
+        self.assertIsNone(gitlab("." + job))
+        self.assertIsNone(gitlab(job + "  rules:\n    - if: $CI_PIPELINE_SOURCE == \"merge_request_event\"\n"
+                                 "      when: never\n    - when: always\n"))
 
 
 class PickTests(RepoCase):
@@ -263,6 +287,24 @@ class PlanTests(RepoCase):
         repo = self.repo(files)
         return affected.plan(repo, part(run, folder), list(tests), set(by_path), list(changed), base, test_one, pattern)
 
+    def test_a_command_that_cannot_be_written_again_safely_runs_whole(self):
+        script = '{"scripts": {"test": "webbuild && node --test"}}'
+        for files, run in (({"Makefile": "test:\n\tcd backend && pytest\n"}, "make test"),
+                           ({"Makefile": "test: build\n\tpytest\n"}, "make test"),
+                           ({"package.json": script}, "npm run test"), ({}, "pytest tests/test_*.py")):
+            with self.subTest(files=files, run=run):
+                p = self.plan({**files, "tests/test_a.py": "x\n"}, run, tests=["tests/test_a.py"])
+                self.assertEqual((p["kind"], p["runs"]), ("whole", [run]))
+
+    def test_node_options_keep_their_values(self):
+        p = self.plan({"test/a.test.js": "x\n"}, "node --test --test-reporter spec test/", tests=["test/a.test.js"])
+        self.assertEqual(p["runs"], ["node --test --test-reporter spec test/a.test.js"])
+
+    def test_unittest_without_a_start_folder_keeps_packages_importable(self):
+        files = {"tests/__init__.py": "", "tests/test_a.py": "from .helper import x\n"}
+        p = self.plan(files, "python3 -m unittest", tests=["tests/test_a.py"])
+        self.assertEqual(p["runs"], ["python3 -m unittest discover -s . -p test_a.py"])
+
     def test_pytest_gets_the_files_and_loses_its_folder_argument(self):
         files = {"tests/test_a.py": "x\n", "tests/test_b.py": "x\n"}
         p = self.plan(files, "pytest -q tests", tests=["tests/test_b.py", "tests/test_a.py"])
@@ -310,7 +352,7 @@ class PlanTests(RepoCase):
 
     def test_jest_by_path_for_what_the_graph_cannot_follow(self):
         p = self.plan({"src/a.test.js": "x\n"}, "npx jest", tests=["src/a.test.js"], by_path=["src/a.test.js"], base="abc")
-        self.assertEqual(p["runs"], ["npx jest --coverage=false --runTestsByPath src/a.test.js"])
+        self.assertEqual(p["runs"], ["npx jest --passWithNoTests --coverage=false --runTestsByPath src/a.test.js"])
 
     def test_jest_without_changed_javascript_or_paths_is_none(self):
         self.assertEqual(self.plan({}, "npx jest", changed=["README.txt"], base="abc")["kind"], "none")
@@ -389,7 +431,7 @@ class PlanTests(RepoCase):
         files = {"web/src/x.spec.ts": "x\n", "web/src/y.test.js": "x\n"}
         p = self.plan(files, "npx jest", tests=["web/src/x.spec.ts", "web/src/y.test.js"],
                       by_path=["web/src/y.test.js"], folder="web", test_one="npx vitest run {file}", pattern="*.spec.ts")
-        self.assertEqual(p["runs"], ["npx vitest run src/x.spec.ts", "npx jest --coverage=false --runTestsByPath src/y.test.js"])
+        self.assertEqual(p["runs"], ["cd .. && npx vitest run web/src/x.spec.ts", "npx jest --passWithNoTests --coverage=false --runTestsByPath src/y.test.js"])
 
     def test_a_test_with_no_runner_here_is_named_in_the_reason(self):
         p = self.plan({}, "npx jest", tests=["src/y.test.js"], test_one="npx vitest run {file}", pattern="*.spec.ts")
@@ -419,7 +461,10 @@ class HelperTests(RepoCase):
 
     def test_none_is_what_a_runner_reports_when_it_found_nothing(self):
         self.assertTrue(affected.reports_none("python3 -m unittest", 0, "Ran 0 tests in 0.0s\n\nOK", {"passed": 0, "failed": 0}))
-        self.assertTrue(affected.reports_none("jest", 1, "No tests found, exiting with code 1", None))
+        self.assertTrue(affected.reports_none("jest", 0, "No tests found, exiting with code 0", None))
+        self.assertFalse(affected.reports_none("npm test", 1, "No tests found\nb: assertion failed", None))
+        self.assertFalse(affected.reports_none("python3 -m unittest", 1, "Ran 0 tests in 0s\nFAILED (errors=1)",
+                                               {"passed": 0, "failed": 1}))
         self.assertTrue(affected.reports_none("pytest", 5, "no tests ran", None))
         self.assertTrue(affected.reports_none("python3 -m unittest", 5, "", None))
         self.assertFalse(affected.reports_none("pytest", 0, "3 passed in 0.1s", {"passed": 3, "failed": 0}))
@@ -433,6 +478,11 @@ class HelperTests(RepoCase):
         folder, cmd, why = affected.single_file(repo, [part("cargo test")], "tests/test_a.py")
         self.assertIsNone(cmd)
         self.assertIn("cannot run one test file", why)
+
+    def test_a_go_folder_name_is_quoted(self):
+        repo = self.repo({"go.mod": "module m\n", "a;touch x;b/x_test.go": "package x\n"})
+        self.assertEqual(affected.single_file(repo, [part("go test ./...")], "a;touch x;b/x_test.go")[1],
+                         "go test -v './a;touch x;b'")
 
     def test_a_go_file_runs_its_own_package_verbosely(self):
         repo = self.repo({"go.mod": "module example.com/m\n", "pkg/a/a_test.go": "package a\n",

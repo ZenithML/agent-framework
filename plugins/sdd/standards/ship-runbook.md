@@ -687,6 +687,7 @@ other stage is recorded again at HEAD:
 Follow `${CLAUDE_PLUGIN_ROOT}/agents/publisher.md` yourself with the inputs below:
 - Domain name and domain path (`docs/specs/<domain>/`); under `fast` there is none, so skip the
   domain-doc steps and draft the description from the change description and the commits
+- The scope of the tests when the user chose one (`--tests`), so that create-pr passes the same `--scope`
 - When explore was on: the Stage 4b report, or its `Exploratory QA skipped: <reason>` line,
   for an "Exploratory QA" section of the PR description
 - The Stage 4c summary and non-blocking findings, for the "Review notes" section
@@ -712,8 +713,8 @@ Follow `${CLAUDE_PLUGIN_ROOT}/agents/publisher.md` yourself with the inputs belo
 }
 ```
 
-**When CI ran no tests.** The run is finished only when the checks of the pull request are green. When the test stage was
-`affected` and no check on the pull request ran tests, run `evidence.py tests --scope full` and go on only when it passes;
+**When CI ran no tests.** The run is finished only when the checks of the pull request are green. When the test stage
+ran less than all tests, or was skipped, and no check on the pull request ran tests, run `evidence.py tests --scope full` and go on only when it passes;
 a red test is handled as a CI_FAIL.
 
 **If CI_FAIL (code issue):** route to executor for fixes. A fix is a code commit after the Ledger refresh, so before the push the Ledger refresh runs again (its step 5 runs the verification pass on the fix and re-records `review` at the new HEAD), then `ledger.py check --profile <profile>`, and only then the publish stage is re-run and pushes. Without this, CI's ledger check fails on the stale entries. At most three code fix rounds per PR; after the third, escalate. publisher.md

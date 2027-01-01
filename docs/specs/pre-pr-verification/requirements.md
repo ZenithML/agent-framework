@@ -67,7 +67,7 @@ checks, so that I never review a change that is red locally.
 
 - Given `.review/evidence/pre-pr.json` recorded at exactly HEAD on a clean tree, When
   `create-pr` runs, Then it is reused. Otherwise, Then the agent runs
-  `evidence.py snapshot --label pre-pr --only typecheck,build,verify`, `evidence.py lint` and, since 0.39.0,
+  `evidence.py snapshot --label pre-pr --only typecheck,build,verify`, `evidence.py lint` and, since 0.38.0,
   `evidence.py tests` ([affected-tests](../affected-tests/requirements.md)).
 - Given an unconfigured check, Then it is reported as skipped with its reason, not as passed.
 - Given a failing check (a timeout counts as failing), Then the agent fixes the cause, commits,

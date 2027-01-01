@@ -167,7 +167,7 @@ tolerated failure to have an owner.
   the `test` of a valid entry. Given no known-failures file, Then every `--failing` name fails and
   a run with no `--failing` prints `OK: no known failures` and exits 0.
 - **VI-2.8 (pipeline)** After each executor task that adds test files, the ship runbook runs those files
-  with `--test-files` and runs `ran` (since 0.39.0 without two full snapshots, see [affected-tests](../affected-tests/requirements.md)), plus `listed` when `test.suiteList` is set; exit 1 goes
+  with `--test-files` and runs `ran` (since 0.38.0 without two full snapshots, see [affected-tests](../affected-tests/requirements.md)), plus `listed` when `test.suiteList` is set; exit 1 goes
   back to the executor like a red test (max 2 cycles). When `<TEST_CMD>` is red in a ship run or in
   `create-pr`, the agent runs `known --failing` with the failing names and continues only on exit
   0; the PR's Testing section names each tolerated failure with its owner and `expires`.

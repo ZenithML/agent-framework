@@ -32,13 +32,15 @@ Text, not a YAML parser: comments are dropped first. `.github/workflows/*.y{a,}m
 `pull_request_target` trigger that covers new pushes. Its `branches`, if any, match the base branch and its
 `branches-ignore` do not; `paths` and `paths-ignore` are applied to the changed files as GitHub does.
 Jobs are the blocks one level under `jobs:`, steps the list items in them. A job or step does not count with
-`continue-on-error: true`, or with an `if:` that is `false`, names `refs/heads/`, `== 'push'`, or
-`!= 'pull_request'`. A step counts when a `run:` line has a test command and no `|| true`. A job that `uses:` a local
+`continue-on-error: true`, or with an `if:` other than the few forms known to hold on an ordinary pull request (not a
+draft, the event is `pull_request`, an output of an earlier job). Filters on one line (`{branches: [x]}`) do not count
+either. A step counts when a `run:` line has a test command and no `||`. A job that `uses:` a local
 workflow counts when a job there does. A test command is a known runner (`pytest`, `go test`, `npm test`, `make test`,
 `node --test`, `mvn verify`, ...; installing one is not running it), the repository's own test command, a script file
 that this command runs, or a script of the repository that holds one of these.
 In `.gitlab-ci.yml` the same holds for each job's `script:`; a job does not count with `allow_failure: true`,
-`when: manual`, `when: never`, `only:` or `except:`, or with `rules:` that do not name `merge_request`.
+`when: manual`, `when: never`, `only:` or `except:`, a hidden name (`.x`), or `rules:` without one that runs on
+`merge_request_event`.
 When in doubt a workflow does not count: that costs time, not safety.
 
 ### Picking (`pick`)
@@ -67,14 +69,14 @@ it calls (`npm test`, `make test`), followed twice at most:
 | `node --test` | its flags plus the files |
 | Go | the command with `./...` replaced by the packages that changed and, from the import lines, every package that imports them; whole command when it has no `./...` |
 | `commands.testOne` set | once per file that matches `test.filePattern`, before all rows above except the first |
-| anything else, or a chain in which the last part is not the runner | the whole command |
+| anything else: a chain in which the last part is not the runner, `cd`, shell syntax or globs that would have to be written again, a Makefile target with prerequisites or several lines | the whole command |
 
 Scope `full` runs every command. Scope `affected` runs the parts whose folder and language the change touches
 (`detect.touched`) and the parts that hold a picked test. Each part is decided alone: when it has no picked test, or its
-runner reports none (`No tests found`, `No test files found`, pytest exit 5, `Ran 0 tests`, only `no test files`), then
-with CI its name goes into the reason (`no test covers web`) and without CI its whole command runs. Coverage limits are switched off for a partial run. Every command runs even when
-an earlier one failed. The stage is `ran`
-when at least one test command ran and all passed, else `skipped`. Arguments are quoted with `shlex`; `--` goes before
+runner reports none (`No tests found`, `Ran 0 tests`, only `no test files`, with exit 0, or exit 5 of pytest and
+`unittest`), then with CI its name goes into the reason (`no test covers web`) and without CI its whole command runs. Any
+other failing exit is a failure. Coverage limits are switched off for a partial run. Every command runs even when an
+earlier one failed. The stage is `ran` when at least one test command ran and all passed, else `skipped`. Arguments are quoted with `shlex`; `--` goes before
 extra arguments for npm only.
 
 ## Decisions

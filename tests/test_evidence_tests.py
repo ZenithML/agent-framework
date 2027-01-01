@@ -309,6 +309,35 @@ class AffectedRuns(Scratch):
         self.assertNotIn("pass in", r.stdout)
         self.assertEqual(self.last_test()["reason"], "no test here covers the change; CI tests the pull request")
 
+    def test_s4_a_command_that_is_not_found_is_a_failure(self):
+        self.write("run.sh", "my_helper\n")
+        self.config(test="sh run.sh")
+        self.workflow(WORKFLOW.format(run="sh run.sh"))
+        self.commit("runner")
+        self.feature()
+        self.change_a()
+        r = self.run_tests()
+        self.assertEqual((r.returncode, self.last_test()["status"]), (1, "failed"))
+
+    def test_s7_a_picked_file_in_which_the_runner_finds_nothing_is_named(self):
+        self.feature()
+        self.write("tests/test_b.py", "def test_plain():\n    assert False\n")
+        self.write("src/a.py", "def one():\n    return 1  # changed\n")
+        self.commit("change")
+        self.run_tests()
+        self.assertEqual(self.last_test()["reason"], "affected: 1 test file, the runner found no test in 1 test file; "
+                                                     "CI tests the pull request")
+
+    def test_the_branch_that_the_work_is_compared_with_decides_which_workflow_counts(self):
+        self.write(".claude/sdd/config.json", json.dumps({"commands": {"test": FULL},
+                                                          "branching": {"devBranch": "dev", "mainBranch": "main"}}))
+        self.commit("config")
+        self.git("checkout", "-q", "-b", "dev")
+        self.feature()
+        self.change_a()
+        r = subprocess.run([sys.executable, str(SCRIPT), "tests"], cwd=self.root, capture_output=True, text=True, env=ENV)
+        self.assertIn("all tests: no workflow here tests pull requests", r.stdout)  # the workflow is for main only
+
     def test_s8_without_a_base_the_whole_command_runs(self):  # S8, Transport/Network row
         self.git("branch", "-m", "main", "trunk")
         r = subprocess.run([sys.executable, str(SCRIPT), "tests"], cwd=self.root, capture_output=True, text=True,
@@ -354,6 +383,12 @@ class AffectedRuns(Scratch):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("picks.py --affected: pass", r.stdout)
         self.assertIn("affected: the test command picks its own tests; CI tests the pull request", self.last_test()["reason"])
+
+    def test_s11_scope_full_says_that_the_command_picks(self):  # AT-10
+        self.config(test="echo --affected")
+        self.commit("runner")
+        self.run_tests("--scope", "full")
+        self.assertIn("affected: the test command picks its own tests", self.last_test()["reason"])
 
     def test_s12_an_unknown_runner_runs_its_whole_command_and_says_so(self):  # AT-11
         self.write("scripts/custom.py", "print('custom ran')\n")
