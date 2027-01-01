@@ -117,7 +117,7 @@ Show the sheet and the two colours of each look, set the row `checked`, ask whic
 
 ## Step 6: Bake for VR
 
-Only for a game with a VR version, and only from the approved copy and the finished level. Things that move (characters, doors) stay out of the bake: keep them out of `LV_Harbour.glb`, each in its own file. A skinned or animated mesh exits 1 with its name; a door without animation is not noticed, so look for it yourself. The engine puts no light on the baked file. Moving things are lit with the look's numbers and get a blob shadow: a soft dark oval on the ground under them. Shadow edges are as sharp as `--detail` (0.25 to 4 metres); a smaller number makes more triangles, so raise it when the scene check fails.
+Only for a game with a VR version, and only from the approved copy and the finished level. Things that move (characters, doors) stay out of the bake: keep them out of `LV_Harbour.glb`, each in its own file. A skinned or animated mesh exits 1 with its name; a door without animation is not noticed, so look for it yourself. The engine puts no light on the baked file. Moving things are lit with the look's numbers and get a blob shadow: a soft dark oval on the ground under them. Glowing materials light what is near them; a material that was already unlit keeps its look and takes no light. Shadow edges are as sharp as `--detail` (0.25 to 4 metres): slanting ones are jagged, and a shadow can start that much late at the foot of a thing. A smaller number makes more triangles, so raise it when the scene check fails.
 
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"

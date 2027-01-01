@@ -29,6 +29,8 @@ BAKE_SAMPLES = 512
 WHITE = 0.8  # the stand-in that light is baked on, and what bounces it
 CUT_SHARE = 0.02  # more corners over 1 than this are said
 MOST_TRIANGLES = 3_000_000
+COVER = 0.1  # metres: what lies this close on a surface hides it, such as a window on its wall
+EDGE = 0.01  # metres: a point this close to a hidden one counts as hidden
 
 
 def fail(message):
@@ -536,22 +538,139 @@ def corner_colours(mesh, attribute):
     return rows
 
 
-def even_out(mesh, light):
-    """Give the corners that meet at a point, on one side of an edge, their mean: less noise and a smaller file."""
+def corner_groups(mesh):
+    """The corners that meet at a point on one side of an edge, as one group: (group of each corner, a corner of
+    each group, its size, the normal of each corner)."""
     import numpy
 
     corners = numpy.empty(len(mesh.loops), "i")
     mesh.loops.foreach_get("vertex_index", corners)
     normals = numpy.empty(len(mesh.loops) * 3, "f")
     mesh.corner_normals.foreach_get("vector", normals)
-    keys = numpy.column_stack((corners, numpy.rint(normals.reshape(-1, 3) * 100).astype("i")))
-    _, group, counts = numpy.unique(keys, axis=0, return_inverse=True, return_counts=True)
-    group = group.ravel()
-    for channel in range(3):
-        light[:, channel] = (numpy.bincount(group, light[:, channel]) / counts)[group]
+    normals = normals.reshape(-1, 3)
+    keys = numpy.column_stack((corners, numpy.rint(normals * 100).astype("i")))
+    _, first, group, counts = numpy.unique(keys, axis=0, return_index=True, return_inverse=True, return_counts=True)
+    return group.ravel(), first, counts, normals
 
 
-def store_light(obj, glowing, bare):
+def solid_tree(objects):
+    """What can hide a point, for rays in the world. Taken before the edges are split. Cut-out, clear and unlit
+    materials hide nothing."""
+    from mathutils.bvhtree import BVHTree
+
+    points, triangles = [], []
+    for obj in objects:
+        first, place = len(points), obj.matrix_world
+        points += [place @ vertex.co for vertex in obj.data.vertices]
+        turned = place.determinant() < 0  # a mirrored object has its faces the other way round
+        for polygon in obj.data.polygons:
+            shader = principled(obj.data.materials[min(polygon.material_index, len(obj.data.materials) - 1)])
+            if shader and not shader.inputs["Alpha"].links and shader.inputs["Alpha"].default_value == 1:
+                face = [first + index for index in polygon.vertices]
+                triangles.append(face[::-1] if turned else face)
+    return BVHTree.FromPolygons(points, triangles) if triangles else None
+
+
+def sides(normal):
+    """Two directions along a surface, at right angles."""
+    side = normal.orthogonal().normalized()
+    return side, normal.cross(side)
+
+
+def around(normal):
+    """Directions from a surface: straight up first, then rings that are less and less steep."""
+    side, other = sides(normal)
+    yield normal
+    for height in (60, 40, 25):
+        height = math.radians(height)
+        for step in range(8):
+            turn = math.radians(step * 45 + 10)  # 10: not along the walls of a square house
+            yield (normal * math.sin(height)
+                   + (side * math.cos(turn) + other * math.sin(turn)) * math.cos(height)).normalized()
+
+
+def enclosed(point, normal, dark, tree):
+    """Whether something lies on a point, or it is inside a solid or under the ground.
+
+    What lies within COVER straight above a point covers it. Else no ray may get out, and a point without light is
+    sealed in. One with light is enclosed when all that is around it lies on it, or when it is under the ground:
+    there only rays down get out, into nothing, and the others meet backs of faces, never a front.
+    """
+    start = point + normal * 0.002
+    far = front = below = above = False
+    for index, ray in enumerate(around(normal)):
+        _, face, _, distance = tree.ray_cast(start, ray)
+        if face is None:
+            if ray.z > 0.25:  # a flatter one can leave under the edge of a small ground
+                return False
+            below = True
+            continue
+        above = above or ray.z > 0
+        if distance * ray.dot(normal) <= COVER:
+            if index == 0:
+                return True
+        elif face.dot(ray) > 0:
+            far = True
+        else:
+            front = True
+    return dark or (not front and (above if below else not far))
+
+
+def is_hidden(point, normal, light, sky, tree):
+    """Whether the baked light of a point says nothing about what one sees beside it."""
+    if light < 0.02 * sky:  # not even the sky gets there
+        return True
+    if enclosed(point, normal, light < 0.01, tree):
+        return True
+    # A point on the very edge of what hides its neighbour is half dark by chance.
+    return any(enclosed(point + side * EDGE, normal, True, tree)
+               for one in sides(normal) for side in (one, -one))
+
+
+def spread(values, known, edges):
+    """Give the groups that are not known the mean of their known neighbours, ring by ring, along the edges."""
+    import numpy
+
+    one, other = numpy.concatenate((edges, edges[:, ::-1])).T
+    known = known.copy()
+    while True:
+        useful = known[one] & ~known[other]
+        if not useful.any():
+            return
+        source, target = one[useful], other[useful]
+        counts = numpy.bincount(target, minlength=len(known))
+        reached = counts > 0
+        for channel in range(3):
+            total = numpy.bincount(target, values[source, channel], minlength=len(known))
+            values[reached, channel] = total[reached] / counts[reached]
+        known |= reached
+
+
+def clean_light(obj, light, sky, tree):
+    """Even out the light of corners that meet, and light hidden points like the nearest visible ones.
+
+    One value per point and side means less noise and a smaller file. A hidden point is black, and its black
+    would spread over the visible part of each triangle that it belongs to.
+    """
+    import numpy
+    from mathutils import Vector
+
+    mesh = obj.data
+    group, first, counts, normals = corner_groups(mesh)
+    values = numpy.column_stack([numpy.bincount(group, light[:, channel]) / counts for channel in range(3)])
+    if tree is not None:
+        place, turn = obj.matrix_world, obj.matrix_world.to_3x3().inverted_safe().transposed()
+        known = numpy.ones(len(first), bool)
+        for index, corner in enumerate(first.tolist()):
+            point = place @ mesh.vertices[mesh.loops[corner].vertex_index].co
+            normal = (turn @ Vector(normals[corner])).normalized()
+            known[index] = not is_hidden(point, normal, values[index].max(), sky, tree)
+        triangles = group.reshape(-1, 3)  # split_edges left only triangles
+        spread(values, known, numpy.concatenate((triangles[:, :2], triangles[:, 1:], triangles[:, ::2])))
+    light[:, :3] = values[group]
+
+
+def store_light(obj, glowing, bare, sky, tree):
     """Multiply the baked light with the colours that were there, as the only colour attribute, `Color`.
 
     Glowing materials get plain white, and `bare` ones (unlit before) keep what they had.
@@ -562,7 +681,7 @@ def store_light(obj, glowing, bare):
     mesh = obj.data
     light = corner_colours(mesh, mesh.color_attributes["Light"])
     light[:, 3] = 1
-    even_out(mesh, light)
+    clean_light(obj, light, sky, tree)
     before = mesh.color_attributes.get("Color")
     before = numpy.ones_like(light) if before is None else corner_colours(mesh, before)
     used = numpy.empty(len(mesh.polygons), "i")
@@ -610,6 +729,7 @@ def bake(args, look, source):
     bpy.context.view_layer.update()
     before = sum(len(obj.data.polygons) for obj in lit)
     after = 0
+    tree = solid_tree(lit)
     for obj in lit:
         split_edges(obj, args.detail, MOST_TRIANGLES - after)
         after += len(obj.data.polygons)
@@ -637,11 +757,12 @@ def bake(args, look, source):
             glowing.add(material)
         if picture:
             lost.append(material.name)
+    sky = max(linear(look["sky"]["color"])) * look["sky"]["strength"]
     over = corners = 0
     for obj in lit:
         for index, material in enumerate(originals[obj]):
             obj.data.materials[index] = material
-        cut, counted = store_light(obj, glowing, bare)
+        cut, counted = store_light(obj, glowing, bare, sky, tree)
         over, corners = over + cut, corners + counted
 
     write_checked(args.out, source)
