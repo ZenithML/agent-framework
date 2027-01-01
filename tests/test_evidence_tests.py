@@ -261,6 +261,37 @@ class AffectedRuns(Scratch):
         self.assertIn("-p test_c.py: no test ran", r.stdout)
         self.assertEqual(self.last_test()["status"], "skipped")
 
+    def graph_runner(self, lines):
+        """A stand-in for Vitest that prints the given lines, as the configured test command."""
+        self.write("bin/vitest", "#!/bin/sh\n" + lines)
+        os.chmod(self.root / "bin/vitest", 0o755)
+        self.config(test="bin/vitest run")
+        self.write("web/orphan.js", "export const a = 1\n")
+
+    def test_s7_a_graph_run_that_finds_nothing_is_not_a_pass(self):  # AT-12
+        self.workflow(WORKFLOW.format(run="bin/vitest run"))
+        self.graph_runner('echo "No affected test files found, exiting with code 0"\n')
+        self.commit("runner")
+        self.feature()
+        self.write("web/orphan.js", "export const a = 2\n")
+        self.commit("change")
+        r = self.run_tests()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.last_test()["status"], "skipped")
+        self.assertIn("no test here covers the change; CI tests the pull request", self.last_test()["reason"])
+
+    def test_s7_without_ci_a_graph_run_that_finds_nothing_is_followed_by_the_whole_command(self):  # AT-12
+        os.remove(self.root / ".github/workflows/ci.yml")
+        self.graph_runner('case "$*" in *--changed*) echo "No affected test files found" ;; *) echo whole ran ;; esac\n')
+        self.commit("runner")
+        self.feature()
+        self.write("web/orphan.js", "export const a = 2\n")
+        self.commit("change")
+        r = self.run_tests("--scope", "affected")
+        self.assertIn("  bin/vitest run: pass", r.stdout)
+        self.assertEqual(self.last_test()["status"], "ran")
+        self.assertIn("the whole `bin/vitest run`", self.last_test()["reason"])
+
     def test_s7_documentation_only_is_skipped(self):  # AT-12
         self.feature()
         self.write("docs/guide.md", "words\n")

@@ -802,6 +802,16 @@ def tests(args):
             detect.LANGUAGES.get(posixpath.splitext(c)[1]) == "js"
 
     ran, notes, failures, none_labels = [], [], [], []
+
+    def run_all(part, runs):
+        statuses = []
+        for cmd in runs:
+            status, code, _ = run_cmd(root, part["dir"], cmd, args.timeout, True, part["source"], part.get("tool"))
+            statuses.append(status)
+            if status == "failed":
+                failures.append((cmd, code))
+        return statuses
+
     for part in selected:
         label = part["dir"] or "the root"
         by_path = {t for c, ts in picks.items() if not followed(c, part) for t in ts}
@@ -813,23 +823,16 @@ def tests(args):
                 continue
             runs, whole = [part["run"]], True
             none_labels.append(f"no test covers {label}")
-        covered, missing = False, False
-        for cmd in runs:
-            status, code, _ = run_cmd(root, part["dir"], cmd, args.timeout, True, part["source"], part.get("tool"))
-            if status == "failed":
-                failures.append((cmd, code))
-            elif status == "ran":
-                covered = True
-            elif status == "missing":
-                missing = True
-        if failures:
-            continue
-        if covered:
-            ran.append((p, label, whole or (p["kind"] == "none"), runs))
-        elif missing:
+        statuses = run_all(part, runs)
+        if fallback and not whole and not {"ran", "failed"} & set(statuses):  # picked, but the runner ran nothing
+            runs, whole = [part["run"]], True
+            statuses = run_all(part, runs)
+        if "ran" in statuses:
+            ran.append((p, label, whole, runs))
+        elif "missing" in statuses:
             notes.append(f"no runner here for {len(p['files']) or 1} test files")
-        elif p["kind"] != "none" or p["note"]:
-            notes.append(p["note"] or f"no test covers {label}")
+        elif "failed" not in statuses:
+            none_labels.append(f"no test covers {label}")
     if failures:
         state.update(status="failed", reason=failed_reason(failures), exit=failures[0][1])
         return settle(root, record, state, not_recorded, wf, hint=True)
@@ -837,7 +840,7 @@ def tests(args):
     files_run = sorted({f for p, _, _, _ in ran for f in p["files"]})
     if files_run:
         items.append(f"{len(files_run)} test file{'s' if len(files_run) != 1 else ''}")
-    items += sorted({p["note"] for p, _, _, _ in ran if p["note"]})
+    items += sorted({p["note"] for p, _, whole, _ in ran if p["note"] and not whole})
     if any(p["kind"] == "own" for p, _, _, _ in ran):
         items.append("the test command picks its own tests")
     items += [f"the whole `{runs[0]}`" for _, _, whole, runs in ran if whole]

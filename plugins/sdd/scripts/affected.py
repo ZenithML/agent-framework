@@ -50,7 +50,7 @@ TEST_RUNNER = re.compile(r"(?<![\w-])(pytest|go test|npm (?:run )?test|npm t|pnp
                          r"|jest|vitest|mocha|ctest|tox|nox|phpunit|dotnet test|just test|unittest)\b")
 INSTALL = re.compile(r"\b(pip3?|npm|pnpm|yarn|bun|cargo|gem|bundle|poetry|uv|apt(?:-get)?|brew|composer)\s+"
                      r"(install|add|get|i|ci)\b")
-NONE_MARKER = re.compile(r"No tests? found|No test files found|\bRan 0 tests\b|\bno test files\b|\bno tests ran\b",
+NONE_MARKER = re.compile(r"No tests? found|No (?:\w+ )?test files found|\bRan 0 tests\b|\bno test files\b|\bno tests ran\b",
                          re.I)
 PICKS_ITSELF = re.compile(r"(^|\s)--affected\b|\bnx affected\b|--changed(Since)?(=|\s+)[^\s-]")
 PYTEST_VALUE_OPTIONS = {"-c", "-p", "-o", "-W", "--rootdir", "--config-file", "--confcutdir", "--basetemp",
