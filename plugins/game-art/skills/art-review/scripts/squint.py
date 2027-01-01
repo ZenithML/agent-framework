@@ -8,6 +8,7 @@ in CIE L* (0 to 100), read a strip at a time so that a large picture does not ne
 verdict is printed: the skill reads the numbers against ART.md and the kind of asset.
 """
 import argparse
+import errno
 import os
 import sys
 from pathlib import Path
@@ -104,10 +105,16 @@ def numbers(picture):
 
 
 def to_rgba(image):
-    """The picture as RGBA. A 16-bit or 32-bit grey is scaled to 8 bits (65535 becomes 255)."""
+    """The picture as RGBA. A 16-bit or 32-bit grey is scaled to 8 bits (65535 becomes 255); its transparent colour,
+    when the file names one, is transparent."""
     if image.mode == "I" or image.mode.startswith("I;16"):
-        scaled = np.clip(np.asarray(image, dtype=np.float32) / 257, 0, 255).astype(np.uint8)
-        return Image.fromarray(scaled).convert("RGBA")
+        raw = np.asarray(image, dtype=np.float32)
+        grey = np.clip(raw / 257, 0, 255).astype(np.uint8)
+        key = image.info.get("transparency")
+        alpha = np.full(grey.shape, 255, dtype=np.uint8)
+        if isinstance(key, int):
+            alpha[raw == key] = 0
+        return Image.fromarray(np.dstack([grey, grey, grey, alpha]), "RGBA")
     return image.convert("RGBA")
 
 
@@ -199,17 +206,30 @@ def open_picture(path):
     """The picture as Pillow opens it, turned as its EXIF says, and its frame count; Failure naming it otherwise."""
     try:
         image = Image.open(path)
+        image.load()  # the pixels, so that a truncated file is named here and not at the EXIF turn
     except FileNotFoundError:
         raise Failure(f"{path}: no such file; give the path of a PNG, JPG or WebP")
     except (Image.DecompressionBombError, MemoryError):
         raise Failure(f"{path}: too large to squint at here; give a smaller picture")
-    except Exception as error:  # Pillow raises many types for a broken file
+    except Exception as error:  # Pillow raises many types for a broken or cut-off file
         raise Failure(f"{path}: cannot read it as a picture ({error}); give a picture that opens")
+    if image.mode == "F":
+        raise Failure(f"{path}: a float picture is not read, as its values are not a 16-bit grey; "
+                      "save it as a PNG of 8 or 16 bits first")
+    if image.mode == "I":
+        low, high = image.getextrema()
+        if low < 0 or high > 65535:
+            raise Failure(f"{path}: 32-bit values from {low} to {high} are outside 0 to 65535; "
+                          "save it as a 16-bit PNG first")
     frames = getattr(image, "n_frames", 1)
     try:
         return ImageOps.exif_transpose(image), frames
     except Exception as error:
         raise Failure(f"{path}: cannot turn it as its EXIF says ({error}); give a picture without that tag")
+
+
+def too_long(out):
+    return Failure(f"--out {out}: the name is too long for this folder; give a shorter file name")
 
 
 def write(canvas, out):
@@ -219,18 +239,29 @@ def write(canvas, out):
         canvas.save(part, format="PNG")
         os.replace(part, out)
     except OSError as error:
+        if error.errno == errno.ENAMETOOLONG:
+            raise too_long(out)
         raise Failure(f"cannot write {out} ({error.strerror or error}); check the folder is writable")
     finally:
-        if part.exists():
-            part.unlink()
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass  # the part file has no name the system takes; nothing was written under it
 
 
 def check_out(picture, out):
     """Refuse an --out that is a folder or the picture itself; make its missing folder."""
-    if str(out).endswith(("/", os.sep)) or Path(out).is_dir():
-        raise Failure(f"--out {out} is a folder; give a file name, such as squint.png")
     target = Path(out)
-    if target.exists() and os.path.samefile(picture, target):
+    try:
+        folder = str(out).endswith(("/", os.sep)) or target.is_dir()
+        same = not folder and target.exists() and os.path.samefile(picture, target)
+    except OSError as error:
+        if error.errno == errno.ENAMETOOLONG:
+            raise too_long(out)
+        raise Failure(f"--out {out}: cannot use this name ({error.strerror or error})")
+    if folder:
+        raise Failure(f"--out {out} is a folder; give a file name, such as squint.png")
+    if same:
         raise Failure(f"--out {out} is the picture itself ({picture}); give another file, such as squint.png")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
