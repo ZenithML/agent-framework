@@ -496,6 +496,13 @@ class PurePartTests(unittest.TestCase):
         self.assertEqual(hit, untouched)
         self.assertIn("KHR_materials_unlit", document["extensionsUsed"])
 
+    def test_lights_and_cameras_go_and_their_objects_stay(self):
+        document = {"nodes": [{"name": "Bulb", "extensions": {"KHR_lights_punctual": {"light": 0}}},
+                              {"name": "Cam", "camera": 0, "children": [0]}],
+                    "cameras": [{"type": "perspective"}], "extensions": {"KHR_lights_punctual": {"lights": [{}]}}}
+        self.look.drop_lights(document)
+        self.assertEqual(document, {"nodes": [{"name": "Bulb"}, {"name": "Cam", "children": [0]}]})
+
     def test_reading_back_names_what_is_wrong(self):
         source = {"nodes": [{"name": "Wall", "mesh": 0}, {"name": "Tree_LOD0"}, {"name": "Tree_LOD1"},
                             {"name": "COL_wall", "mesh": 0}, {"name": "Wall"}]}
@@ -857,6 +864,32 @@ class RefusedBakeTests(BlenderCase):
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("Guard", run.stderr)
         self.assertFalse((self.tmp / "moving-baked.glb").exists())
+
+    def test_lights_cameras_mirrored_and_unlit_objects_of_the_level(self):
+        glb = Glb()
+        glb.node("Floor", glb.mesh((8, 0, 8), None, TOP))
+        glb.node("Box", glb.mesh((1, 1, 1)), (0, 0.5, 0), scale=[-1, 1, 1])
+        sky = glb.material("Sky", (0.2, 0.3, 0.9, 1), extensions={"KHR_materials_unlit": {}})
+        glb.node("Card", glb.mesh((1, 1, 1), sky), (0, 0.5, 3))
+        document = glb.document
+        document["extensionsUsed"] = ["KHR_materials_unlit", "KHR_lights_punctual"]
+        document["extensions"] = {"KHR_lights_punctual": {"lights": [{"type": "point", "intensity": 90000}]}}
+        document["cameras"] = [{"type": "perspective", "perspective": {"yfov": 1, "znear": 0.1}}]
+        document["nodes"] += [{"name": "Bulb", "translation": [0, 3, 0],
+                               "extensions": {"KHR_lights_punctual": {"light": 0}}}, {"name": "Cam", "camera": 0}]
+        document["scenes"][0]["nodes"] += [3, 4]
+        glb.write(self.tmp / "lights.glb")
+        self.write_look("dim.json", plain_look())
+        run = self.run_look("bake", "dim.json", "lights.glb", "--out", "lights-baked.glb")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        baked = Reader(self.tmp / "lights-baked.glb")
+        self.assertEqual(set(baked.nodes), {"Floor", "Box", "Card", "Bulb", "Cam"})
+        self.assertEqual(baked.document["extensionsUsed"], ["KHR_materials_unlit"])
+        # the light of the file is not used: the far corner has sky 0.108 and sun 0.477 only
+        far = baked.light("Floor", lambda position, normal: position[0] < -3 and position[2] < -3)
+        self.assertAlmostEqual(far[0], 0.585, delta=0.03)
+        self.assertGreater(min(baked.light("Card")), 0.999)
+        self.assertEqual(round(baked.material("Card")["pbrMetallicRoughness"]["baseColorFactor"][2], 3), 0.9)
 
     def test_too_much_light_is_said_with_the_strength_to_lower(self):
         glb = Glb()
