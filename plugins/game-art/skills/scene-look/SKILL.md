@@ -65,7 +65,7 @@ python3 "$S" sheet art/looks/shots/LK_Harbour_*.png --out art/review/looks-harbo
 
 Run `check` and `shot` for every look, on `assets/LV_Harbour.glb` when the level is finished. `check` names a wrong field, and prints two colours per look: a test floor in sun and in shadow. Read the sheet: the way is readable, shadows are not black, and bright places keep their colour.
 
-**Review.** Run `/game-art:art-review` once on one shot of a look, not for concept images or compare sheets. A grey level is not reviewed for surfaces or light. A change is a new look file or set, with new pictures; make only the changes that lie in this skill's own unapproved work and only name the others; run the checks again; drop a worse version.
+**Review.** Run `/game-art:art-review` once on one shot of a look, not for concept images or compare sheets. A grey level is not reviewed for surfaces or light. A change is a new look file or set, with new pictures; make only the changes that lie in this skill's own unapproved work and only name the others; run the checks again; drop a worse version. After a change, make the sheet again, only from the looks that are shown; when a version was dropped, name the files, not the wildcard.
 
 ## Step 5: Stop for the yes
 

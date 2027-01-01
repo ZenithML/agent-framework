@@ -35,7 +35,7 @@ and what to do in VR.
 | the hero melts into the wall | Value contrast | Move the light so the hero's side is lit and the wall is in shade (`sun.azimuth`, `sun.height`). Name the base colours of the hero and the wall in `## Palette` of `ART.md`; the second and third panel of `squint` show the tones | look | same, through look bake |
 | the path does not lead anywhere | Leading line | The route and the layout in `world.json`; `level preview` shows `plan.svg`, and the bend goes toward the goal | layout | same |
 | the picture is cut off at the edge | Framing | Change the game camera in `## Camera` of `ART.md` and `camera` in `world.json`, then copy it into `views[]` (`eye`, `look_at`, `fov`) of the look | engine | instead: the headset sets the view; keep the eye height from `## Camera` in `ART.md` |
-| I get lost, nothing to steer by | Landmark | A tall `tower` solid in `world.json` (check its kind), and later its model | layout | same |
+| I get lost, nothing to steer by | Landmark | A tall `tower` solid in `world.json`, and later its model | layout | same |
 | too busy, nothing to rest the eye on | Negative space | Fewer props in the layout, and empty ground round the focal point | layout | same |
 | the level looks like a flat cut-out | Depth layers | Something near, middle and far in the frame: in the layout, and the eye's place (`views[].eye`), taken from the game camera in `## Camera`. In 2D, one picture per layer (`draw-2d`) | layout | same |
 
@@ -57,7 +57,7 @@ and what to do in VR.
 
 | Sounds like | Term | Change | Who | VR |
 |---|---|---|---|---|
-| light from everywhere, no lit side and no shade side | Key light | Start from the example in scene-look step 4. Raise `sun.strength` against `sky.strength`, and turn `sun.azimuth` so that two sides of a house differ. A low sun lights the ground less (by the sine of its height), so raise `sun.strength` with it and keep the sunlit test floor of `look check` light. In the trial, 3.2 at a height of 15 came out dim; 6 at 22 was better | look | same, through look bake |
+| light from everywhere, no lit side and no shade side | Key light | Start from the example in scene-look step 4. Raise `sun.strength` against `sky.strength`, and turn `sun.azimuth` so that two sides of a house differ. A low sun lights the ground less (by the sine of its height), so raise `sun.strength` with it and keep the sunlit test floor of `look check` light. In a trial, 3.2 at a height of 15 came out dim; 6 at 22 was better | look | same, through look bake |
 | the shade side is black | Fill light | Raise `sky.strength` (0 to 5) to lift the shade; `sky.color` sets its colour | look | same, through look bake |
 | the hero has no edge and blends in | Rim light | For something that stands still: a lamp behind it in `lamps[]` (`name`, `at`, `color`, `strength` in watts, 0 to 5000, `radius`). For a hero that moves: the engine's rim light, or a light that follows | look | same, through look bake |
 | all one colour, like a grey day | Warm against cool | `sun.color` warm and `sky.color` cool in the look; the two colours from `game_art.py look check` show it | look | same, through look bake |

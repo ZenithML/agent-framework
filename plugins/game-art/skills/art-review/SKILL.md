@@ -10,17 +10,17 @@ Run commands from the project root. Frames of a running app are `frames`; one th
 
 ## Step 1: Find the picture
 
-Use the path the user gives. Otherwise read `docs/art/assets.md` and take the rows with status
-`checked` that have a picture. One row: use it. Several or none: ask which one, and stop.
-Without a path and without an asset list, ask for the picture. A GLB without a picture needs a look file for
-`game_art.py look shot LOOK.json FILE.glb OUT_DIR`; without one, use the renders of its own skill, else ask.
+Use the path the user gives. Otherwise read `docs/art/assets.md`: one row `checked` with a picture, use it;
+several or none, ask which one, and stop. Without a path and without an asset list, ask for the picture. A GLB
+without a picture needs a look file for `game_art.py look shot LOOK.json FILE.glb OUT_DIR`; without one, use the renders
+of its own skill, else ask.
 
 ## Step 2: Read the style and the terms
 
 Read `ART.md` for the world and `DESIGN.md` for UI and icons when there is one. Without either, take the style
 from the user's words, say so, and do not write the file. What they ask for is never a fault, even if it is flat,
-hard-edged or near black; a change never goes against them. Then read `${CLAUDE_PLUGIN_ROOT}/standards/art-terms.md`: the terms, and the change
-for each. You may use other terms. Check the documentation for a setting you are not sure of, and do not guess.
+hard-edged or near black; a change never goes against them. Then read `${CLAUDE_PLUGIN_ROOT}/standards/art-terms.md`.
+You may use other terms. Check the documentation for a setting you are not sure of, and do not guess.
 
 ## Step 3: Squint
 
@@ -29,23 +29,24 @@ S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
 python3 "$S" squint art/concept/harbour-dusk.png --out art/review/harbour-dusk-squint.png
 ```
 
-One command makes the folder of FILE. Panels: the picture, its lightness in greys, three tones of a copy. Numbers only: the share below 5 and above 97 (lightness), the 5th and 95th percentile, and the share
-dark (below 35), middle (35 to 65) and light (above 65).
+The command makes the folder of FILE. Panels: the picture, its lightness in greys, three tones of a copy.
+Numbers: the share below 5 and above 97 (lightness), the 5th and 95th percentile, the share dark (below 35),
+middle (35 to 65), light (above 65). Take the numbers from the asset's own file. Of a sheet use only the three panels.
 
-Read the message. `uv is not installed`: go on by eye, and say in the answer that the brightness was not
-measured. A message that names the picture (no picture at, cannot read, no pixel with alpha): stop and show it.
+An SVG cannot be squinted at: take a PNG screenshot in a browser at its real size, then squint that PNG.
+
+Read the message. A message that starts with the picture's path: stop and show it.
+Any other failure (`uv` missing, packages cannot be fetched): go on by eye and say the brightness was not measured.
 
 ## Step 4: Look and write
 
 Open the picture and the squint picture. For each area (shape, composition, surfaces, light, effects, camera,
 animation, 2D and pixel art) write pass, fail, or not shown / not applicable, with what is seen and where.
-A still cannot show animation.
 
 - The squint numbers are not faults by themselves: a white icon, a night scene or fog is right at an edge.
   Read them against `ART.md` and the kind of asset.
 - A fine picture: say so, give no table, pick nothing, and end.
-- In a game with a VR version, blur, depth of field, camera shake and self-moving cameras are never proposed for VR.
-  Use the VR column of the table.
+- With a VR version: blur, depth of field, camera shake and self-moving cameras are never proposed for VR.
 
 ## Step 5: The answer
 
@@ -68,8 +69,8 @@ one line for the passes, and one line for the rest.
 ## Step 6: Stop for the pick
 
 Stop for the user's pick. No file is changed. The user picks one, two or three changes.
-Each change is then made by the skill of its row: `scene-look` for a look or a surface, `model-3d` for a
-model, `level` for a layout, `draw-2d` or `pixel-character` for a picture, and the game project for the engine.
+Each change is made by the skill of its row: `scene-look` (look, surface), `model-3d` (model), `level` (layout),
+`draw-2d` or `pixel-character` (picture), the game project (engine).
 An approved asset, look or layout changes only through its own skill's yes.
 
 ## Step 7: Used by another skill
@@ -78,12 +79,11 @@ Used by another skill before its stop, on its own unapproved work: run this revi
 
 - Step 6 does not apply here: the calling skill stops, not this review.
 - Make each change inside that skill's own work, with its tools; a change outside it is only named.
-- Never a further `paint` or `edit` beyond the image limit; when the limit is reached, no further painted image
-  at all in the round, and such a change is left open.
+- No further painted image in this round; such a change is left open.
 - Render from the same camera, run the checks again, and drop a worse version; keep the better one and bring
   its `ASSETS.md` row up to date.
 
 ## When to stop
 
 - After the answer, for the user's pick. A fine picture: say so, and stop.
-- A message that names the picture (squint exits 1): stop and show it. `uv is not installed`: go on by eye and say so.
+- A message that starts with the picture's path: stop and show it. Other failures: go on by eye, and say so.

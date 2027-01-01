@@ -82,7 +82,7 @@ One exception: a 128 px pixel character takes three images for its first directi
 - Every asset is looked at in the real screen at its real size.
 - A picture under review: `game_art.py squint PICTURE --out FILE.png` prints the brightness numbers, and
   `/game-art:art-review` names at most three changes from `standards/art-terms.md`. The numbers are read against
-  `ART.md`; nothing is changed before the user's pick.
+  `ART.md`. The review changes nothing before the user's pick, or, run by another skill, only that skill's own unapproved work.
 
 ## Source record
 

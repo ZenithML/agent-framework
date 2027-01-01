@@ -169,7 +169,7 @@ Work through the remaining rows with the approved ones as the pattern. A finishe
 stop at each gate; keep the compare sheets. After each batch of one kind, show a contact sheet
 (`game_art.py sheet` on the renders) and the rows still open.
 
-A batch of one kind is reviewed once, on its contact sheet, as a report only: `/game-art:art-review` names what to look at and changes nothing. The skill of each asset makes any change, after the user's yes.
+A batch of one kind is reviewed once, on its contact sheet, as a report only: `/game-art:art-review` names what to look at and changes nothing; use the panels only. The skill of each asset makes any change, after the user's yes.
 
 Before calling a level done, sum what one view holds, each file with its count:
 
