@@ -126,7 +126,7 @@
    | Verb | Runs |
    |---|---|
    | `check WORLD.json [ROUTES.json]` | `node check-world.mjs` |
-   | `preview WORLD.json NEW_FOLDER [ROUTES.json]` | `node blockout.mjs`: `index.html` (no network), `plan.svg`, `blockout.glb`, a Godot project |
+   | `preview WORLD.json NEW_FOLDER [ROUTES.json]` | `node blockout.mjs`: `index.html` (no network), `plan.svg`, `blockout.glb`, a Godot project. Then the wrapper puts the page's own texts in English; a text it cannot find exits 1 |
    | `views WORLD.json [upstream options]` | `node check-views.mjs`: what the game camera hides; exit 2 lists places to look at |
    | `finished APPROVED.json WORLD.json LEVEL.glb` | `node check-stage.mjs` when the GLB holds images, else `node check-modeling.mjs` |
    | `walk SCENE.blend WORLD.json ROUTES.json` | `blender -b --factory-startup SCENE.blend --python-exit-code 1 -P check-clearance.py -- WORLD ROUTES`; installed Blender only, never `bpy` |
@@ -274,6 +274,7 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 - **Scenario:** check and sheet run the pinned scripts — Given files and limits When they run Then check names a failing file and limit, and sheet writes one labelled image
 - **Scenario:** a level check names the route — Given a house on a route When `level check` runs the real tool Then it exits 1 and names the route and the place
 - **Scenario:** a preview can be walked — Given valid map data When `level preview` runs Then `index.html` opens with no network request and W moves the figure
+- **Scenario:** the preview is in English — Given a map When `level preview` runs Then the page has no Chinese text outside the map's own names
 - **Scenario:** a finished level keeps its plan — Given an approved map and a changed one When `level finished` runs Then it exits 1 and says the layout changed; unchanged data passes
 - **Scenario:** levels need Node.js 18 — Given no Node.js, or 17 When a `level` command that needs it runs Then it exits 1, says what to install and fetches nothing
 - **Scenario:** a walking character from pictures — Given one picture per direction When `cut` and `sheet` run the real tool Then the sheet has 4 rows for `top` and 8 for `angle` and a metadata file

@@ -13,7 +13,7 @@ Check `art/<Name>/` before anything. The brief, `pixel/char.png`, and the strips
 
 ## Step 1: Brief
 
-Read `ART.md`. Its `## World` line must be `2D` or `pixel characters in a 3D world`. Write the brief in `art/<Name>/brief.md`: name, body, view, movements, colours, outfit, in a few lines.
+Read `ART.md`. Its `## World` line must be `2D` or `pixel characters in a 3D world`. Write the brief in `art/<Name>/brief.md`: name, body, view, movements, colours, outfit, in a few lines. Write it, the prompts and all file names in the language of `ART.md`; upstream's catalogues hold Chinese names, so never copy their Chinese text.
 
 | Body | Cell | footY | View |
 |---|---|---|---|

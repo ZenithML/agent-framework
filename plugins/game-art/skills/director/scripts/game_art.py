@@ -922,6 +922,48 @@ def level_inputs(world, routes):
     return None
 
 
+# Upstream's viewer page is in Chinese. Each row finds one text by the code around it: (before, English, after).
+PREVIEW_TEXTS = (
+    (r'<html lang="', "en", r'"'),
+    (r"<title>", "HD-2D \u00b7 walk the grey level", r"</title>"),
+    (r'<button id="overview">', "Overview", r"</button>"),
+    (r'<button id="walk">', "Walk", r"</button>"),
+    (r'<button id="route">', "Follow route", r"</button>"),
+    (r'<select id="places" aria-label="', "Choose a place", r'"'),
+    (r'<button id="home">', "Reset", r"</button>"),
+    (r"<footer>", "<span>WASD / arrows: move</span><span>Shift: run</span>"
+                  "<span>Drag: turn \u00b7 Wheel: zoom</span><span>Space: switch view</span>", r"</footer>"),
+    (r'<div id="message">', "Loading the grey level\u2026", r"</div>"),
+    (r"document\.title=w\.name\+'", " \u00b7 walk the grey level", r"'"),
+    (r"catch\(e\)\{\$\('message'\)\.textContent='", "Turn on WebGL 2, or open this folder in Godot", r"'"),
+    (r"\$\('route'\)\.textContent='", "Follow route", r"'\s"),
+    (r"new Option\('", "Go to", r"',''\)"),
+    (r"\$\('route'\)\.textContent='", "Stop ", r"'\+"),
+    (r"stop\(\);\$\('message'\)\.textContent='", "This route is blocked", r"'"),
+)
+CHINESE = re.compile("[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
+
+
+def english_preview(page):
+    """Put the viewer page of a new preview in English. The map's own names stay. None, or what to say."""
+    try:
+        text = page.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        return f"the preview has no readable page at {page}: {error}"
+    missing = []
+    for before, english, after in PREVIEW_TEXTS:
+        text, found = re.subn(f"({before})[^'\"]*?({after})" if "footer" not in before else f"({before}).*?({after})",
+                              lambda m, words=english: m[1] + words + m[2], text, count=1, flags=re.S)
+        if not found:
+            missing.append(english)
+    page.write_text(text, encoding="utf-8")
+    rest = re.sub(r'(<script type="application/json" id="payload">).*?</script>', "", text, flags=re.S)
+    if missing or CHINESE.search(rest):
+        return (f"{page} is not fully in English, because upstream's page changed. Update PREVIEW_TEXTS in "
+                f"game_art.py{': not found: ' + '; '.join(missing) if missing else ''}.")
+    return None
+
+
 def level(tokens, dry_run):
     if tokens[:1] in (["-h"], ["--help"]):
         print(HELP["level"])
@@ -971,7 +1013,13 @@ def level(tokens, dry_run):
         argv = ["node", str(scripts / name), args.approved, args.world, args.glb]
     if verb == "check" and not dry_run:
         return run_report(argv, GET_NODE)
-    return run_tool(argv, dry_run, GET_NODE)
+    code = run_tool(argv, dry_run, GET_NODE)
+    if verb == "preview" and code == 0 and not dry_run:
+        problem = english_preview(Path(args.folder) / "index.html")
+        if problem:
+            say(problem)
+            return 1
+    return code
 
 
 def walk(args, dry_run):

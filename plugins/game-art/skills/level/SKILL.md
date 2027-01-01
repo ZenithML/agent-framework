@@ -51,6 +51,7 @@ The first route walks over the bridge and must work. The second goes under the d
 - `floors`: rectangles with `x` below `X` and `z` below `Z`, at height `y`; a slope has `axis` and `end`, the height at the larger coordinate. `"type":"bridge"` marks a deck.
 - `solids`: `kind` `house`, `tower`, `tree`, `box` or `water`; `top` is the absolute top. `spots`: `[name, x, z, y]`, the first is the spawn.
 - `camera` (optional, in `world.json`): `pitch` in degrees (5 to 85), `distance` in metres, `fov` the vertical field of view in degrees (8 to 100), `lift` in metres above the player's feet, `ahead` in metres ahead. Set it to the game's real camera, or `"camera":{}` for the default walk framing. The schema and `docs/en/view-checks.md` have the rest.
+- Names: write them in the language of `ART.md`. Upstream's example maps are in Chinese; never copy their Chinese names.
 
 ## Step 5: Check
 
@@ -69,7 +70,7 @@ python3 "$S" level preview art/levels/Harbour/world.json art/levels/Harbour/prev
 python3 "$S" level views art/levels/Harbour/world.json --route all
 ```
 
-Each preview goes in a new folder (`preview-2`...), since the tool needs an empty one. It holds `index.html` (opens offline), `plan.svg`, `blockout.glb` and a Godot project. Open `index.html` in a browser. Explain the keys in the user's language: WASD walks, Shift runs, Space shows the overview, drag turns, the wheel zooms, R resets. `views` lists places the game camera hides and exits 2: that is a list to look at, not a failure. Set `camera` first so that the list matches the game.
+Each preview goes in a new folder (`preview-2`...), since the tool needs an empty one. It holds `index.html` (opens offline), `plan.svg`, `blockout.glb` and a Godot project. Open `index.html` in a browser: its buttons are in English, and the place names are the ones in the map. Explain the keys in the user's language: WASD walks, Shift runs, Space shows the overview, drag turns, the wheel zooms, R resets. `views` lists places the game camera hides and exits 2: that is a list to look at, not a failure. Set `camera` first so that the list matches the game.
 
 ## Step 7: Stop for the yes
 

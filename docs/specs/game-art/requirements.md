@@ -36,7 +36,7 @@ checking half. Good open-source tools for the missing parts exist and need no ex
 - Making every feature work on every provider: painted art relies on Antigravity.
 - Animated 2D characters that are not pixel art; `draw-2d` makes them as still images.
 - Building whole 2D maps (tile sets and tile maps).
-- Changing the upstream level preview, a working aid that is not shipped in a game: its buttons are in Chinese and its accessibility is
+- Changing the upstream level preview beyond its language: it is a working aid that is not shipped in a game, and its accessibility is
   upstream's.
 - Upstream's scene, prop and paper-doll skills, and its script that paints through a paid image service.
 - Engine import (Godot, Unity, Unreal). Assets are plain GLB; engine steps can come later.
@@ -205,7 +205,7 @@ A feature that needs a new level gets the grey level only, a row of its own; the
 **When** the agent follows the `level` skill
 **Then** it shows the user two or three layouts that differ in their routes, writes the chosen one as map data with the routes that
 must work and those that must be blocked, checks it, and gives the user a preview to walk through in a browser without a network.
-The skill explains the preview's keys in the user's language. It stops there for the user's yes, before any detailed model, and
+The preview page is in English and keeps the map's own names. The skill explains its keys in the user's language. It stops there for the user's yes, before any detailed model, and
 after the yes copies the map data to an `approved` folder that is not edited again.
 
 **Given** map data with a route that a wall blocks, or a blocked route that is open
