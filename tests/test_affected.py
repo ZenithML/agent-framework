@@ -344,10 +344,10 @@ class PlanTests(RepoCase):
                  "tests/deep/test_c.py": "x\n"}
         tests = ["tests/test_a.py", "tests/sub/test_b.py", "tests/deep/test_c.py"]
         p = self.plan(files, ".venv/bin/python -m unittest discover -s tests -t .", tests=tests)
-        self.assertEqual(p["runs"], [
+        self.assertEqual(p["runs"], [  # one per file, in path order
+            ".venv/bin/python -m unittest discover -s tests/deep -p test_c.py -t .",
             ".venv/bin/python -m unittest discover -s tests -p test_a.py -t .",
             ".venv/bin/python -m unittest discover -s tests -p test_b.py -t .",
-            ".venv/bin/python -m unittest discover -s tests/deep -p test_c.py -t .",
         ])
 
     def test_node_test_keeps_everything_up_to_its_flag(self):
@@ -374,7 +374,7 @@ class PlanTests(RepoCase):
                  "svc/pkg/b/b.go": 'package b\nimport "example.com/m/svc/pkg/gone"\n',
                  "svc/pkg/a/testdata/x.txt": "data\n"}
         self.assertEqual(self.plan(files, "go test ./...", changed=["svc/pkg/a/testdata/x.txt"])["runs"],
-                         ["go test ./svc/pkg/a ./svc/cmd"])
+                         ["go test ./svc/cmd ./svc/pkg/a"])
         self.assertEqual(self.plan(files, "go test ./...", changed=["svc/pkg/gone/gone.go"])["runs"],
                          ["go test ./svc/pkg/b"])
 
