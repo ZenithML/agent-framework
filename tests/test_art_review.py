@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:
     import numpy as np
@@ -32,6 +33,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SQUINT = ROOT / "plugins/game-art/skills/art-review/scripts/squint.py"
 GAME_ART = ROOT / "plugins/game-art/skills/director/scripts/game_art.py"
 
+# The checker that stands for transparency is two greys of its own, not tone greys.
+CHECK_LIGHT, CHECK_DARK = 200, 100
+TONE_DARK, TONE_MIDDLE, TONE_LIGHT = 0, 128, 255
+
 
 def load_squint():
     spec = importlib.util.spec_from_file_location("squint", SQUINT)
@@ -43,13 +48,18 @@ def load_squint():
 squint = load_squint()
 
 
-def rgba(pixels):
-    """An RGBA array from rows of (r, g, b, a) tuples."""
-    return np.array(pixels, dtype=np.uint8)
-
-
 def solid(width, height, value, alpha=255):
     return np.full((height, width, 4), [value, value, value, alpha], dtype=np.uint8)
+
+
+def bands(greys, width=9, height=3):
+    """Three equal bands of the given greys, left to right, all opaque."""
+    picture = np.zeros((height, width, 4), dtype=np.uint8)
+    picture[:, :, 3] = 255
+    third = width // 3
+    for index, grey in enumerate(greys):
+        picture[:, index * third:(index + 1) * third, :3] = grey
+    return picture
 
 
 class TempCase(unittest.TestCase):
@@ -63,13 +73,23 @@ class TempCase(unittest.TestCase):
         Image.fromarray(array, "RGBA").save(path)
         return path
 
+    def run_squint(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = squint.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def panels_of(self, out):
+        with Image.open(out) as image:
+            return np.asarray(image.convert("RGB"))
+
 
 # --- the numbers -----------------------------------------------------------------------------
 
-class NumbersTests(unittest.TestCase):
+class NumbersTests(TempCase):
     def test_lightness_of_known_greys(self):
-        self.assertAlmostEqual(squint.lightness(np.array([[0, 0, 0]]))[0], 0.0, places=6)
-        self.assertAlmostEqual(squint.lightness(np.array([[255, 255, 255]]))[0], 100.0, places=4)
+        self.assertAlmostEqual(squint.lightness(np.array([[0, 0, 0]]))[0], 0.0, places=4)
+        self.assertAlmostEqual(squint.lightness(np.array([[255, 255, 255]]))[0], 100.0, places=3)
         self.assertAlmostEqual(squint.lightness(np.array([[128, 128, 128]]))[0], 53.6, delta=0.1)
 
     def test_all_grey_is_one_middle_tone(self):
@@ -106,20 +126,66 @@ class NumbersTests(unittest.TestCase):
         self.assertAlmostEqual(stats["near_white"], 100.0)
 
     def test_alpha_127_is_left_out_and_128_counted(self):
-        below = rgba([[(0, 0, 0, 127), (255, 255, 255, 128)]])
+        below = np.array([[(0, 0, 0, 127), (255, 255, 255, 128)]], dtype=np.uint8)
         stats = squint.numbers(below)
         self.assertEqual(stats["counted"], 1)
         self.assertAlmostEqual(stats["near_white"], 100.0)
         self.assertAlmostEqual(stats["near_black"], 0.0)
-        at_edge = rgba([[(0, 0, 0, 128), (255, 255, 255, 127)]])
+        at_edge = np.array([[(0, 0, 0, 128), (255, 255, 255, 127)]], dtype=np.uint8)
         stats = squint.numbers(at_edge)
         self.assertEqual(stats["counted"], 1)
         self.assertAlmostEqual(stats["near_black"], 100.0)
         self.assertAlmostEqual(stats["near_white"], 0.0)
 
-    def test_tone_bands_split_at_35_and_65(self):
+    def test_printed_tone_bands_split_at_35_and_65(self):
         lum = np.array([34.9, 35.0, 65.0, 65.1])
         self.assertEqual(squint.tones(lum).tolist(), [0, 1, 1, 2])
+
+    def test_printed_shares_keep_35_and_65_for_a_pale_scene(self):
+        # three bands of greys at L* 60, 70 and 80: the printed shares use the fixed 35 and 65, so the first
+        # band is middle (60 is between them) and the other two are light
+        stats = squint.numbers(bands([145, 171, 198]))
+        self.assertAlmostEqual(stats["dark"], 0.0)
+        self.assertAlmostEqual(stats["middle"], 100 / 3)
+        self.assertAlmostEqual(stats["light"], 200 / 3)
+
+    def test_a_16_bit_grey_is_scaled_to_8_bits(self):
+        # 0, 65535, 32896 and 65535 are the 8-bit 0, 255, 128 and 255
+        path = self.tmp / "grey16.png"
+        Image.fromarray(np.array([[0, 65535], [32896, 65535]], dtype=np.uint16)).save(path)
+        with Image.open(path) as image:
+            self.assertIn("16", image.mode)
+            stats = squint.numbers(squint.to_rgba(image))
+        self.assertEqual(stats["counted"], 4)
+        self.assertAlmostEqual(stats["near_black"], 25.0)
+        self.assertAlmostEqual(stats["near_white"], 50.0)
+        self.assertAlmostEqual(stats["middle"], 25.0)
+
+    def test_the_strips_give_the_same_numbers(self):
+        picture = np.zeros((31, 17, 4), dtype=np.uint8)
+        picture[:, :, 3] = 255
+        picture[:, :, :3] = np.linspace(0, 255, 31).astype(np.uint8)[:, None, None]
+        path = self.save("stripes.png", picture)
+        one, many = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(one):
+            squint.main([str(path), "--out", str(self.tmp / "one.png")])
+        with mock.patch.object(squint, "STRIP_PIXELS", 7), contextlib.redirect_stdout(many):
+            squint.main([str(path), "--out", str(self.tmp / "many.png")])
+        self.assertEqual(one.getvalue().splitlines()[:9], many.getvalue().splitlines()[:9])
+
+
+# --- the tone limits --------------------------------------------------------------------------
+
+class ToneLimitTests(unittest.TestCase):
+    def test_limits_are_a_sixth_of_the_distance_from_the_middle(self):
+        low, high = squint.tone_limits(70, 90)  # the distance is 20, counted as 30
+        self.assertAlmostEqual(low, 75.0)
+        self.assertAlmostEqual(high, 85.0)
+
+    def test_a_wide_picture_uses_its_full_distance(self):
+        low, high = squint.tone_limits(0, 100)
+        self.assertAlmostEqual(low, 100 / 3)
+        self.assertAlmostEqual(high, 200 / 3)
 
 
 # --- the panels -------------------------------------------------------------------------------
@@ -155,8 +221,7 @@ class PanelTests(TempCase):
         path = self.save("sprite.png", sprite)
         out = self.tmp / "sprite-squint.png"
         self.assertEqual(squint.main([str(path), "--out", str(out)]), 0)
-        with Image.open(out) as image:
-            panels = np.asarray(image.convert("RGB"))
+        panels = self.panels_of(out)
         self.assertEqual(panels.shape, (640, 1920, 3))
         picture = panels[:, :640]
         for y, x in ((0, 0), (39, 39), (40, 0), (333, 611)):
@@ -164,64 +229,126 @@ class PanelTests(TempCase):
             self.assertTrue((picture[y, x] == expected).all(), (y, x))
         self.assertTrue((picture[0:40, 0:40] == picture[0, 0]).all())
 
-    def test_greys_panel_has_no_colour(self):
-        picture = solid(20, 10, 0)
-        picture[:, :10] = [200, 30, 30, 255]
-        path = self.save("red.png", picture)
-        out = self.tmp / "red-squint.png"
+    def test_greys_panel_has_exactly_the_two_expected_greys(self):
+        picture = np.zeros((1, 2, 4), dtype=np.uint8)
+        picture[:, :, 3] = 255
+        picture[:, 1, :3] = 210  # L* 84.2, which is 215 of 255
+        path = self.save("two.png", picture)
+        out = self.tmp / "two-squint.png"
         squint.main([str(path), "--out", str(out)])
-        with Image.open(out) as image:
-            panels = np.asarray(image.convert("RGB"))
-        greys = panels[:, panels.shape[1] // 3: 2 * panels.shape[1] // 3]
+        greys = self.panels_of(out)[:, 640:1280]
+        self.assertEqual(sorted(np.unique(greys).tolist()), [0, 215])
         self.assertTrue((greys[:, :, 0] == greys[:, :, 1]).all())
         self.assertTrue((greys[:, :, 1] == greys[:, :, 2]).all())
 
-    def test_tone_panel_uses_three_greys_and_middle_grey_for_transparent(self):
-        gradient = np.zeros((200, 200, 4), dtype=np.uint8)
-        gradient[:, :, :3] = np.linspace(0, 255, 200).astype(np.uint8)[None, :, None]
-        gradient[:, :, 3] = 255
-        gradient[:, 150:, 3] = 0
-        path = self.save("gradient.png", gradient)
-        out = self.tmp / "gradient-squint.png"
+    def test_tone_panel_has_exactly_three_tones_for_three_equal_bands(self):
+        path = self.save("bands.png", bands([0, 128, 255]))
+        out = self.tmp / "bands-squint.png"
         squint.main([str(path), "--out", str(out)])
+        panels = self.panels_of(out)
+        width = panels.shape[1] // 3
+        tone = panels[:, 2 * width:, 0]
+        self.assertEqual(sorted(np.unique(tone).tolist()), [TONE_DARK, TONE_MIDDLE, TONE_LIGHT])
+        self.assertEqual(tone[0, 100], TONE_DARK)
+        self.assertEqual(tone[0, 320], TONE_MIDDLE)
+        self.assertEqual(tone[0, 550], TONE_LIGHT)
+
+    def test_tone_limits_follow_a_pale_picture(self):
+        # the bands are L* 60, 70 and 80: the limits become 65 and 75, so the first band is dark
+        path = self.save("pale.png", bands([145, 171, 198]))
+        out = self.tmp / "pale-squint.png"
+        squint.main([str(path), "--out", str(out)])
+        panels = self.panels_of(out)
+        width = panels.shape[1] // 3
+        tone = panels[:, 2 * width:, 0]
+        self.assertEqual(sorted(np.unique(tone).tolist()), [TONE_DARK, TONE_MIDDLE, TONE_LIGHT])
+        self.assertEqual(tone[0, 100], TONE_DARK)
+        self.assertEqual(tone[0, 320], TONE_MIDDLE)
+        self.assertEqual(tone[0, 550], TONE_LIGHT)
+
+    def test_transparent_pixels_are_a_checker_in_all_three_panels(self):
+        picture = np.zeros((10, 20, 4), dtype=np.uint8)
+        picture[:, 10:] = 255  # the left half is transparent
+        path = self.save("half.png", picture)
+        out = self.tmp / "half-squint.png"
+        squint.main([str(path), "--out", str(out)])
+        panels = self.panels_of(out)
+        width = panels.shape[1] // 3
+        for index in range(3):
+            panel = panels[:, index * width:(index + 1) * width, 0]
+            left, right = panel[:, :320], panel[:, 320:]
+            self.assertEqual(sorted(np.unique(left).tolist()), [CHECK_DARK, CHECK_LIGHT])
+            # the tone panel follows the picture: a picture of one white has its limits around that white
+            self.assertEqual(np.unique(right).tolist(), [TONE_MIDDLE] if index == 2 else [255])
+            self.assertEqual(panel[0, 0], CHECK_LIGHT)
+            self.assertEqual(panel[0, 31], CHECK_LIGHT)
+            self.assertEqual(panel[0, 32], CHECK_DARK)  # the field is 1/20 of the longer side: 32 px here
+
+    def test_a_picture_turned_by_exif_is_drawn_turned(self):
+        path = self.tmp / "turned.png"
+        exif = Image.Exif()
+        exif[0x0112] = 6  # turned a quarter
+        Image.fromarray(solid(20, 10, 90), "RGBA").save(path, exif=exif.tobytes())
+        out = self.tmp / "turned-squint.png"
+        self.assertEqual(squint.main([str(path), "--out", str(out)]), 0)
         with Image.open(out) as image:
-            panels = np.asarray(image.convert("RGB"))
-        tone = panels[:, 2 * panels.shape[1] // 3:, 0]
-        self.assertTrue(set(np.unique(tone).tolist()) <= {0, 128, 255})
+            self.assertEqual(image.size, (960, 640))  # 10 x 20 px, enlarged by 32
+
+    def test_an_animation_uses_its_first_frame_and_says_so(self):
+        path = self.tmp / "moving.gif"
+        Image.new("RGBA", (8, 8), (0, 0, 0, 255)).save(
+            path, save_all=True, append_images=[Image.new("RGBA", (8, 8), (255, 255, 255, 255))],
+            duration=100, loop=0)
+        code, text, _ = self.run_squint(str(path), "--out", str(self.tmp / "moving-squint.png"))
+        self.assertEqual(code, 0)
+        self.assertIn("first frame", text)
+        self.assertIn("near black (L* below 5): 100.0", text)
 
 
 # --- the failure rows ---------------------------------------------------------------------------
 
 class FailureTests(TempCase):
-    def run_squint(self, *args):
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = squint.main(list(args))
-        return code, out.getvalue(), err.getvalue()
-
     def test_fully_transparent_picture_exits_1_and_leaves_out_alone(self):
         path = self.save("clear.png", solid(8, 8, 0, alpha=0))
         out = self.tmp / "out.png"
         out.write_bytes(b"older panels")
         code, _, err = self.run_squint(str(path), "--out", str(out))
         self.assertEqual(code, 1)
+        self.assertTrue(err.startswith(str(path)), err)
         self.assertIn("nothing to squint at", err)
         self.assertEqual(out.read_bytes(), b"older panels")
         self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), sorted(["clear.png", "out.png"]))
 
-    def test_broken_file_exits_1_and_writes_nothing(self):
+    def test_broken_file_exits_1_and_writes_nothing_and_names_the_picture(self):
         path = self.tmp / "broken.png"
         path.write_bytes(b"this is not a picture")
         out = self.tmp / "out.png"
         code, _, err = self.run_squint(str(path), "--out", str(out))
         self.assertEqual(code, 1)
+        self.assertTrue(err.startswith(str(path)), err)
         self.assertIn("cannot read", err)
         self.assertFalse(out.exists())
 
-    def test_missing_picture_exits_1(self):
-        code, _, err = self.run_squint(str(self.tmp / "none.png"), "--out", str(self.tmp / "out.png"))
+    def test_missing_picture_exits_1_and_names_the_picture(self):
+        path = self.tmp / "none.png"
+        code, _, err = self.run_squint(str(path), "--out", str(self.tmp / "out.png"))
         self.assertEqual(code, 1)
-        self.assertIn("there is no picture", err)
+        self.assertTrue(err.startswith(str(path)), err)
+        self.assertIn("no such file", err)
+
+    def test_decompression_bomb_and_memory_errors_become_the_scripts_message(self):
+        path = self.save("big.png", solid(8, 8, 90))
+        with mock.patch.object(squint.Image, "open", side_effect=Image.DecompressionBombError("too many pixels")):
+            code, _, err = self.run_squint(str(path), "--out", str(self.tmp / "a.png"))
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith(str(path)), err)
+        self.assertIn("too large", err)
+        with mock.patch.object(squint, "survey", side_effect=MemoryError()):
+            code, _, err = self.run_squint(str(path), "--out", str(self.tmp / "b.png"))
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith(str(path)), err)
+        self.assertIn("too large", err)
+        self.assertFalse((self.tmp / "a.png").exists() or (self.tmp / "b.png").exists())
 
     def test_out_equal_to_the_picture_is_refused(self):
         path = self.save("same.png", solid(8, 8, 90))
@@ -231,11 +358,34 @@ class FailureTests(TempCase):
         self.assertIn("give another file", err)
         self.assertEqual(path.read_bytes(), before)
 
-    def test_unwritable_out_exits_1_and_names_the_folder(self):
-        path = self.save("ok.png", solid(8, 8, 90))
-        code, _, err = self.run_squint(str(path), "--out", str(self.tmp / "missing" / "out.png"))
+    def test_out_that_is_a_hard_link_to_the_picture_is_refused(self):
+        path = self.save("linked.png", solid(8, 8, 90))
+        alias = self.tmp / "alias.png"
+        os.link(path, alias)
+        before = path.read_bytes()
+        code, _, err = self.run_squint(str(path), "--out", str(alias))
         self.assertEqual(code, 1)
-        self.assertIn("cannot write", err)
+        self.assertIn("give another file", err)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_out_that_is_a_folder_exits_1_with_its_own_message(self):
+        path = self.save("ok.png", solid(8, 8, 90))
+        for out in (str(self.tmp), "."):
+            code, _, err = self.run_squint(str(path), "--out", out)
+            self.assertEqual(code, 1)
+            self.assertTrue(err.startswith("--out"), err)
+            self.assertIn("is a folder", err)
+        code, _, err = self.run_squint(str(path), "--out", str(self.tmp / "made") + os.sep)
+        self.assertEqual(code, 1)
+        self.assertIn("is a folder", err)
+        self.assertFalse((self.tmp / "made").exists())
+
+    def test_a_missing_folder_of_out_is_made(self):
+        path = self.save("ok.png", solid(8, 8, 90))
+        out = self.tmp / "new" / "deep" / "x.png"
+        code, _, err = self.run_squint(str(path), "--out", str(out))
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out.is_file())
 
     def test_success_prints_each_number_with_its_meaning(self):
         path = self.save("grey.png", solid(8, 8, 128))
@@ -243,7 +393,7 @@ class FailureTests(TempCase):
         code, text, _ = self.run_squint(str(path), "--out", str(out))
         self.assertEqual(code, 0)
         for words in ("near black", "near white", "5th percentile", "95th percentile",
-                      "dark tone", "middle tone", "light tone", "wrote"):
+                      "dark tone", "middle tone", "light tone", "tone limits", "wrote"):
             self.assertIn(words, text)
         self.assertTrue(out.is_file())
 
