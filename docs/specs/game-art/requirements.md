@@ -27,6 +27,8 @@ checking half. Good open-source tools for the missing parts exist and need no ex
 - A `pixel-character` skill makes pixel characters that walk, run and idle in 2, 4 or 8 directions.
 - A `scene-look` skill gives a level its materials, light and shadow: a lit picture to approve, exact numbers that any engine can match, and a
   version with the light baked in for VR.
+- An `art-review` skill looks at a picture, says in the words of the trade what is missing and names the three changes that help most, so that
+  nobody has to know the words first.
 - A maintainer has one short routine for judging a new reference and citing it.
 - A game repository can connect these skills to the pipeline that builds its features, through one standard that it owns.
   Neither side names the other, and deleting that file disconnects them.
@@ -43,7 +45,8 @@ checking half. Good open-source tools for the missing parts exist and need no ex
 - Upstream's scene, prop and paper-doll skills, and its script that paints through a paid image service.
 - Engine import (Godot, Unity, Unreal). Assets are plain GLB; engine steps can come later. For light the skill gives numbers and two colours to
   match, not engine project files.
-- Moving water, particles, bloom and other effects that only an engine draws; weather and a day that passes.
+- Moving water, particles, bloom and other effects that only an engine draws; weather and a day that passes. The review may name them, and who makes them.
+- A complete glossary: models know most words already. Game feel, sound, film editing and trailers.
 - Bundling image-to-3D models. The standard names one that a user with a 24 GB NVIDIA GPU can run, and says which licence excludes the EU.
 - Replacing `dcg`: it stays for small three.js models and sound made without Blender.
 - Moving `zenith-agent-platform` to the new name; it pins an older release and is not affected.
@@ -306,6 +309,33 @@ glowing surfaces stay, and no lights are needed in the engine. With tone mapping
 **When** the director plans
 **Then** it plans no look, no material set and no bake.
 
+### Story 21: a review that names what is missing
+**Given** a picture of an asset or a level, and a remark such as "it looks flat", or no remark
+**When** the agent follows the `art-review` skill
+**Then** it looks at the picture itself, and at a small version in greys with measured brightness, goes through eight areas (shape, composition, surfaces, light, effects, camera,
+animation, 2D and pixel art), leaves out those that the picture cannot show, and answers with at most three changes, the most useful first. Each has what is seen and where in the picture, the term with a
+plain explanation, the exact setting, file or command to change, and who does it: model, surface, look, picture, animation or engine.
+
+**Given** a style in `ART.md` that wants what would otherwise be a fault (flat colours, hard outlines, near black)
+**When** the picture is reviewed
+**Then** it is not reported, and a change never goes against `ART.md`. When the picture is fine the review says so and invents nothing.
+
+**Given** a game with a VR version
+**When** a change is proposed
+**Then** it suits VR or comes with its VR replacement; blur, depth of field, camera shake and cameras that move by themselves are never proposed for VR.
+
+**Given** the user asks for a review
+**When** the changes are named
+**Then** nothing is changed until the user picks; an approved asset, look or layout changes only through its own skill's yes.
+
+**Given** a skill that makes art (`model-3d`, `scene-look`, `draw-2d`, `pixel-character`) is about to show its first pictures for approval
+**When** it has passed its checks
+**Then** it reviews the pictures once, makes the changes that lie inside its own unapproved work, renders again from the same camera, keeps the better one, and shows the user the result with what was left open.
+
+**Given** a term that the plugin's table does not hold
+**When** it is the right one
+**Then** the agent uses it all the same, and checks the documentation of the tool or engine before naming a setting it is not sure of.
+
 ## Constraints
 
 - `look check` needs only Python; `material` needs `uv`, and `fetch` the network; `look shot` and `look bake` need Blender, or `uv` for the `bpy` package.
@@ -320,6 +350,8 @@ glowing surfaces stay, and no lights are needed in the engine. With tone mapping
 
 ## References
 
+- Art terms, all read 2027-01-01: [agent-prompts](https://github.com/melodic-software/agent-prompts) (MIT), [game-polish-skill](https://github.com/adewale/game-polish-skill) (MIT), [vibedgames](https://github.com/kyh/vibedgames) (MIT);
+  [Unreal: XR best practices](https://dev.epicgames.com/documentation/en-us/unreal-engine/xr-best-practices-in-unreal-engine)
 - [hd2d-world-builder](https://github.com/Return7-T/hd2d-world-builder) (MIT), [nb3-pixel-craft](https://github.com/cayden970207/nb3-pixel-craft) (code MIT, pictures CC0), read 2026-12-30
 - blender-game-skills (MIT), blender-skills (MIT), sprite-gen (Apache-2.0), awesome-gamedev-agent-skills (Apache-2.0), agent-sprite-forge (MIT), ply2d (MIT)
 - [Meta: Quest performance ranges](https://developers.meta.com/vr/documentation/unity/unity-perf/)
