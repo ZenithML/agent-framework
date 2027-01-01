@@ -459,5 +459,69 @@ class WrapperTests(TempCase):
         self.assertIn("--out", run.stdout)
 
 
+# --- review findings 4, 5, 9 and 10 -----------------------------------------------------------
+
+class ReviewFindingTests(TempCase):
+    def test_a_16_bit_grey_keeps_its_transparent_colour(self):
+        # the left half is the transparent colour 0, the right half a grey of 128 (32896 in 16 bits)
+        path = self.tmp / "trns16.png"
+        values = np.zeros((10, 20), dtype=np.uint16)
+        values[:, 10:] = 32896
+        Image.fromarray(values).save(path, transparency=0)
+        with Image.open(path) as image:
+            stats = squint.numbers(image)
+        self.assertEqual(stats["counted"], 100)
+        self.assertAlmostEqual(stats["near_black"], 0.0)
+        self.assertAlmostEqual(stats["middle"], 100.0)
+
+    def test_a_truncated_picture_is_named_as_unreadable_not_as_exif(self):
+        path = self.save("cut.png", np.random.default_rng(3).integers(0, 255, (64, 64, 4), dtype=np.uint8))
+        data = path.read_bytes()
+        path.write_bytes(data[: len(data) // 2])
+        out = self.tmp / "cut-squint.png"
+        code, _, err = self.run_squint(str(path), "--out", str(out))
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith(str(path)), err)
+        self.assertIn("cannot read", err)
+        self.assertNotIn("EXIF", err)
+        self.assertFalse(out.exists())
+
+    def test_a_float_picture_is_refused_with_its_own_message(self):
+        path = self.tmp / "ramp.tif"
+        Image.fromarray(np.linspace(0, 1, 16, dtype=np.float32)[None, :].repeat(4, axis=0), "F").save(path)
+        out = self.tmp / "ramp-squint.png"
+        code, _, err = self.run_squint(str(path), "--out", str(out))
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith(str(path)), err)
+        self.assertIn("float picture", err)
+        self.assertFalse(out.exists())
+
+    def test_a_32_bit_integer_picture_outside_0_to_65535_is_refused(self):
+        path = self.tmp / "big.tif"
+        Image.fromarray(np.array([[0, 100000], [5, 7]], dtype=np.int32), "I").save(path)
+        out = self.tmp / "big-squint.png"
+        code, _, err = self.run_squint(str(path), "--out", str(out))
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith(str(path)), err)
+        self.assertIn("0 to 65535", err)
+        self.assertFalse(out.exists())
+
+    def test_a_32_bit_integer_picture_inside_0_to_65535_is_read(self):
+        path = self.tmp / "ok.tif"
+        Image.fromarray(np.array([[0, 65535], [32896, 32896]], dtype=np.int32), "I").save(path)
+        code, text, err = self.run_squint(str(path), "--out", str(self.tmp / "ok-squint.png"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("near white (L* above 97): 25.0", text)
+
+    def test_an_out_name_that_is_too_long_gets_the_scripts_message(self):
+        path = self.save("fits.png", solid(8, 8, 90))
+        out = self.tmp / ("a" * 250 + ".png")
+        code, _, err = self.run_squint(str(path), "--out", str(out))
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith("--out"), err)
+        self.assertIn("shorter file name", err)
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["fits.png"])
+
+
 if __name__ == "__main__":
     unittest.main()
