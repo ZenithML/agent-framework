@@ -73,6 +73,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_game_art.py
           python3 -m unittest discover -s tests -p test_pixel_character.py
           python3 -m unittest discover -s tests -p test_scene_material.py
+          python3 -m unittest discover -s tests -p test_art_review.py
           python3 -m unittest discover -s tests -p test_scene_look.py
           python3 -m unittest discover -s tests -p test_ui_design.py
           python3 -m unittest discover -s tests -p test_ui_design_plugin.py

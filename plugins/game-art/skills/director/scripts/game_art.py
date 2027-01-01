@@ -261,6 +261,12 @@ Needs uv; fetch needs the network. Poly Haven is reached at https://dl.polyhaven
 
 The light of a level as plain data: check the file and print two colours to match in any engine, render its
 views, or bake the light into a copy of the level for VR. shot and bake need Blender 5.2 or newer, or uv.""",
+    "squint": """usage: game_art.py squint PICTURE --out FILE.png
+
+Three panels side by side in FILE.png (the picture, its lightness in greys, its three tones), and numbers
+printed: the share of near black and near white, the 5th and 95th percentile of lightness, the share of dark,
+middle and light tones. No verdict: read the numbers against ART.md. Needs uv. A picture that cannot be read
+or is fully transparent exits 1 and writes nothing; --out equal to PICTURE is refused.""",
 }
 
 
@@ -1114,6 +1120,22 @@ def material(tokens, dry_run):
     return run_tool(argv, dry_run, GET_UV)
 
 
+def squint(tokens, dry_run):
+    if tokens[:1] in (["-h"], ["--help"]):
+        print(HELP["squint"])
+        return 0
+    if not dry_run and not shutil.which("uv"):
+        say(GET_UV)
+        return 1
+    script = skill_script("art-review", "squint.py")
+    if not dry_run and not script.is_file():
+        say(f"there is no squint script at {script}; the plugin is incomplete.")
+        return 1
+    packages = [item for package in CHARACTER_PACKAGES for item in ("--with", package)]
+    argv = ["uv", "run", "--no-project", "--python", CHARACTER_PYTHON, *packages, str(script), *tokens]
+    return run_tool(argv, dry_run, GET_UV)
+
+
 def read_sets(path):
     """{set folder: object names} of a SETS.json, else None after saying what is wrong."""
     try:
@@ -1411,6 +1433,7 @@ USAGE = """usage: game_art.py [--dry-run] COMMAND ...
   character cut and sheet pixel characters from painted pictures
   material  fetch, make or check a surface set (Poly Haven or a tile)
   look      check, render or bake the light of a level
+  squint    three panels and brightness numbers of a picture (needs uv)
 
 game_art.py COMMAND --help explains a command. --dry-run prints the command line it would run
 and runs nothing. Provider API keys are never passed to a tool."""
@@ -1484,6 +1507,7 @@ COMMANDS = {
     "character": character,
     "material": material,
     "look": look_command,
+    "squint": squint,
 }
 
 
