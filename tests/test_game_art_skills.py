@@ -908,6 +908,11 @@ class ArtTermsTests(unittest.TestCase):
             with self.subTest(term=term):
                 self.assertEqual(self.by_term[term][4], "avoid")
 
+    def test_the_terms_file_has_the_wording_of_the_trial_and_no_aside_on_the_kind(self):
+        self.assertIn("In a trial", self.text)
+        self.assertNotIn("In the trial", self.text)
+        self.assertNotIn("check its kind", self.text)
+
     def test_the_terms_name_only_commands_and_skills_that_exist(self):
         for name in set(re.findall(r"/game-art:([\w-]+)", self.text)):
             with self.subTest(skill=name):
@@ -1074,12 +1079,25 @@ class ArtReviewSkillTests(unittest.TestCase):
         self.assertIn(SCRIPT_LINE, self.commands)
         self.assertRegex(self.commands, r'"\$S" squint art/\S+\.png --out art/review/\S+\.png')
 
-    def test_squint_messages_go_on_by_eye_or_stop_for_a_bad_picture(self):
+    def test_squint_messages_stop_for_a_bad_picture_and_go_on_by_eye_for_any_other_failure(self):
         step = flat(step_text(self.text, 3))
-        self.assert_says(step, "uv is not installed", "go on by eye", "the brightness was not measured",
-                         "stop and show it")
+        self.assert_says(step, "starts with the picture's path", "stop and show it", "any other failure",
+                         "`uv` missing", "packages cannot be fetched", "go on by eye",
+                         "the brightness was not measured", "the command makes the folder of file")
         stop = flat(self.body.split("## when to stop", 1)[1])
-        self.assert_says(stop, "stop and show it", "go on by eye")
+        self.assert_says(stop, "starts with the picture's path", "stop and show it", "go on by eye")
+
+    def test_an_svg_is_screenshotted_to_png_or_judged_by_eye_and_a_sheet_gives_only_its_panels(self):
+        step = flat(step_text(self.text, 3))
+        self.assert_says(step, "svg", "png screenshot", "real size", "take the numbers from the asset's own file",
+                         "of a sheet use only the three panels")
+
+    def test_no_prose_line_is_longer_than_120_characters(self):
+        for number, line in enumerate(self.text.splitlines(), 1):
+            if line.startswith(("|", "description:")):
+                continue
+            with self.subTest(line=number):
+                self.assertLessEqual(len(line), 120)
 
     def test_each_area_is_pass_fail_or_not_shown_or_not_applicable(self):
         self.assertIn("pass, fail, or not shown / not applicable", self.body)
@@ -1122,9 +1140,10 @@ class ArtReviewSkillTests(unittest.TestCase):
         seven = flat(step_text(self.text, 7))
         self.assert_says(seven, "used by another skill", "step 6 does not apply here",
                          "each change inside that skill's own work", "only named", "once per asset",
-                         "no further painted image", "run the checks again", "drop a worse version",
-                         "never a further `paint` or `edit`")
-
+                         "no further painted image in this round; such a change is left open",
+                         "run the checks again", "drop a worse version")
+        self.assertNotIn("`edit`", seven)
+        self.assertNotIn("limit", seven)
 
 class ArtReviewEvalTests(unittest.TestCase):
     def test_three_scenarios_in_the_format_of_the_neighbours(self):
@@ -1169,13 +1188,24 @@ class ReviewLineTests(unittest.TestCase):
         self.assertIn("a change is a new look file or set, with new pictures", self.review("scene-look", 4))
 
     def test_draw_2d_and_pixel_character_make_no_further_painted_image(self):
-        self.assertIn("no further painted image", self.review("draw-2d", 5))
-        self.assertIn("no further painted image", self.review("pixel-character", 6))
+        for name, number in (("draw-2d", 5), ("pixel-character", 6)):
+            with self.subTest(skill=name):
+                self.assertIn("no further painted image in this round; such a change is left open",
+                              self.review(name, number))
 
-    def test_draw_2d_without_a_real_screen_uses_the_contact_sheet_of_step_4(self):
+    def test_draw_2d_without_a_real_screen_uses_the_contact_sheet_of_step_4_or_a_png_of_an_svg(self):
         line = self.review("draw-2d", 5)
         self.assertIn("without a real screen yet", line)
         self.assertIn("contact sheet of step 4", line)
+        self.assertIn("svg", line)
+        self.assertIn("png screenshot", line)
+        self.assertIn("squint the asset file", line)
+
+    def test_scene_look_makes_the_sheet_again_from_the_shown_looks_only(self):
+        step = flat(step_text(skill("scene-look"), 4))
+        for phrase in ("make the sheet again", "only from the looks that are shown", "name the files",
+                       "not the wildcard"):
+            self.assertIn(phrase, step)
 
     def test_a_grey_level_is_not_reviewed_for_surfaces_or_light(self):
         self.assertIn("a grey level is not reviewed for surfaces or light", flat(step_text(skill("scene-look"), 4)))
@@ -1183,6 +1213,7 @@ class ReviewLineTests(unittest.TestCase):
     def test_the_director_reviews_a_batch_once_on_its_contact_sheet_as_a_report(self):
         step = flat(step_text(skill("director"), 5))
         self.assertIn("a batch of one kind is reviewed once, on its contact sheet, as a report only", step)
+        self.assertIn("use the panels only", step)
         self.assertIn("`/game-art:art-review`", step)
 
     def test_the_stage_rules_list_the_review_skill(self):
@@ -1299,6 +1330,16 @@ class ArtStandardTests(unittest.TestCase):
         self.assertIn("check which areas and terms", rows["agent-prompts"][7])
         self.assertIn("pass or fail", rows["vibedgames"][7])
         self.assertNotIn("tone curve", rows["vibedgames"][7])
+
+    def test_the_checks_say_when_the_review_changes_nothing(self):
+        checks = self.text.split("## Checks", 1)[1].split("\n## ", 1)[0]
+        self.assert_says(flat(checks), "changes nothing before the user's pick",
+                         "only that skill's own unapproved work")
+
+    def assert_says(self, text, *phrases):
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
 
     def test_the_facebook_post_is_an_idea_row_and_its_link_is_not_known(self):
         rows = table_rows(self.text, ART_STANDARD_IDEAS)
