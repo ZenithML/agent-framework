@@ -169,6 +169,52 @@
    service beyond the user's Claude and Google plans; not covered already; scripts read before they run, and no key or network use hidden in them; one real trial) and three outcomes (`run`, `idea`, left out and why, in the pull request).
    game-art 0.6.0; sdd stays as it is, because the installer copies every skill folder of the plugin.
 
+11. **`scene-look` skill** (Stories 18 to 20) and two commands. Our own code; no upstream code is fetched. `hd2d-world-builder`'s English `materials.md` and `lighting.md` (same pinned commit)
+   are credited for ideas in the Upstream row's last column.
+
+   `game_art.py material VERB` runs `skills/scene-look/scripts/material.py` through `uv run --no-project --python 3.13 --with pillow==13.0.0 --with numpy==2.5.3`:
+
+   | Verb | Does |
+   |---|---|
+   | `fetch ID --out DIR [--size 1k\|2k\|4k]` | asks `https://api.polyhaven.com` (`/info/ID`, `/files/ID`) with the user agent `game-art`, downloads `Diffuse`, `nor_gl` and `arm` as JPG from `dl.polyhaven.org` only, checks each md5. Default 1k. An ID that is not a texture with these three, square, in that size exits 1 and says what is missing. `metres` is the first of `dimensions` (mm) / 1000 |
+   | `make COLOR.png --out DIR --metres N [--roughness 0.8] [--metal 0] [--depth 1.0] [--name] [--author] [--licence]` | exits 1 on a picture that is not square, not a power of two or has a seam (words: run `edit background-tile`, resize). Name, author and licence default to the folder name, `own` and `not stated`. Height from blurred brightness, slopes taken with wrap-around so that the seam stays closed; occlusion from the height; constant metal |
+   | `check DIR [--profile pc\|vr]` | the rules of Story 18, limits as `glb` uses them (4096, 2048); `pc` when left out |
+
+   DIR holds `basecolor.jpg` or `.png`, `normal.*`, `orm.*` and `material.json`: `{"version":1,"name","metres","source","author","licence","url","estimated"}`. It is built in a temporary folder beside DIR and renamed into place.
+   Seam: the mean difference between the first and last column (and row) is more than 3 times the mean difference between neighbouring columns (rows) inside, plus 2 levels. Normal map: mean blue at least 160 and at least 95% of pixels decode to a length between 0.8 and 1.2.
+
+   `game_art.py look VERB`: `check LOOK.json` runs in `game_art.py` itself (standard library). `shot LOOK.json SCENE.glb OUT_DIR [--size WxH]` and `bake LOOK.json LEVEL.glb --out FILE.glb [--detail 0.5]` check first, then run
+   `skills/scene-look/scripts/look.py` through `blend` (installed Blender, else `bpy`), Cycles on the CPU.
+
+   The look file, `art/looks/<Name>.json`, in the axes of `world.json` (`x` right, `z` south, `y` up, points `[x,z,y]`, metres):
+
+   ```json
+   {"version":1,"name":"Harbour dusk",
+    "sun":{"azimuth":250,"height":18,"color":"#FFB873","strength":3.2,"softness":3},
+    "sky":{"color":"#8FA6D9","strength":0.6},
+    "fog":{"color":"#C9B7B0","start":15,"density":0.01},
+    "lamps":[{"name":"Lantern","at":[2,-3,2.4],"color":"#FFC27A","strength":60,"radius":0.1}],
+    "views":[{"name":"gate","eye":[-9,6,5],"look_at":[4,0,1],"fov":40}]}
+   ```
+
+   `azimuth` is where the sun stands: 0 north (minus z), 90 east (plus x), 0 to 360. `height` above 0 to 90. `strength` of the sun 0 to 20 and of the sky 0 to 5, `softness` 0 to 20 degrees, lamp strength 0 to 5000 W, `radius` 0 to 2. `fov` is vertical, 8 to 100.
+   Required: version, name, sun, sky, at least one view. Fog and lamps may be left out. View and lamp names are unique and made of letters, digits, dash and underscore, because they become file names. Unknown fields fail.
+
+   Colours in the file are sRGB; `L()` makes them linear (Blender gets linear values) and `S()` turns a result back. The picture uses the Standard view transform, without tone mapping, so the numbers can be compared. `look check` prints the two colours of a horizontal test floor:
+   shadow = `S(0.8 x L(sky.color) x sky.strength)`, sun = `S(0.8 x (L(sky.color) x sky.strength + L(sun.color) x sun.strength x sin(height) / pi))`, each channel cut at 1 before `S`, and it says so when one is cut.
+   The test square to compare has base colour `#E7E7E7` (linear 0.8), roughness 1, no specular, on open ground, without lamps, nearer than `fog.start`.
+   Fog: in linear light and for camera rays only, so that it lights nothing, every surface is mixed towards the fog colour by `1 - exp(-density x max(0, distance from the camera - start))`, the formula the skill gives for engines. The sky is not fogged. Pictures go to `OUT_DIR/<look file name>-<view>.png`, so `game_art.py sheet` puts looks side by side.
+
+   Bake: colliders are copied unbaked and cast no shadow; lower LODs are dropped and named; a skinned, morphing or animated mesh exits 1, naming it, because it moves. Every instance first gets mesh data of its own, since each copy stands in other light (the file grows, triangle and draw call counts do not).
+   Edges longer than `--detail` metres are split (0.25 to 4). Light and bounce are baked on a white diffuse stand-in, with the look's sun, sky and lamps, into the corner colours, so a metal is lit like other surfaces and loses its reflections; bounced light is therefore untinted. A `COLOR_0` that is already there is multiplied in. Fog is not baked.
+   A glowing material without a glow picture keeps its glow: the glow colour becomes the unlit colour and takes no baked light. One with a glow picture loses the glow, and the command names it. Alpha mode, cutoff and double-sided stay.
+   Values over 1 are cut; when more than 2% of the corners are cut, the command says so and names the strength to lower. Each material becomes unlit (`KHR_materials_unlit`) with its colour and colour texture kept, normal and orm pictures dropped. Output is written beside FILE and renamed.
+   Then the command reads the file back: the same names of kept objects, `COLOR_0` on every mesh and unlit on every material but the colliders; else exit 1 and no FILE. Limit: shadow edges are as sharp as `--detail`, and thin parts that touch a wall can show a dark rim.
+
+   The skill: read `## World` (2D: stop) and `## Lighting`, where the line `Look: art/looks/approved/<Name>.json` names the default look; a list of the level's surfaces, at most one set per surface, fetched first, painted when none fits; put on in Blender with box-projected UVs at the set's size in metres (a code block); two or three looks; `check`; `shot`; `sheet`; all looks of a level have the same `views`, which the skill copies; stop for the yes; copy to `art/looks/approved/`;
+   the finished level; `bake` for VR; `glb --scene`; `ASSETS.md` rows with author and licence. Asset list: kind `material set` (route `scene-look`) and kind `look` (`LK_<Level>_<Mood>`, route `scene-look`). A look may be tried on the grey level once that is `approved`.
+   `level` step 8 points to it, the director gets both kinds in the `3D` and mixed worlds, the connection standard gets the two routes with their checks. In a mixed world pixel characters are not lit by the bake: the skill says to tint them with the sun and shadow colours. game-art 0.7.0.
+
 ### Data Model
 
 No new configuration and no stored state. Each painted image has upstream's report beside it; pixel art has
@@ -202,6 +248,9 @@ look at it in the running screen -> `ASSETS.md`
 | 16 | Pixel characters | extend `draw-2d`; a skill of its own | a skill of its own | many more steps and images than one sprite; `draw-2d` stays short |
 | 17 | Painting them | upstream's paid script; `paint` | `paint` | no service beyond the user's plans |
 | 18 | Upstream's cutter accepts an empty picture | trust it; check its report | check its report | a bad picture must not become an asset |
+| 19 | Light for any engine | a project per engine; baked pictures only; numbers, a picture and two colours to match | numbers, a picture and two colours | the user's choice of any engine; GLB cannot carry shadows or fog, and engine light units differ |
+| 20 | Baked light | light map pictures; one baked atlas per level; corner colours with unlit materials | corner colours | light maps are not in glTF; an atlas blurs repeating textures; corner colours are core glTF and cheap in VR |
+| 21 | Free material sets | none; ambientCG; Poly Haven | Poly Haven | CC0; its [API terms](https://github.com/Poly-Haven/Public-API/blob/master/ToS.md) (read 2027-01-01) allow any use, commercial too, with a program name and a visible credit; and its packed picture already has glTF's order |
 | 7 | Retry on a used-up quota | wait and retry; stop | stop and say so | the reset can be a day away and retries can use the quota |
 
 Cleared variables, matched case-insensitively: names ending in `_API_KEY`, `_API_KEY_ID`, `_API_KEY_SECRET`, `_API_TOKEN` or `_AUTH_TOKEN`, names starting with
@@ -230,6 +279,9 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 | Boundary & Payloads | a route blocked by a wall, or an open one that should be blocked | upstream's exit code and message, naming the route | a level check names the route |
 | Boundary & Payloads | Node.js is missing or older than 18 | exit 1 with the install words, nothing fetched | levels need Node.js 18 |
 | Concurrency/State | `character cut` is stopped half way | FILE is not there, or is the older one unchanged | a bad picture is not cut |
+| Transport/Network | Poly Haven is not reachable, does not know the name, or a file's md5 is wrong | exit 1 with the reason; an older folder is unchanged | a material that cannot be fetched leaves the old one |
+| Boundary & Payloads | a look file with a wrong, missing or unknown field | exit 1 naming the field, nothing rendered | a wrong look is named |
+| Boundary & Payloads | a level with a skinned or animated mesh | `look bake` exits 1 naming it, no file | a moving thing is not baked |
 | Boundary & Payloads | `uv` or `agy` is missing | doctor says what to install; other commands exit 1 with the same words for uv | doctor reports each route |
 | Boundary & Payloads | a prompt with quotes, newlines or a leading dash | passed as one argument, never through a shell; a leading dash as `--prompt=<text>` | prompts pass unchanged |
 
@@ -253,6 +305,9 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
   and leave an existing FILE unchanged; upstream exit 1 and unreadable output; empty rows fail, wobble only prints `LOOK:`; `footY` in the metadata
 - the skills' text: `director` has the world step, the old `ART.md` step, the 2D and VR rules and the headset yes; the Step 8 standard has both routes with their checks and the grey-level rule; `level` stops before models, copies to `approved/`,
   says when the walk check was not done, and writes `ASSETS.md`; `pixel-character` stops after the first direction, has the by-hand route and `blocked`; `CONTRIBUTING.md` has the five checks and three outcomes
+- material: a local server stands in for Poly Haven through an argument of the function (never an option): right files, wrong md5, unknown name, no `arm`, not square, a download address on another host, the user agent; `make` keeps the seam closed, packs occlusion, roughness, metal, refuses a bad tile, and a bright disc on dark has green over 128 on its upper edge and under 128 on its lower (OpenGL); each rule of `check`; an older folder survives
+- look: every rule of `check` and its edges, the two colours against hand-worked numbers; `shot` and `bake` check first and pass exit codes on; the parts of `look.py` that need no Blender (axes, fog formula, names left out), and with `bpy` when it is installed: a cube on a floor gives a darker corner in its shadow, names, textures and colliders kept, two instances of one mesh get different colours, a metal is not black, a glow stays, a skinned mesh refused
+- `scene-look` text: 2D stops, the stop for the yes, the approved copy, what the engine draws, the blob shadow, moving things stay out; the director and the connection standard have both kinds and no such row in a 2D world
 - upstream: sparse fetch holds only the listed paths; its folder is the root; keys are not passed to node
 - every row of the Upstream and Ideas tables has all fields and valid dates; the `run` rows are the script's pins
 - the marketplace maps `render` to `game-art`, and no live doc or skill names `/render:`
@@ -274,6 +329,13 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 - **Scenario:** check and sheet run the pinned scripts — Given files and limits When they run Then check names a failing file and limit, and sheet writes one labelled image
 - **Scenario:** a level check names the route — Given a house on a route When `level check` runs the real tool Then it exits 1 and names the route and the place
 - **Scenario:** a preview can be walked — Given valid map data When `level preview` runs Then `index.html` opens with no network request and W moves the figure
+- **Scenario:** a material that cannot be fetched leaves the old one — Given a folder with a set When `material fetch` fails Then it exits 1 with the reason and the folder is unchanged
+- **Scenario:** a wrong look is named — Given a look file with an unknown field, a bad colour or a height of 0 When `look check`, `shot` or `bake` runs Then it exits 1, names the field and starts no Blender
+- **Scenario:** a moving thing is not baked — Given a GLB with a skinned mesh When `look bake` runs Then it exits 1, names the mesh and writes nothing
+- **Scenario:** baked light shows the shadow — Given a cube on a floor and a low sun When `look bake` runs Then the floor's corner colours are darker behind the cube, every material is unlit, and names, colour pictures and colliders are kept
+- **Scenario:** a material set is complete — Given a Poly Haven texture or a seamless tile When `material fetch` or `make` runs Then the folder has the three pictures and a source file, and `material check` exits 0
+- **Scenario:** a bad material set is named — Given a set with a picture missing, of another size, too large, with a seam or not a normal map When `material check` runs Then it exits 1 and names the picture
+- **Scenario:** looks are compared and chosen — Given a grey level and two looks with the same views When the skill is followed Then the pictures are on one sheet, two test colours are printed per look, and work stops for the user's choice
 - **Scenario:** the preview is in English — Given a map When `level preview` runs Then the page has no Chinese text outside the map's own names
 - **Scenario:** a finished level keeps its plan — Given an approved map and a changed one When `level finished` runs Then it exits 1 and says the layout changed; unchanged data passes
 - **Scenario:** levels need Node.js 18 — Given no Node.js, or 17 When a `level` command that needs it runs Then it exits 1, says what to install and fetches nothing
@@ -336,6 +398,15 @@ In an empty folder, follow the director skill for "a 3D action RPG, later also i
 
 Follow the level skill for "a small harbour with a bridge", without the detailed models. `level check` exits 0; `level preview` gives a page that loads with the network off, where W moves the figure. Put a house on an open route: `level check`
 exits 1 and names the route. Copy the map to `approved`, run `level finished` with the preview's `blockout.glb`: exit 0. Change one floor in the current map: exit 1, the layout changed.
+
+#### A level gets its look
+Take the preview GLB of a small level. Write two looks (noon, dusk) with two views each; `look check` exits 0 and prints two colours each. `look shot` both, `sheet` them: shadows fall away from the sun, dusk is warmer, far things fade into the fog. Change `height` to 0: exit 1 naming `sun.height`, no Blender started.
+
+#### A level baked for VR
+`look bake` the same level with the dusk look: exit 0, triangles before and after printed. `glb --scene --profile vr` exits 0. Open the file in a browser viewer (three.js, no lights, no tone mapping): the shadows are there and the names are the same.
+
+#### A material set is fetched and made
+`material fetch cobblestone_floor_08 --out M1`, then `material check M1 --profile vr`: exit 0, `material.json` names the author and CC0. `material make` a seamless tile: check exits 0. Replace its normal picture with the colour: exit 1 naming it. `material fetch no_such_thing --out M1`: exit 1, M1 unchanged.
 
 #### A pixel character without painting
 
