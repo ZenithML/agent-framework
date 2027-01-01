@@ -1060,13 +1060,11 @@ def walk(args, dry_run):
     return run_tool(argv, dry_run, NO_BLENDER_WALK)
 
 
-def character_script():
-    """character.py beside the other skills of this plugin. A flat install names its folders `game-art-*`."""
+def skill_script(skill, name):
+    """A script of another skill of this plugin. A flat install names its folders `game-art-*`."""
     skills = Path(__file__).resolve().parents[2]
-    for folder in ("pixel-character", "game-art-pixel-character"):
-        if (skills / folder / "scripts/character.py").is_file():
-            return skills / folder / "scripts/character.py"
-    return skills / "pixel-character/scripts/character.py"
+    flat = skills / f"game-art-{skill}" / "scripts" / name
+    return flat if flat.is_file() else skills / skill / "scripts" / name
 
 
 def character(tokens, dry_run):
@@ -1082,7 +1080,7 @@ def character(tokens, dry_run):
     code, root = upstream_folder(NB3, dry_run)
     if code:
         return code
-    script = character_script()
+    script = skill_script("pixel-character", "character.py")
     if not dry_run and not script.is_file():
         say(f"there is no character script at {script}; the plugin is incomplete.")
         return 1
@@ -1090,15 +1088,6 @@ def character(tokens, dry_run):
     argv = ["uv", "run", "--no-project", "--python", CHARACTER_PYTHON, *packages, str(script),
             "--tools", str(root / "tools"), *tokens]
     return run_tool(argv, dry_run, GET_UV)
-
-
-def material_script():
-    """material.py beside the other skills of this plugin. A flat install names its folders `game-art-*`."""
-    skills = Path(__file__).resolve().parents[2]
-    for folder in ("scene-look", "game-art-scene-look"):
-        if (skills / folder / "scripts/material.py").is_file():
-            return skills / folder / "scripts/material.py"
-    return skills / "scene-look/scripts/material.py"
 
 
 def material(tokens, dry_run):
@@ -1111,13 +1100,15 @@ def material(tokens, dry_run):
     if not dry_run and not shutil.which("uv"):
         say(GET_UV)
         return 1
-    script = material_script()
+    script = skill_script("scene-look", "material.py")
     if not dry_run and not script.is_file():
         say(f"there is no material script at {script}; the plugin is incomplete.")
         return 1
     packages = [item for package in CHARACTER_PACKAGES for item in ("--with", package)]
     argv = ["uv", "run", "--no-project", "--python", CHARACTER_PYTHON, *packages, str(script), *tokens]
     return run_tool(argv, dry_run, GET_UV)
+
+
 # --- look -------------------------------------------------------------------------------------
 
 LOOK_VERBS = ("check", "shot", "bake")
@@ -1313,13 +1304,6 @@ def look_parser(verb):
     return parser
 
 
-def look_script():
-    """look.py beside the other skills of this plugin. A flat install names its folders `game-art-*`."""
-    skills = Path(__file__).resolve().parents[2]
-    flat = skills / "game-art-scene-look/scripts/look.py"
-    return flat if flat.is_file() else skills / "scene-look/scripts/look.py"
-
-
 def look_command(tokens, dry_run):
     if tokens[:1] in (["-h"], ["--help"]):
         print(HELP["look"])
@@ -1347,7 +1331,7 @@ def look_command(tokens, dry_run):
             return 1
     options = ([args.out_dir, "--size", args.size] if verb == "shot" else
                ["--out", args.out, "--detail", args.detail])
-    return blend(str(look_script()), [verb, args.look, args.scene, *options], dry_run)
+    return blend(str(skill_script("scene-look", "look.py")), [verb, args.look, args.scene, *options], dry_run)
 
 
 # --- command line -----------------------------------------------------------------------------
