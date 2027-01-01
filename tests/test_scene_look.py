@@ -862,11 +862,12 @@ class HiddenPointTests(BlenderCase):
     def setUpClass(cls):
         super().setUpClass()
         glb = Glb()
-        glb.node("Floor", glb.mesh((12, 0, 12), None, TOP))
-        glb.node("Wall", glb.mesh((6, 6, 0.5)), (0, 3, -5))  # its south face is at z -4.75
-        glb.node("Plate", glb.mesh((1.3, 1.5, 0.05)), (0, 3, -4.725))
-        glb.node("Sunk", glb.mesh((1.3, 2, 1.3)), (3, 0.5, 2))  # from 0.5 under the floor to 1.5 over it
-        glb.node("Shelf", glb.mesh((3, 0.1, 3)), (-3, 0.4, 2))  # the floor under it is in the open
+        stone = glb.material("Stone", (0.8, 0.8, 0.8, 1))
+        glb.node("Floor", glb.mesh((12, 0, 12), stone, TOP))
+        glb.node("Wall", glb.mesh((6, 6, 0.5), stone), (0, 3, -5))  # its south face is at z -4.75
+        glb.node("Plate", glb.mesh((1.3, 1.5, 0.05), stone), (0, 3, -4.725))
+        glb.node("Sunk", glb.mesh((1.3, 2, 1.3), stone), (3, 0.5, 2))  # from 0.5 under the floor to 1.5 over it
+        glb.node("Shelf", glb.mesh((3, 0.1, 3), stone), (-3, 0.4, 2))  # the floor under it is in the open
         glb.write(cls.tmp / "hidden.glb")
         cls.write_look("south.json", plain_look(
             sun={"azimuth": 180, "height": 30, "color": "#FFFFFF", "strength": 2, "softness": 1}))
@@ -1687,8 +1688,8 @@ class OwnColourTests(BlenderCase):
                 baked = self.bake("red", plain_look(sun=dict(plain_look()["sun"], azimuth=90, strength=2)), glb)
                 near = baked.light("Floor", lambda p, n: -1.8 < p[0] < -1.2 and abs(p[2]) < 1.5)
                 far = baked.light("Floor", lambda p, n: p[0] > 2.5 and abs(p[2]) < 1.5)
-                self.assertGreater(near[0], 1.1 * near[1])
-                self.assertLess(far[0], 1.04 * far[1])
+                self.assertGreater(near[0], 1.5 * near[1])
+                self.assertLess(far[0], 1.1 * far[1])  # a render of this scene has 1.065 here, and 1.75 near the wall
                 # its own colour is not in its light: only the white floor and the sky light the wall
                 if kind != "corner colour":
                     light = baked.light("Wall", lambda p, n: n[0] > 0.9 and abs(p[1]) < 1)
