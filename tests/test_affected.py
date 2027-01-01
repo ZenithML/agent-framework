@@ -346,8 +346,8 @@ class PlanTests(RepoCase):
         p = self.plan(files, ".venv/bin/python -m unittest discover -s tests -t .", tests=tests)
         self.assertEqual(p["runs"], [  # one per file, in path order
             ".venv/bin/python -m unittest discover -s tests/deep -p test_c.py -t .",
-            ".venv/bin/python -m unittest discover -s tests -p test_a.py -t .",
             ".venv/bin/python -m unittest discover -s tests -p test_b.py -t .",
+            ".venv/bin/python -m unittest discover -s tests -p test_a.py -t .",
         ])
 
     def test_node_test_keeps_everything_up_to_its_flag(self):
