@@ -18,9 +18,8 @@ For a GLB with no picture, run `game_art.py look shot` or use the renders of its
 ## Step 2: Read the style and the terms
 
 Read `ART.md` first. What it asks for is the style: it is never a fault, even if it is flat,
-hard-edged or near black. Then read `${CLAUDE_PLUGIN_ROOT}/standards/art-terms.md`: eight tables
-of terms, each with the change that fixes it here. You may use other terms. Check the documentation
-for a setting it is not sure of, and do not guess.
+hard-edged or near black. Then read `${CLAUDE_PLUGIN_ROOT}/standards/art-terms.md`, the terms and the change for each. You may use other terms. Check the documentation
+for a setting you are not sure of, and do not guess.
 
 ## Step 3: Squint
 
@@ -29,12 +28,11 @@ S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
 python3 "$S" squint art/concept/harbour-dusk.png --out art/review/harbour-dusk-squint.png
 ```
 
-The output has three panels: the picture, its lightness in greys, and three tones of a small copy.
-It prints numbers only: the share below 5 and above 97 (lightness), the 5th and 95th percentile,
-and the share that is dark (below 35), middle (35 to 65) and light (above 65).
-If it exits 1 (missing, broken or fully transparent picture), stop and show the reason.
+Three panels: the picture, its lightness in greys, and three tones of a small copy. Numbers only: the share
+below 5 and above 97 (lightness), the 5th and 95th percentile, and the share dark (below 35), middle (35 to 65), light (above 65).
 
-Without `uv`: go on by eye, and say in the answer that the brightness was not measured.
+Read the message. Without `uv` (a missing `uv`): go on by eye, and say in the answer that the brightness was not measured.
+A missing, broken or fully transparent picture: stop and show the reason.
 
 ## Step 4: Look and write
 
@@ -47,8 +45,9 @@ and where in the picture. Not shown is for what a still cannot show, such as ani
 - A fine picture gets no change. Say that the picture is fine, and name nothing.
 - In a game with a VR version, blur, depth of field, camera shake and self-moving cameras are never proposed for VR.
   Use the VR column of the table.
-- Name at most three changes, the most useful first, weighed against the work they cost.
+- Name at most three changes, the most useful first: ordered by how much they help against the work they cost.
   Each one has: what is seen and where, the term, the setting, file or command that exists, and who does it.
+- Write one line for each area that fails. All passes in one line.
 
 ## Step 5: The answer
 
@@ -56,15 +55,15 @@ Example for a grey harbour picture, with the words "it looks flat" and an `ART.m
 
 | Area | Seen where | Term | Change | Who |
 |---|---|---|---|---|
-| Light | the house fronts have no shade side | Fill light | `sky.strength` from 0.2 to 0.6 in the look | look |
-| Light | all grey, no warm colour | Warm against cool | `sun.color` to `#FFB873` in the look | look |
-| Surfaces | the roof is one flat colour | Roughness variation | a second set on the roof: `material put` | surface |
+| Light | the house fronts have no lit side and no shade side | Key light (the main light from one side) | raise `sun.strength`, lower `sky.strength`, turn `sun.azimuth` in the look | look |
+| Surfaces | the roof is one flat colour, like paper | Surface detail (a real texture on the surface) | `material make` from a painted tile, then `material put` on the roof | surface |
+| Light | all grey, no warm colour | Warm against cool (warm light, cool shade) | `sun.color` to `#FFB873` in the look | look |
 
-Pass: composition (the bridge is clear). Not shown: animation, camera. No file is changed.
+Fail: light, surfaces. Pass: composition, camera. Not shown: animation. No file is changed.
 
 ## Step 6: Stop for the pick
 
-Stop for the user's pick and end the work. Change no file. The user picks one, two or three changes.
+Stop for the user's pick. Change no file. The user picks one, two or three changes.
 Each change is then made by the skill of its row: `scene-look` for a look or a surface, `model-3d` for a
 model, `level` for a layout, `draw-2d` or `pixel-character` for a picture, and the game project for the engine.
 An approved asset, look or layout changes only through its own skill's yes.
@@ -73,13 +72,18 @@ An approved asset, look or layout changes only through its own skill's yes.
 
 Used by another skill before its stop, on its own unapproved work. Run this review once, then:
 
+- Step 6 does not apply here: the calling skill stops, not this review.
+- A change outside that skill's own work is only named, never made.
+- There is one round only.
+
+
 - Make each change named, with that skill's own tools, within the image limit. Never a further `paint` or `edit`
   beyond the image limit: such a change is left open and said so.
-- Render from the same camera. Its checks run again: that skill's own checks, then the squint again.
+- Render from the same camera. Its checks run again, and the squint too.
 - A worse version is dropped, and the better one is kept; bring its `ASSETS.md` row up to date.
 
 ## When to stop
 
 - After the answer, for the user's pick.
-- When squint exits 1: show the reason, and review by eye.
+- A missing, broken or fully transparent picture (squint exits 1): stop and show the reason. A missing `uv` is not a stop: go on by eye and say so.
 - When the picture is fine: say so, and stop.

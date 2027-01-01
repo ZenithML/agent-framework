@@ -123,9 +123,9 @@ commit shown and is credited for ideas only. Dates are `YYYY-MM-DD`: the commit'
 | [nb3-pixel-craft](https://github.com/cayden970207/nb3-pixel-craft) | cayden970207 | MIT (code); CC0 (pictures) | `4735224b41d8a8e888bca3c7c32e063b5e872add` | 2026-12-29 | 2026-12-30 | run | the cutter and sheet tools (`character`), with its pose cards and mannequins |
 | [agent-sprite-forge](https://github.com/0x0funky/agent-sprite-forge) | 0x0funky | MIT | `d8a39eb98e0ce78d101f70b383ac660b5221348b` | 2026-12-27 | 2026-12-27 | idea | 2D game art made with agent skills from a fixed hero look |
 | [ply2d](https://github.com/danielwh2/ply2d) (formerly sprite-stacking) | Daniel White | MIT | `ff25a42226608bbe260a7e44b9a68554c56145b4` | 2026-12-26 | 2026-12-27 | idea | sprites made from a 3D model |
-| [agent-prompts](https://github.com/melodic-software/agent-prompts) | Melodic Software | MIT | `8dadc2efed08520e2ac2015c48f717ed3e9dd99a` | 2027-01-01 | 2027-01-01 | idea | the order of a review: rank the faults by how much they hurt the picture, and keep a change only when the new picture is better |
+| [agent-prompts](https://github.com/melodic-software/agent-prompts) | Melodic Software | MIT | `8dadc2efed08520e2ac2015c48f717ed3e9dd99a` | 2027-01-01 | 2027-01-01 | idea | its lists of art, camera and level terms, used to check which areas and terms our table should cover |
 | [game-polish-skill](https://github.com/adewale/game-polish-skill) | Ade Oshineye | MIT | `7665f4e356791e21c1c9373c227ff9691d5c86b9` | 2026-12-28 | 2027-01-01 | idea | from a symptom someone reports to a term: judgement comes first, and the vocabulary second |
-| [vibedgames](https://github.com/kyh/vibedgames) | Kaiyu Hsu | MIT | `75f669c3d2849fe228c6866a620bdcd7ec1ecb43` | 2027-01-01 | 2027-01-01 | idea | statements that pass or fail when a picture is looked at, such as one tone curve per level |
+| [vibedgames](https://github.com/kyh/vibedgames) | Kaiyu Hsu | MIT | `75f669c3d2849fe228c6866a620bdcd7ec1ecb43` | 2027-01-01 | 2027-01-01 | idea | statements that pass or fail when a picture is looked at |
 
 ### Ideas
 
