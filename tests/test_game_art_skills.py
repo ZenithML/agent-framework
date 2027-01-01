@@ -5,6 +5,7 @@ These read the skill files: they check the behaviour the design names, not the e
 needs Node.js, Blender, uv, agy or the network. The scripts behind the commands are tested in
 tests/test_game_art.py and tests/test_pixel_character.py.
 """
+import importlib.util
 import json
 import re
 import subprocess
@@ -874,6 +875,7 @@ class ArtTermsTests(unittest.TestCase):
         self.text = read(ART_TERMS)
         self.tables = term_tables(self.text)
         self.rows = [row for name in TERM_AREAS for row in self.tables.get(name, [])]
+        self.by_term = {row[1]: row for row in self.rows}
 
     def test_eight_tables_one_per_area_and_none_is_empty(self):
         self.assertEqual([name for name in self.tables if name != SOURCES], list(TERM_AREAS))
@@ -892,13 +894,19 @@ class ArtTermsTests(unittest.TestCase):
                 self.assertEqual(len(row), 5)
                 self.assertTrue(all(row))
                 self.assertIn(row[3], WHO)
-                self.assertRegex(row[4], r"\A(same|avoid|instead: \S.*)\Z")
+                self.assertRegex(row[4], r"\A(same|same, through look bake|avoid|instead: \S.*)\Z")
 
-    def test_blur_depth_of_field_shake_and_self_moving_cameras_are_avoid_in_vr(self):
-        by_term = {row[1].lower(): row for row in self.rows}
-        for term in ("depth of field", "motion blur", "camera shake", "tracking shot"):
+    def test_the_rows_that_change_the_light_are_same_through_look_bake(self):
+        self.assertIn("same, through look bake", flat(self.text))
+        self.assertIn("keeps only colour", flat(self.text))
+        for term in LOOK_TERMS:
             with self.subTest(term=term):
-                self.assertEqual(by_term[term][4], "avoid")
+                self.assertEqual(self.by_term[term][4], "same, through look bake")
+
+    def test_blur_depth_of_field_shake_follow_and_tracking_cameras_are_avoid_in_vr(self):
+        for term in ("Depth of field", "Motion blur", "Camera shake", "Follow camera", "Tracking shot"):
+            with self.subTest(term=term):
+                self.assertEqual(self.by_term[term][4], "avoid")
 
     def test_the_terms_name_only_commands_and_skills_that_exist(self):
         for name in set(re.findall(r"/game-art:([\w-]+)", self.text)):
@@ -910,17 +918,6 @@ class ArtTermsTests(unittest.TestCase):
         for verb in set(re.findall(r"game_art\.py (\w+)", self.text)):
             with self.subTest(verb=verb):
                 self.assertIn(verb, verbs)
-        for verb, subs in {"look": {"check", "shot", "bake"}, "material": {"fetch", "make", "check", "put"}}.items():
-            with self.subTest(verb=verb):
-                self.assertTrue(set(re.findall(rf"(?:game_art\.py|\$S\") {verb} (\w+)", self.text)) <= subs)
-
-    def test_the_sources_are_cited_with_the_date_they_were_read(self):
-        section = self.text.split(f"## {SOURCES}", 1)[1]
-        for url in SOURCE_URLS:
-            with self.subTest(url=url):
-                line = next(line for line in section.splitlines() if url in line)
-                self.assertIn("2027-01-01", line)
-        self.assertIn("2019-11-19", section)
 
     def test_the_table_rule_is_stated_and_no_sounds_like_names_its_own_term(self):
         self.assertIn("is a complaint or a wish of a person who looks at the picture", flat(self.text))
@@ -930,60 +927,93 @@ class ArtTermsTests(unittest.TestCase):
                 self.assertNotIn(row[1].lower(), row[0].lower())
 
     def test_the_rows_the_review_needs_say_what_a_person_sees_and_what_to_change(self):
-        by_term = {row[1]: row for row in self.rows}
         expected = {
+            "Silhouette": ["make the big shapes differ", "## silhouettes", "blockout"],
             "Primary, secondary and tertiary forms": ["a mush of small bits, nothing big to read"],
+            "Wear and edge wear": ["worn edges", "own texture", "## materials"],
             "Surface detail": ["one flat colour, like paper", "material fetch", "material put"],
+            "Roughness variation": ["some objects"],
+            "Repetition": ["some objects"],
             "Focal point": ["the eye goes to the strongest contrast", "lamps[]", "only frames it"],
-            "Value contrast": ["## Palette", "second and third panel"],
-            "Wetness": ["should look wet after the rain"],
-            "Clear coat": ["lacquer or car paint"],
-            "Decal": ["walls and ground are too clean", "cracks", "puddles"],
-            "Emissive": ["the lamp does not look lit", "look bake"],
-            "Key light": ["light from everywhere", "sun.strength", "sky.strength", "sun.azimuth"],
-            "Rim light": ["a hero that moves"],
-            "Contact shadow": ["ambient occlusion"],
+            "Value contrast": ["## palette", "second and third panel"],
+            "Framing": ["## camera", "views[]"],
+            "Landmark": ["tower", "world.json"],
+            "Depth layers": ["near, middle and far", "views[]"],
+            "Low or high angle": ["down on everything like a bird", "big and strong", "overview", "views[]"],
+            "Field of view": ["## camera", "views[]"],
+            "Three-quarter view": ["game camera", "## camera", "draw-2d"],
+            "Rim light": ["lamps[]", "name"],
+            "Key light": ["light from everywhere", "sun.strength", "sky.strength", "sun.azimuth",
+                          "scene-look step 4", "sine", "3.2", "height of 15"],
+            "Unlit": ["flat colours without any shade", "unlit materials"],
             "Bounced light": ["the shade is dead grey", "look bake", "sky.color"],
             "Fog depth": ["near the horizon", "sky.color", "fog.start", "fog.density"],
-            "Depth layers": ["near, middle and far", "views[].eye"],
-            "Crushed blacks, blown whites": ["sky.strength", "sun.strength"],
-            "Flipbook": ["the fire or smoke should move"],
-            "Trail": ["cannot follow the sword"],
+            "Crushed blacks, blown whites": ["black blobs", "white roof glares", "sky.strength", "sun.strength"],
+            "Emissive": ["does not look lit", "emission colour and strength", "look bake"],
+            "Subsurface (skin, leaves)": ["hard and dead", "cardboard"],
+            "Clear coat": ["lacquer or car paint"],
+            "Wetness": ["after the rain"],
+            "Decal": ["too clean", "cracks", "puddles"],
             "Particles": ["flies off when it breaks"],
+            "Trail": ["cannot follow the sword"],
+            "Flipbook": ["the fire or smoke should move", "frame", "draw-2d", "slice-sheet", "engine plays them"],
+            "Hit flash": ["turns white or bright", "a few frames"],
             "Timing": ["the blast has no punch", "build-up", "fade"],
+            "Ambient life": ["small moving things added by the engine"],
             "Glow (bloom)": ["does not feel hot", "threshold"],
             "Reflections": ["the wet floor mirrors nothing", "reflection probes"],
             "Sun beams": ["rays of light", "cone"],
             "Depth of field": ["like a film"],
             "Camera shake": ["the hit has no force", "switch"],
             "Follow camera": ["lags", "a little ahead"],
-            "Low or high angle": ["big and strong", "overview"],
-            "Selective outline": ["darker tone", "## Style", "harsh"],
+            "Tracking shot": ["show me the street as we walk past"],
+            "Weight": ["a slower start", "dip on landing"],
+            "Arcs": ["several frames"],
+            "Foot sliding": ["several frames"],
+            "Selective outline": ["darker tone", "## style", "harsh"],
             "Dithering": ["screen door", "rough material", "middle colour"],
+            "Pillow shading": ["like a pillow", "palette keys"],
+            "Mixed pixel sizes": ["finer than the rest", "check --expect-size 16x16"],
             "Banding": ["do not line up", "16"],
             "Hue shift": ["blue or violet", "yellow", "PALETTE"],
+            "Icon readability": ["one large shape", "fewer details", "squint"],
         }
         for term, phrases in expected.items():
             with self.subTest(term=term):
-                self.assertIn(term, by_term)
-                text = " ".join(by_term[term][:3]).lower()
+                self.assertIn(term, self.by_term)
+                text = " ".join(self.by_term[term][:3]).lower()
                 for phrase in phrases:
                     self.assertIn(phrase.lower(), text)
 
     def test_the_rows_that_differ_in_vr_say_so(self):
-        by_term = {row[1]: row for row in self.rows}
-        self.assertEqual(by_term["Surface detail"][4], "same")
-        self.assertEqual(by_term["Reflections"][4], "instead: reflection probes")
-        self.assertTrue(by_term["Sun beams"][4].startswith("instead: one or two see-through cone meshes"))
-        self.assertTrue(by_term["Follow camera"][4].startswith("instead: "))
-        self.assertEqual(by_term["Glow (bloom)"][4], "instead: a sprite glow (Meta: no real bloom on a standalone headset)")
-        self.assertTrue(by_term["Bounced light"][4].startswith("instead: "))
-        for term in ("Fade-out", "Screen-space reflections"):
-            self.assertNotIn(term, by_term)
+        expected_vr = {
+            "Surface detail": "instead: paint the detail into the colour tile, real geometry for large bumps; "
+                              "a baked level keeps only colour",
+            "Roughness variation": "instead: light and dark patches in the colour tile",
+            "Metal or not": "instead: on a baked level, paint it into the colour tile",
+            "Wetness": "instead: only the darker colour survives the bake",
+            "Clear coat": "instead: a painted highlight in the colour tile",
+            "Reflections": "instead: a painted or mesh fake on a baked level; reflection probes only for things "
+                           "that stay lit",
+            "Follow camera": "avoid",
+            "Glow (bloom)": "instead: a sprite glow (Meta: no real bloom on a standalone headset)",
+            "Wear and edge wear": "instead: real geometry for a chip near the eye",
+        }
+        for term, vr in expected_vr.items():
+            with self.subTest(term=term):
+                self.assertEqual(self.by_term[term][4], vr)
+        self.assertTrue(self.by_term["Sun beams"][4].startswith("instead: one or two see-through cone meshes"))
+
+    def test_the_owners_of_the_changed_rows_are_right(self):
+        who = {"Emissive": "model", "Wear and edge wear": "model", "Field of view": "engine",
+               "Three-quarter view": "engine", "Ambient life": "engine", "Low or high angle": "engine",
+               "Framing": "engine", "Flipbook": "picture", "Arcs": "animation", "Foot sliding": "animation"}
+        for term, owner in who.items():
+            with self.subTest(term=term):
+                self.assertEqual(self.by_term[term][3], owner)
 
     def test_the_cluster_row_does_not_mention_the_colour_count(self):
-        by_term = {row[1]: row for row in self.rows}
-        self.assertNotIn("max-colors", by_term["Cluster"][2])
+        self.assertNotIn("max-colors", self.by_term["Cluster"][2])
 
     def test_the_terms_say_what_the_tools_act_on_not_only_what_an_engine_does(self):
         self.assertIn("`sun.softness`", self.text)
@@ -991,9 +1021,17 @@ class ArtTermsTests(unittest.TestCase):
         self.assertIn("`material make --roughness`", self.text)
         self.assertIn("`views[].fov`", self.text)
 
+    def test_the_sources_are_cited_with_the_date_they_were_read(self):
+        section = self.text.split(f"## {SOURCES}", 1)[1]
+        for url in SOURCE_URLS:
+            with self.subTest(url=url):
+                line = next(line for line in section.splitlines() if url in line)
+                self.assertIn("2027-01-01", line)
+        self.assertIn("2019-11-19", section)
+
 
 class ArtReviewSkillTests(unittest.TestCase):
-    """Story 21: the review reads the style and the terms, runs squint, names at most three changes and waits."""
+    """Story 21: the review reads the style and the terms, squints, answers in a table and waits for the pick."""
 
     def setUp(self):
         self.text = skill("art-review")
@@ -1014,34 +1052,61 @@ class ArtReviewSkillTests(unittest.TestCase):
     def test_it_fits_under_ninety_lines(self):
         self.assertLess(len(self.text.splitlines()), 90)
 
+    def test_it_has_no_stray_blank_lines(self):
+        self.assertNotIn("\n\n\n", self.text)
+
     def test_it_reads_the_style_and_the_terms_before_it_judges_the_picture(self):
         order = ["`art.md`", "art-terms.md", '"$s" squint', "open the picture", "stop for the user's pick"]
         positions = [self.body.index(phrase.lower()) for phrase in order]
         self.assertEqual(positions, sorted(positions))
-        self.assert_says(self.body, "`art.md`", "is never a fault", "no file is changed")
+
+    def test_the_style_comes_from_art_md_and_design_md_or_the_users_words(self):
+        self.assert_says(self.body, "`design.md` for ui and icons", "without either",
+                         "take the style from the user's words", "say so", "do not write the file",
+                         "never goes against", "is never a fault")
+
+    def test_step_one_asks_without_a_path_and_names_the_look_shot_command(self):
+        step = flat(step_text(self.text, 1))
+        self.assert_says(step, "without a path and without an asset list, ask for the picture",
+                         "`game_art.py look shot look.json file.glb out_dir`", "its own skill")
 
     def test_squint_runs_with_the_command_of_the_design(self):
         self.assertIn(SCRIPT_LINE, self.commands)
         self.assertRegex(self.commands, r'"\$S" squint art/\S+\.png --out art/review/\S+\.png')
 
-    def test_without_uv_it_goes_on_by_eye_and_says_so(self):
-        self.assert_says(self.body, "without `uv`", "by eye", "the brightness was not measured")
+    def test_squint_messages_go_on_by_eye_or_stop_for_a_bad_picture(self):
+        step = flat(step_text(self.text, 3))
+        self.assert_says(step, "uv is not installed", "go on by eye", "the brightness was not measured",
+                         "stop and show it")
+        stop = flat(self.body.split("## when to stop", 1)[1])
+        self.assert_says(stop, "stop and show it", "go on by eye")
 
-    def test_at_most_three_changes_in_one_table_each_with_what_and_who(self):
-        self.assert_says(self.body, "at most three changes", "the most useful first", "what is seen and where")
+    def test_each_area_is_pass_fail_or_not_shown_or_not_applicable(self):
+        self.assertIn("pass, fail, or not shown / not applicable", self.body)
+
+    def test_the_answer_is_a_table_of_at_most_three_changes_then_lines(self):
+        self.assert_says(self.body, "at most three changes", "best help for the work first",
+                         "one line per failing area not in the table", "one line for the passes",
+                         "one line for the rest")
         rows = table_rows(self.text, ROUTE_TABLE)
         self.assertTrue(1 <= len(rows) <= 3, rows)
         for row in rows:
             self.assertIn(row[4], WHO)
             self.assertTrue(all(row))
 
-    def test_a_fine_picture_gets_no_change_and_the_squint_numbers_are_not_faults(self):
-        self.assert_says(self.body, "a fine picture gets no change", "not faults by themselves",
-                         "a white icon, a night scene or fog is right at an edge")
+    def test_the_example_covers_all_eight_areas_with_exact_values(self):
+        example = self.text.split("Example for", 1)[1].split("## Step 6", 1)[0]
+        for area in TERM_AREAS:
+            with self.subTest(area=area):
+                self.assertIn(area, example)
+        self.assertIn("`sun.strength` 0.5 to 3.2", example)
+        self.assertIn("starting points", flat(example))
 
-    def test_the_review_never_goes_against_the_style_and_drops_a_worse_version(self):
-        self.assert_says(self.body, "the image limit", "never a further `paint` or `edit`", "its checks run again",
-                         "a worse version is dropped")
+    def test_a_fine_picture_gets_no_table_and_nothing_to_pick(self):
+        self.assert_says(self.body, "a fine picture", "say so", "give no table", "pick nothing")
+
+    def test_the_squint_numbers_are_not_faults_by_themselves(self):
+        self.assert_says(self.body, "not faults by themselves", "a white icon, a night scene or fog is right at an edge")
 
     def test_in_vr_blur_depth_of_field_shake_and_self_moving_cameras_are_never_proposed(self):
         self.assert_says(self.body, "never proposed for vr")
@@ -1049,34 +1114,16 @@ class ArtReviewSkillTests(unittest.TestCase):
     def test_a_word_outside_the_table_is_checked_in_the_documentation(self):
         self.assert_says(self.body, "may use other terms", "check the documentation for a setting you are not sure of")
 
-    def test_the_answer_lists_each_failing_area_and_puts_the_passes_in_one_line(self):
-        self.assert_says(self.body, "one line for each area that fails", "all passes in one line",
-                         "ordered by how much they help against the work they cost")
+    def test_it_stops_for_the_pick_and_changes_no_file_in_step_six(self):
+        six = flat(step_text(self.text, 6))
+        self.assert_says(six, "stop for the user's pick", "no file is changed")
 
-    def test_the_example_is_a_key_light_case_and_a_surface_detail_case(self):
-        rows = {row[2].split(" (")[0]: row for row in table_rows(self.text, ROUTE_TABLE)}
-        self.assertIn("Key light", rows)
-        self.assertIn("sun.strength", rows["Key light"][3])
-        self.assertIn("sky.strength", rows["Key light"][3])
-        self.assertIn("sun.azimuth", rows["Key light"][3])
-        self.assertEqual(rows["Key light"][4], "look")
-        self.assertEqual(rows["Surface detail"][4], "surface")
-        self.assertIn("material put", rows["Surface detail"][3])
-
-    def test_squint_exit_one_means_by_eye_for_uv_and_a_stop_for_a_bad_picture_in_both_places(self):
-        step = flat(step_text(self.text, 3))
-        self.assert_says(step, "missing `uv`", "go on by eye", "stop and show the reason")
-        stop = flat(self.body.split("## when to stop", 1)[1])
-        self.assert_says(stop, "show the reason", "by eye")
-        self.assertNotIn("review by eye and say so", stop)
-
-    def test_step_seven_says_what_a_caller_can_and_cannot_do(self):
+    def test_step_seven_limits_the_round_to_the_callers_own_work(self):
         seven = flat(step_text(self.text, 7))
-        self.assert_says(seven, "step 6 does not apply here", "only named", "one round")
-
-    def test_it_stops_for_the_pick_and_can_be_used_by_another_skill(self):
-        self.assert_says(self.body, "stop for the user's pick", "used by another skill")
-        self.assertLess(self.body.index("stop for the user's pick"), len(self.body))
+        self.assert_says(seven, "used by another skill", "step 6 does not apply here",
+                         "each change inside that skill's own work", "only named", "once per asset",
+                         "no further painted image", "run the checks again", "drop a worse version",
+                         "never a further `paint` or `edit`")
 
 
 class ArtReviewEvalTests(unittest.TestCase):
@@ -1099,21 +1146,36 @@ class ArtReviewEvalTests(unittest.TestCase):
 class ReviewLineTests(unittest.TestCase):
     """Architecture 12: one review line in each named step, and the director's batch once."""
 
+    def review(self, name, number):
+        return flat(paragraph_with(step_text(skill(name), number), "**Review.**"))
+
     def test_the_four_skills_have_one_review_line_in_the_named_step(self):
         for name, number in (("model-3d", 5), ("scene-look", 4), ("draw-2d", 5), ("pixel-character", 6)):
             with self.subTest(skill=name):
-                step = flat(step_text(skill(name), number))
-                self.assertIn("`/game-art:art-review`", step)
-                self.assertIn("not for concept images or compare sheets", step)
-                self.assertIn("its checks run again", step)
+                line = self.review(name, number)
+                self.assert_review(line, "run `/game-art:art-review` once on", "not for concept images or compare sheets",
+                                   "only name the others", "run the checks again", "drop a worse version")
                 self.assertEqual(skill(name).count("/game-art:art-review"), 1)
 
-    def test_the_model_line_does_not_mention_a_look_and_draw_2d_uses_the_sheet_without_a_screen(self):
-        model = flat(paragraph_with(step_text(skill("model-3d"), 5), "**Review.**"))
-        self.assertNotIn("look", model)
-        draw = flat(paragraph_with(step_text(skill("draw-2d"), 5), "**Review.**"))
-        for phrase in ("without a real screen yet", "contact sheet of step 4"):
-            self.assertIn(phrase, draw)
+    def assert_review(self, line, *phrases):
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, line)
+
+    def test_the_model_line_does_not_mention_a_look(self):
+        self.assertNotIn("look", self.review("model-3d", 5))
+
+    def test_scene_look_changes_are_a_new_look_file_or_set_with_new_pictures(self):
+        self.assertIn("a change is a new look file or set, with new pictures", self.review("scene-look", 4))
+
+    def test_draw_2d_and_pixel_character_make_no_further_painted_image(self):
+        self.assertIn("no further painted image", self.review("draw-2d", 5))
+        self.assertIn("no further painted image", self.review("pixel-character", 6))
+
+    def test_draw_2d_without_a_real_screen_uses_the_contact_sheet_of_step_4(self):
+        line = self.review("draw-2d", 5)
+        self.assertIn("without a real screen yet", line)
+        self.assertIn("contact sheet of step 4", line)
 
     def test_a_grey_level_is_not_reviewed_for_surfaces_or_light(self):
         self.assertIn("a grey level is not reviewed for surfaces or light", flat(step_text(skill("scene-look"), 4)))
@@ -1126,6 +1188,65 @@ class ReviewLineTests(unittest.TestCase):
     def test_the_stage_rules_list_the_review_skill(self):
         line, = [line for line in skill("game-art-init").splitlines() if "`scene-look`) and `game_art.py` instead" in line]
         self.assertIn("`art-review`", line)
+
+
+class CommandsAgreeTests(unittest.TestCase):
+    """The commands, options and look fields named in the review and the terms agree with the scripts."""
+
+    def setUp(self):
+        self.texts = {"art-review": skill("art-review"), "art-terms": read(ART_TERMS)}
+        self.source = "\n".join(read(path) for path in sorted((ROOT / "plugins/game-art").rglob("*.py")))
+        spec = importlib.util.spec_from_file_location("game_art_under_test", REVIEW_SCRIPT)
+        self.game_art = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.game_art)
+        material = re.search(r"def material\(tokens, dry_run\):.*?not in \(([^)]*)\)", self.source, re.S)
+        self.material_verbs = set(re.findall(r'"(\w+)"', material.group(1)))
+
+    def test_bare_verbs_and_their_subverbs_are_the_scripts(self):
+        for name, text in self.texts.items():
+            for item in re.findall(r"`([^`\n]+)`", text):
+                words = item.replace("game_art.py ", "").split()
+                if not words or words[0] not in GAME_VERBS:
+                    continue
+                with self.subTest(file=name, item=item):
+                    self.assertIn(words[0], self.game_art.COMMANDS)
+                    if len(words) > 1 and re.fullmatch(r"[a-z][a-z-]*", words[1]):
+                        if words[0] == "material":
+                            self.assertIn(words[1], self.material_verbs)
+                        elif words[0] == "look":
+                            self.assertIn(words[1], self.game_art.LOOK_HELP)
+                        else:
+                            self.assertIn(f'"{words[1]}"', self.source)
+
+    def test_bash_blocks_run_known_verbs(self):
+        for line in bash_blocks(self.texts["art-review"]):
+            for verb in re.findall(r'"\$S" (\w+)', line):
+                with self.subTest(verb=verb):
+                    self.assertIn(verb, self.game_art.COMMANDS)
+
+    def test_options_named_in_the_review_and_the_terms_exist_in_the_scripts(self):
+        for name, text in self.texts.items():
+            for option in set(re.findall(r"(?<![\w-])(--[a-z][a-z-]*)", text)):
+                with self.subTest(file=name, option=option):
+                    self.assertIn(option, self.source)
+
+    def test_look_fields_named_in_backticks_are_fields_of_the_look(self):
+        ranges = self.game_art.LOOK_RANGES
+        allowed = {"sun": set(ranges["sun"]) | {"color"}, "sky": set(ranges["sky"]) | {"color"},
+                   "fog": set(ranges["fog"]) | {"color"}, "lamps": set(ranges["lamps"]) | {"name", "at", "color"},
+                   "views": set(ranges["views"]) | {"name", "eye", "look_at"},
+                   "camera": {"pitch", "distance", "fov", "lift", "ahead"}}
+        for name, text in self.texts.items():
+            for part, field in re.findall(r"`(sun|sky|fog|lamps|views|camera)(?:\[\])?\.(\w+)`", text):
+                with self.subTest(file=name, field=f"{part}.{field}"):
+                    self.assertIn(field, allowed[part])
+
+
+GAME_VERBS = {"material", "look", "level", "character", "edit", "glb", "check", "sheet", "squint", "doctor",
+              "pixel", "paint", "blend", "upstream"}
+LOOK_TERMS = ("Key light", "Fill light", "Rim light", "Warm against cool", "Focal point", "Value contrast",
+              "Crushed blacks, blown whites")
+
 
 
 class ArtReviewDocsTests(unittest.TestCase):
