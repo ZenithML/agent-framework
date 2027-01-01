@@ -131,7 +131,7 @@ not have to take the run's word for it.
 | 4b Explore | Use the running app like a person would, beyond the planned scenarios | `qa-engineer`; a `critic` checks each fix it makes | Bug fixes, each with a regression test, and a friction report |
 | Proof gate | Every QA scenario has evidence, and every fixed bug has a before and after | `proof.py check` | `.review/proof/`: screenshots, recordings, command output |
 | 4c Diff review | A first read of the whole diff, as a reviewer would | `/sdd-review-diff` and `gate-review.py` | `.review/findings.json`; a high finding must come with a reproduction |
-| Ledger refresh | Re-run the gates at the final commit, so nothing recorded is stale | `ledger.py check` | `.review/ledger.json` |
+| Ledger refresh | Run the tests the change affects, once, and re-run the gates at the final commit | `evidence.py tests`, `ledger.py check` | `.review/ledger.json` |
 | 5 Publish | Open the pull request and get CI green | Your session, then CI | The PR, with Verification, Proof and Cost sections |
 
 Exploratory QA runs at `thorough` effort, and at `standard` only when a UI or a command a person

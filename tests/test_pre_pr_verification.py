@@ -35,7 +35,7 @@ class CreatePrTests(unittest.TestCase):
         self.text = collapsed(self.raw)
 
     def test_usage_line_has_no_verify_and_no_wait(self):
-        self.assertIn("/sdd:create-pr [title] [--no-verify <reason>] [--no-wait]", self.text)
+        self.assertIn("/sdd:create-pr [title] [--tests affected|full] [--no-verify <reason>] [--no-wait]", self.text)
 
     def test_steps_are_in_order_and_renumbered(self):
         heads = ["## Step 1: Verify state", "## Step 2: Verify before push", "## Step 3: Push",
@@ -82,8 +82,12 @@ class CreatePrTests(unittest.TestCase):
         t = collapsed(section(self.raw, "## Step 2: Verify before push"))
         for needle in [
             "Reuse `.review/evidence/pre-pr.json` only when its `git.sha` is HEAD and `git.dirty` is false",
-            "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label pre-pr --only typecheck,test,build,verify --touched origin/<base-branch>",
+            "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py snapshot --label pre-pr --only typecheck,build,verify --touched origin/<base-branch>",
             "scripts/evidence.py lint --base origin/<base-branch>` once",
+            "scripts/evidence.py tests --base origin/<base-branch>`",
+            "reuses a run that passed at this code",
+            "`--scope full` or `--scope affected` when the user asked for it",
+            "Never ask which",
             "Never judge style yourself and never install a linter or a git hook.",
             "a timeout is exit 124, a failure",
             "Skipped checks are reported as skipped.",
@@ -106,7 +110,7 @@ class CreatePrTests(unittest.TestCase):
         t = collapsed(section(self.raw, "## Step 2: Verify before push"))
         for needle in [
             "At most three such rounds in total for the step",
-            "new full `pre-pr` snapshot",
+            "run the checks of 2b again",
             "do not push",
             "Verification skipped",
             "Never edit, skip or disable a test or check configuration",

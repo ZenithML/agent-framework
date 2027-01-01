@@ -71,6 +71,23 @@ In a repository with several parts, such as a Python service beside a web app, e
 request, a type check found in a subfolder runs only when the change touches that folder. When a change elsewhere can
 break it, let CI run it, or set `commands.typecheck`, which always runs.
 
+## Which tests run, and when
+
+While a change is built, only the tests of the task at hand run. At the end, before the push, a script runs the tests
+once:
+
+- **Your CI tests pull requests:** it runs only the tests that the change affects, and CI checks the rest. The script
+  sees this in `.github/workflows/` or `.gitlab-ci.yml`; a workflow that only lints or deploys does not count.
+- **No such CI:** it runs the whole test command.
+
+To run everything here anyway, say so ("run all tests") or pass `--tests full` to `/sdd:ship` or `/sdd:create-pr`.
+`--tests affected` does the opposite. By hand: `python3 <plugin>/scripts/evidence.py tests --scope full`.
+
+A test is affected when it changed, when it imports or names a changed file, or when it is named after one. Jest, Vitest
+and Go use their own imports. A runner that cannot run single tests, such as `cargo test` or an unknown script, runs in
+full. When your own test command already picks tests (`--affected`), it runs as it is. A test that depends on the change
+in a way no import or name shows is left to CI: a red CI run goes back to be fixed, as before.
+
 ## The linter
 
 The linter is an ordinary command. A script finds it and runs it once before the pull request opens and again after

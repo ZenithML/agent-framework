@@ -95,11 +95,12 @@ The verification-integrity scripts make a run's gates visible and checkable, and
 single standard-library files:
 
 - `detect.py` finds the repository's commands, its linter and the sensitive files in a change; `evidence.py lint`
-  runs the linter on the parts the change touches and counts only new problems.
+  runs the linter on the parts the change touches and counts only new problems. `evidence.py tests` runs the tests
+  that the change affects when CI tests pull requests, else all of them.
 - `gate-readiness.py` reports which gates run, skip or warn for the config and the profile
   (`--md` prints the table). It runs first, as Stage 0 of the ship runbook and in `sdd-init`.
 - `gate-tests.py` has three checks on the test gates. `ran` fails when a new test file did not run
-  and pass on its own (or, without `commands.testOne`, did not raise the test count). `known` validates
+  and pass on its own. `known` validates
   `.claude/sdd/known-failures.json` and tolerates only named, unexpired failures. `readonly` fails
   when committed tests lost or changed lines, or were deleted, renamed or skipped, after the task's tests
   commit; `--all-tests` covers the tests that were there before the task too. Changes merged in from

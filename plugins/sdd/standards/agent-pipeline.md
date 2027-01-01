@@ -171,7 +171,7 @@ Runs by default on `/sdd:ship` (`"pipeline": {"explore": true}` in `config.schem
 `"pipeline": {"explore": false}` in `.claude/sdd/config.json` to turn it off by default for a repo.
 After every task has passed QA, the `qa-engineer` plays with the whole feature once in the running
 app, fixes each bug it confirms test-first, and reports UX friction without changing it. Its fix
-commits go through the code critic (max 2 cycles, else they are reverted) and the full test suite;
+commits go through the code critic (max 2 cycles, else they are reverted) and the tests they affect;
 its report goes into the PR description. It does not replace Stage 4: the tester stays the
 independent verdict, because the explorer reads and edits the code.
 

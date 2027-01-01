@@ -29,24 +29,25 @@ the caller.
 ### CI detection (`ci_tests`)
 
 Text, not a YAML parser: comments are dropped first. `.github/workflows/*.y{a,}ml` with a `pull_request` or
-`pull_request_target` trigger. Its `branches`, if any, match the base branch and its `branches-ignore` do not. `paths`
-rules it out, and so does a `paths-ignore` that names more than documentation and pictures.
+`pull_request_target` trigger that covers new pushes. Its `branches`, if any, match the base branch and its
+`branches-ignore` do not; `paths` and `paths-ignore` are applied to the changed files as GitHub does.
 Jobs are the blocks one level under `jobs:`, steps the list items in them. A job or step does not count with
 `continue-on-error: true`, or with an `if:` that is `false`, names `refs/heads/`, `== 'push'`, or
 `!= 'pull_request'`. A step counts when a `run:` line has a test command and no `|| true`. A job that `uses:` a local
 workflow counts when a job there does. A test command is a known runner (`pytest`, `go test`, `npm test`, `make test`,
-`node --test`, `mvn verify`, ...), the repository's own test command, or a script file that this command runs.
+`node --test`, `mvn verify`, ...; installing one is not running it), the repository's own test command, a script file
+that this command runs, or a script of the repository that holds one of these.
 In `.gitlab-ci.yml` the same holds for each job's `script:`; a job does not count with `allow_failure: true`,
 `when: manual`, `when: never`, `only:` or `except:`, or with `rules:` that do not name `merge_request`.
 When in doubt a workflow does not count: that costs time, not safety.
 
 ### Picking (`pick`)
 
-Test files: `test.filePattern` from the config, else the usual names (`test_*.py`, `*_test.*`, `*.test.*`, `*.spec.*`,
+Test files: those that match `test.filePattern` from the config, and the usual names (`test_*.py`, `*_test.*`, `*.test.*`, `*.spec.*`,
 code files under `test/`, `tests/`, `__tests__/`). Support files there (`conftest.py`, helpers, fixtures) are sources.
 A file uses a changed file when it holds its path, its file name, its module name in an import or `require` (`pkg.mod`,
-`from pkg import mod`, `./mod`, `./folder` for an index file), or it is a test named after it. Names of at most 3
-letters and general ones (`index`, `main`, `utils`, `__init__`) count only with their folder. Steps: the direct users
+`from pkg import mod`, `./mod`, `./folder` for an index file), or it is a test named after it. A bare word without the
+extension is not a mention. Short and general names (`index`, `main`, `utils`) count only with their folder. Steps: the direct users
 that are tests; if none, the users of the source files that use it, until tests are found or nothing new is.
 Each changed file is followed on its own, so one file without tests does not widen the others, and across folders, so a
 shared folder picks the tests of its users. Changed documentation (`ledger.is_doc`) is left out. Nothing inside
@@ -65,13 +66,14 @@ it calls (`npm test`, `make test`), followed twice at most:
 | `unittest` | `python3 -m unittest discover -s <folder> -p <file>`, once per file |
 | `node --test` | its flags plus the files |
 | Go | the command with `./...` replaced by the packages that changed and, from the import lines, every package that imports them; whole command when it has no `./...` |
-| `commands.testOne` set | once per file, before all rows above except the first |
+| `commands.testOne` set | once per file that matches `test.filePattern`, before all rows above except the first |
 | anything else, or a chain in which the last part is not the runner | the whole command |
 
 Scope `full` runs every command. Scope `affected` runs the parts whose folder and language the change touches
 (`detect.touched`) and the parts that hold a picked test. Each part is decided alone: when it has no picked test, or its
 runner reports none (`No tests found`, `No test files found`, pytest exit 5, `Ran 0 tests`, only `no test files`), then
-with CI its name goes into the reason (`no test covers web`) and without CI its whole command runs. The stage is `ran`
+with CI its name goes into the reason (`no test covers web`) and without CI its whole command runs. Coverage limits are switched off for a partial run. Every command runs even when
+an earlier one failed. The stage is `ran`
 when at least one test command ran and all passed, else `skipped`. Arguments are quoted with `shlex`; `--` goes before
 extra arguments for npm only.
 

@@ -82,7 +82,8 @@ independence or a clean context. It never writes product code or tests.
 | 2 Plan | Orchestrator, following `planner.md`; critic loop | `design.md` (architecture, decisions, failure modes, test and QA scenarios), `tasks.md`, optional issues |
 | Design gate | `gate-design.py` | Exit 0, or one `FAIL:` line per problem |
 | 3 Implement | `executor`, one per task | One commit per task, tests first |
-| Test gates | `gate-tests.py ran`, `known` | After each task that adds tests: the test count rose, any red test is a named known failure |
+| Test gates | `gate-tests.py ran`, `known` | After each task that adds tests: each new test file ran and passed; any red test is a named known failure |
+| Affected tests | `evidence.py tests` | Once, at the end: the tests the change affects, or all without CI on pull requests ([more](configuration.md#which-tests-run-and-when)) |
 | Read-only tests | `gate-tests.py readonly` | After each code commit (`standard`, `thorough`): committed tests are not weakened, deleted or skipped |
 | Code critique | `critic` | PASS or REVISE per task |
 | 4 QA | `tester` | PASS or FAIL per task, from the outside |

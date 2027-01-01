@@ -134,8 +134,8 @@ For comments that require code changes:
 
 Batch all fixes into as few commits as is sensible. Complete all fixes before replying, so replies can reference commit SHAs.
 
-**One fix cycle per review pass.** After the reproducible issues are fixed, run the full test
-suite once, push, and hand the update back for a verification pass (which checks only the
+**One fix cycle per review pass.** After the reproducible issues are fixed, run
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/evidence.py tests` once, push, and hand the update back for a verification pass (which checks only the
 earlier reproductions and regressions). Comments that arrive after
 the push are answered the same way in the next run; do not loop inside one run.
 

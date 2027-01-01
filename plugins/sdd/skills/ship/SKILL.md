@@ -30,7 +30,7 @@ When `$SDD_SPECS_DIR` or `$SDD_CONFIG` is set, pass the resolved paths to the ag
 `docs/specs/` and `.claude/sdd/config.json` (`${CLAUDE_PLUGIN_ROOT}/standards/doc-structure.md`,
 *Config and specs outside the repository*).
 
-**Usage:** `/sdd:ship <feature-description> [--effort light|standard|thorough] [--autonomous] [--explore | --no-explore] [--profile fast|standard]`
+**Usage:** `/sdd:ship <feature-description> [--effort light|standard|thorough] [--autonomous] [--explore | --no-explore] [--profile fast|standard] [--tests affected|full]`
 
 The primary entry point for all code changes. The full (`standard`) pipeline:
 
@@ -88,6 +88,10 @@ runs it only when a UI or a command a person runs changed. The
 (each with a regression test, reviewed by the critic) and lists UX friction in the PR. `--explore`
 or `--no-explore` overrides the profile for one run; `pipeline.explore` in `.claude/sdd/config.json`
 overrides the profile default for a repo, and the flag overrides both.
+
+**Tests:** while the change is built, only each task's own tests run. At the end the tests that the change affects run
+once, and CI tests the pull request. Without CI that tests pull requests, the whole test command runs instead; this is
+found automatically. `--tests full` (or "run all tests") runs everything here too.
 
 ## How it runs
 

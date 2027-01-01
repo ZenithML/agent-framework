@@ -23,7 +23,7 @@
         },
         "testOne": {
           "type": "string",
-          "description": "<TEST_CMD> <test-file> template \u2014 run a single test file. Use {file} as the placeholder, e.g. 'npm test {file}', 'pytest {file}'. If omitted, '<test> <file>' is assumed."
+          "description": "<TEST_CMD> <test-file> template \u2014 run a single test file. Use {file} as the placeholder, e.g. 'npm test {file}', 'pytest {file}'. If omitted, the harness finds the runner (pytest, unittest, Jest, Vitest, node --test, go test)."
         },
         "lint": {
           "type": "string",
