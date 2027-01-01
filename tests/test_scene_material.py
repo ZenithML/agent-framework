@@ -19,6 +19,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -622,6 +623,262 @@ class WrapperTests(unittest.TestCase):
                                 script=flat / "game-art-director/scripts/game_art.py")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("game-art-scene-look/scripts/material.py", run.stdout)
+
+
+# --- the --out folder, answers cut off, and numbers that are not finite -----------------------
+
+def digest_tree(folder):
+    """Every file directly in FOLDER with its bytes, so that a test can tell that nothing changed."""
+    return {p.name: p.read_bytes() for p in sorted(Path(folder).iterdir()) if p.is_file()}
+
+
+class OutFolderTests(StandCase):
+    def foreign(self, name="cobble"):
+        out = self.tmp / name
+        out.mkdir()
+        (out / "notes.txt").write_text("keep me", encoding="utf-8")
+        return out
+
+    def test_fetch_refuses_a_folder_of_other_files_before_any_request(self):
+        self.publish()
+        out = self.foreign()
+        before = digest_tree(out)
+        with self.assertRaises(material.Failure) as context:
+            material.fetch("cobble", out, api=self.base, files=self.base)
+        self.assertIn("notes.txt", str(context.exception))
+        self.assertEqual(digest_tree(out), before)
+        self.assertEqual(self.server.seen, [])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_make_refuses_a_folder_of_other_files_and_changes_nothing(self):
+        out = self.foreign()
+        tile = save(tile_array(256), self.tmp / "tile.png")
+        before = digest_tree(out)
+        with self.assertRaises(material.Failure):
+            material.make(tile, out, metres=1.0)
+        self.assertEqual(digest_tree(out), before)
+        self.assertEqual(self.leftovers(), [])
+        code, err = self.run_main("make", str(tile), "--out", str(out), "--metres", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("notes.txt", err)
+
+    def test_a_subfolder_or_a_picture_without_the_source_file_is_not_a_set(self):
+        tile = save(tile_array(256), self.tmp / "tile.png")
+        sub = self.tmp / "sub"
+        (sub / "textures").mkdir(parents=True)
+        with self.assertRaises(material.Failure):
+            material.make(tile, sub, metres=1.0)
+        self.assertTrue((sub / "textures").is_dir())
+        pictures = self.tmp / "pictures"
+        pictures.mkdir()
+        (pictures / "basecolor.jpg").write_bytes(b"old")
+        before = digest_tree(pictures)
+        self.publish()
+        with self.assertRaises(material.Failure):
+            material.fetch("cobble", pictures, api=self.base, files=self.base)
+        self.assertEqual(digest_tree(pictures), before)
+
+    def test_an_older_set_is_replaced_and_ds_store_is_ignored(self):
+        self.publish()
+        old = self.tmp / "cobble"
+        old.mkdir()
+        (old / "basecolor.jpg").write_bytes(b"old")
+        (old / "material.json").write_text("{}", encoding="utf-8")
+        (old / ".DS_Store").write_bytes(b"finder")
+        material.fetch("cobble", old, api=self.base, files=self.base)
+        self.assertEqual(material.check_set(old, "vr"), [])
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        (empty / ".DS_Store").write_bytes(b"finder")
+        material.fetch("cobble", empty, api=self.base, files=self.base)
+        self.assertTrue((empty / "material.json").is_file())
+
+    def test_a_folder_holding_only_material_json_is_an_older_set(self):
+        out = self.tmp / "cobble"
+        out.mkdir()
+        (out / "material.json").write_text("{}", encoding="utf-8")
+        self.publish()
+        material.fetch("cobble", out, api=self.base, files=self.base)
+        self.assertEqual(material.check_set(out, "vr"), [])
+
+    def test_a_source_tile_inside_the_folder_is_refused_before_the_folder_is_replaced(self):
+        out = self.tmp / "set"
+        material.make(save(tile_array(256), self.tmp / "t.png"), out, metres=1.0)
+        before = digest_tree(out)
+        with self.assertRaises(material.Failure) as context:
+            material.make(out / "basecolor.png", out, metres=1.0)
+        self.assertIn("inside", str(context.exception))
+        self.assertEqual(digest_tree(out), before)
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        tile = save(tile_array(256), empty / "tile.png")
+        with self.assertRaises(material.Failure):
+            material.make(tile, empty, metres=1.0)
+        self.assertTrue(tile.is_file())
+
+
+def http_answer(body, declared=None, chunked=False):
+    """A raw HTTP answer. `declared` is the Content-Length sent (larger than the body cuts it off)."""
+    head = ["HTTP/1.1 200 OK", "Connection: close"]
+    if chunked:
+        head.append("Transfer-Encoding: chunked")
+    else:
+        head.append(f"Content-Length: {len(body) if declared is None else declared}")
+    return ("\r\n".join(head) + "\r\n\r\n").encode("ascii") + body
+
+
+class RawStand(unittest.TestCase):
+    """A server on 127.0.0.1 that sends exactly the bytes a test gives it, so that an answer can be cut off."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name).resolve()
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(8)
+        self.addCleanup(self.listener.close)
+        self.port = self.listener.getsockname()[1]
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.routes = {}
+        self.seen = []
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            try:
+                conn, _ = self.listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.answer, args=(conn,), daemon=True).start()
+
+    def answer(self, conn):
+        with conn:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                piece = conn.recv(4096)
+                if not piece:
+                    return
+                data += piece
+            path = data.split(b" ")[1].decode("ascii")
+            self.seen.append(path)
+            try:
+                conn.sendall(self.routes.get(path, b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n"
+                                                   b"Connection: close\r\n\r\n{}"))
+            except OSError:
+                pass
+
+    def serve(self, path, body, declared=None, chunked=False):
+        self.routes[path] = http_answer(body, declared, chunked)
+
+    def serve_set(self, name="cobble", listing_body=None, listing_declared=None, pictures=None):
+        """A full set on this server, with some answers replaced: a listing, or pictures as (body, declared[, chunked])."""
+        blobs = default_blobs()
+        for key, blob in blobs.items():
+            self.serve(f"/file/{name}_{key}.jpg", blob)
+        for path, (body, declared, *rest) in (pictures or {}).items():
+            self.serve(path, body, declared, bool(rest and rest[0]))
+        if listing_body is None:
+            self.serve(f"/files/{name}", json.dumps(file_entries(self.base, name, blobs)).encode("utf-8"))
+        else:
+            self.serve(f"/files/{name}", listing_body, listing_declared)
+        info = {"name": name, "authors": {"Jane Doe": "All"}, "dimensions": [2000, 2000]}
+        self.serve(f"/info/{name}", json.dumps(info).encode("utf-8"))
+
+    def leftovers(self):
+        return sorted(p.name for p in self.tmp.iterdir() if p.name.startswith("."))
+
+
+class CutOffTests(RawStand):
+    def test_a_cut_off_api_answer_is_named_and_the_folder_kept(self):
+        out = self.tmp / "cobble"
+        out.mkdir()
+        (out / "old.txt").write_text("old", encoding="utf-8")
+        self.serve("/info/cobble", b'{"name": "cob', declared=200)
+        with self.assertRaises(material.Failure) as context:
+            material.fetch("cobble", out, api=self.base, files=self.base)
+        self.assertIn("cut off", str(context.exception))
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["old.txt"])
+
+    def test_a_cut_off_listing_is_named(self):
+        self.serve_set(listing_body=b'{"Diffuse": {"1k"', listing_declared=300)
+        with self.assertRaises(material.Failure) as context:
+            material.fetch("cobble", self.tmp / "cobble", api=self.base, files=self.base)
+        self.assertIn("cut off", str(context.exception))
+        self.assertFalse((self.tmp / "cobble").exists())
+
+    def test_a_cut_off_picture_is_named_and_the_older_folder_kept(self):
+        out = self.tmp / "cobble"
+        out.mkdir()
+        (out / "old.txt").write_text("old", encoding="utf-8")
+        blob = default_blobs()["Diffuse"]
+        self.serve_set(pictures={"/file/cobble_Diffuse.jpg": (blob[:1000], len(blob))})
+        with self.assertRaises(material.Failure) as context:
+            material.fetch("cobble", out, api=self.base, files=self.base)
+        self.assertIn("basecolor", str(context.exception))
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["old.txt"])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_chunked_picture_that_breaks_off_is_refused(self):
+        self.serve_set(pictures={"/file/cobble_Diffuse.jpg": (b"5\r\nhello\r\n", None, True)})
+        with self.assertRaises(material.Failure):
+            material.fetch("cobble", self.tmp / "cobble", api=self.base, files=self.base)
+        self.assertFalse((self.tmp / "cobble").exists())
+        self.assertEqual(self.leftovers(), [])
+
+
+class NumbersTests(StandCase):
+    def setUp(self):
+        super().setUp()
+        self.tile = save(tile_array(256), self.tmp / "tile.png")
+
+    def test_make_refuses_a_metres_that_is_not_finite_or_out_of_range(self):
+        for value in (float("inf"), float("nan"), 0.0, -1.0, 1001.0):
+            with self.subTest(value=value), self.assertRaises(material.Failure):
+                material.make(self.tile, self.tmp / "set", metres=value)
+        self.assertFalse((self.tmp / "set").exists())
+
+    def test_make_refuses_roughness_metal_and_depth_that_are_not_finite(self):
+        options = ({"roughness": float("nan")}, {"roughness": float("inf")}, {"roughness": 1.5},
+                   {"metal": float("inf")}, {"metal": float("nan")}, {"depth": float("inf")},
+                   {"depth": float("nan")}, {"depth": 0.0})
+        for extra in options:
+            with self.subTest(extra=extra), self.assertRaises(material.Failure):
+                material.make(self.tile, self.tmp / "set", metres=1.0, **extra)
+        self.assertFalse((self.tmp / "set").exists())
+
+    def test_the_command_refuses_them_as_usage_errors(self):
+        for option in (["--metres", "inf"], ["--metres", "nan"], ["--metres", "1001"], ["--roughness", "nan"],
+                       ["--metal", "inf"], ["--depth", "inf"], ["--depth", "nan"]):
+            args = ["make", str(self.tile), "--out", str(self.tmp / "set")]
+            if "--metres" not in option:
+                args += ["--metres", "1"]
+            with self.subTest(option=option), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as context:
+                    material.main(args + option)
+                self.assertEqual(context.exception.code, 2)
+        self.assertFalse((self.tmp / "set").exists())
+
+    def test_check_refuses_a_metres_that_is_not_finite_or_above_1000(self):
+        folder = self.tmp / "set"
+        material.make(self.tile, folder, metres=1.0)
+        text = ('{"version": 1, "name": "set", "metres": %s, "source": "tile", "author": "own", '
+                '"licence": "not stated", "url": "", "estimated": true}')
+        for literal in ("NaN", "Infinity", "-Infinity", "0", "-1", "1001"):
+            (folder / "material.json").write_text(text % literal, encoding="utf-8")
+            with self.subTest(metres=literal):
+                problems = material.check_set(folder, "pc")
+                self.assertTrue(any("metres" in p for p in problems), problems)
+        (folder / "material.json").write_text(text % "1000", encoding="utf-8")
+        self.assertEqual(material.check_set(folder, "pc"), [])
+
+    def test_fetch_refuses_a_set_whose_size_is_over_1000_metres(self):
+        self.publish(info={"name": "cobble", "authors": {"Jane Doe": "All"}, "dimensions": [2000000, 2000]})
+        with self.assertRaises(material.Failure) as context:
+            material.fetch("cobble", self.tmp / "cobble", api=self.base, files=self.base)
+        self.assertIn("metres", str(context.exception))
+        self.assertFalse((self.tmp / "cobble").exists())
+
 
 
 if __name__ == "__main__":
