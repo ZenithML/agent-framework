@@ -1,7 +1,7 @@
 {
   "name": "game-art",
-  "description": "Game art package: art direction, assets and verification for perceptual work — domains where a failure is something you see rather than something that throws. An art director (art direction, asset list, 3D models in Blender, 2D and UI art, PC and VR budgets), and a capture endpoint, a named observation set, numeric proxies, symptom-keyed traps, and programmatic 3D/audio asset pipelines (DCG). Stack-agnostic; the project supplies a theme and a state adapter.",
-  "version": "0.6.0",
+  "description": "Game art package: art direction, assets and verification for perceptual work — domains where a failure is something you see rather than something that throws. An art director (art direction, asset list, 3D models in Blender, 2D and UI art, materials and light for levels, PC and VR budgets), and a capture endpoint, a named observation set, numeric proxies, symptom-keyed traps, and programmatic 3D/audio asset pipelines (DCG). Stack-agnostic; the project supplies a theme and a state adapter.",
+  "version": "0.7.0",
   "author": {
     "name": "zenithml"
   },
