@@ -167,4 +167,4 @@ next to the assets, SVG included:
 A painted image keeps its `<name>.report.json` beside it. In a project run by
 `/game-art:director`, set the row's status.
 
-**Review.** Run `/game-art:art-review` on the asset in the real screen, for the first asset of a kind, not for concept images or compare sheets. Without a real screen yet, run it on the contact sheet of step 4. Any change it names is made in this skill, within the image limit; its checks run again, and a worse version is dropped.
+**Review.** Run `/game-art:art-review` once on the asset in the real screen, for the first asset of a kind, not for concept images or compare sheets. Without a real screen yet, run it on the contact sheet of step 4. Make the changes that lie in this skill's own unapproved work and only name the others; no further painted image: a change that needs one is left open; run the checks again; drop a worse version.
