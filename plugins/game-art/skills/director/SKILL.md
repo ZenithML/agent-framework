@@ -165,7 +165,7 @@ scale, texel density, the rig, the export command). After changes, redo only wha
 
 ## Step 5: The rest
 
-Work through the remaining rows with the approved ones as the pattern. A finished level and its models wait until the grey row is `approved`. In `/game-art:model-3d`, do not
+Work through the remaining rows with the approved ones as the pattern. A finished level and its models wait until the grey row is `approved`; its material sets are put on the finished models with `/game-art:scene-look` and it is rendered in its approved look before it is `checked`, also on PC. In `/game-art:model-3d`, do not
 stop at each gate; keep the compare sheets. After each batch of one kind, show a contact sheet
 (`game_art.py sheet` on the renders) and the rows still open.
 

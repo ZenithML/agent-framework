@@ -97,7 +97,7 @@ python3 "$S" glb --scene assets/LV_Harbour.glb --profile vr
 
 `finished` exits 1 when the map differs from `approved/`: a wanted change goes back to the preview and a new yes. It exits 2 when the GLB is unreadable or missing. The scene line is for a game with a VR version only: it shows the level's share of the VR range. The PC profile has no scene limit, so on PC the frame rate is judged in the game. Each part placed in the level is checked in model-3d, one by one with its own `glb` line; the per-asset limits are not for the whole level.
 
-Before the finished level is recorded, give it its materials, light and shadow with `/game-art:scene-look`, then run the checks of this step again on the new GLB. For VR that skill bakes the light into `assets/LV_Harbour_VR.glb`; the game loads that file in VR, and the scene line is run on it too.
+Before the finished level is recorded, give it its materials, light and shadow with `/game-art:scene-look`, also when its look was approved on the grey level: that skill puts the material sets on `Harbour.blend`, writes `assets/LV_Harbour.glb` anew and renders it in the approved look. Then run the checks of this step again on the new GLB. For VR that skill bakes the light into `assets/LV_Harbour_VR.glb`; the game loads that file in VR, and the scene line is run on it too.
 
 The walk check needs installed Blender (never `bpy`). It follows every open route against the visible models and names each place where the ground is missing or something hangs in the body above ankle height:
 

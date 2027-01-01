@@ -248,9 +248,12 @@ animal. Uses nb3-pixel-craft's tools at a pinned commit. Needs uv.""",
     "material": """usage: game_art.py material fetch NAME --out DIR [--size 1k|2k|4k]
        game_art.py material make COLOR.png --out DIR --metres N [--roughness R] [--metal M] [--depth D]
        game_art.py material check DIR [--profile pc|vr]
+       game_art.py material put SOURCE.blend|.glb SETS.json --out FILE.glb
 
 Surface sets (colour, normal and occlusion-roughness-metal pictures, and material.json): fetch a CC0 set
 from Poly Haven by its name, or make one from a painted seamless tile. check names each picture that fails.
+put checks the sets and puts them on the meshes that SETS.json names, such as {"art/materials/cobble": ["Quay*"]}:
+a new GLB, the source stays as it is. put also needs Blender 5.2 or newer, or uv for the bpy package.
 Needs uv; fetch needs the network. Poly Haven is reached at https://dl.polyhaven.org and https://api.polyhaven.com only.""",
     "look": """usage: game_art.py look check LOOK.json
        game_art.py look shot LOOK.json SCENE.glb OUT_DIR [--size WxH]
@@ -1094,9 +1097,11 @@ def material(tokens, dry_run):
     if tokens[:1] in (["-h"], ["--help"]):
         print(HELP["material"])
         return 0
-    if not tokens or tokens[0] not in ("fetch", "make", "check"):
-        say("material needs fetch, make or check first. Run `game_art.py material --help`.")
+    if not tokens or tokens[0] not in ("fetch", "make", "check", "put"):
+        say("material needs fetch, make, check or put first. Run `game_art.py material --help`.")
         return 2
+    if tokens[0] == "put":
+        return put_sets(tokens[1:], dry_run)
     if not dry_run and not shutil.which("uv"):
         say(GET_UV)
         return 1
@@ -1107,6 +1112,55 @@ def material(tokens, dry_run):
     packages = [item for package in CHARACTER_PACKAGES for item in ("--with", package)]
     argv = ["uv", "run", "--no-project", "--python", CHARACTER_PYTHON, *packages, str(script), *tokens]
     return run_tool(argv, dry_run, GET_UV)
+
+
+def read_sets(path):
+    """{set folder: object names} of a SETS.json, else None after saying what is wrong."""
+    try:
+        sets = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except OSError as error:
+        say(f"cannot open {path}: {error.strerror}")
+        return None
+    except (ValueError, RecursionError) as error:
+        say(f"{path} is not readable JSON: {error}")
+        return None
+    if not isinstance(sets, dict) or not sets:
+        say(f'{path} must name the objects of each set, such as {{"art/materials/cobble": ["Quay*", "Bridge"]}}.')
+        return None
+    for folder, names in sets.items():
+        if not (isinstance(names, list) and names and all(isinstance(name, str) and name for name in names)):
+            say(f"{path}: {folder} needs a list of object names, `*` allowed.")
+            return None
+        if not os.path.isdir(folder):
+            say(f"{path}: there is no set at {folder}; get it with `material fetch` or `material make`.")
+            return None
+    return sets
+
+
+def put_sets(tokens, dry_run):
+    parser = parser_for("material put", "Put material sets on named meshes and write a new GLB. Every set is checked "
+                                        "first.\nOne tile is as large as the set's `metres`. Exits 1 and writes nothing "
+                                        "when a name has no mesh.")
+    parser.add_argument("source", metavar="SOURCE", help="a .blend or .glb; it is not changed")
+    parser.add_argument("sets", metavar="SETS.json", help='such as {"art/materials/cobble": ["Quay*", "Bridge"]}')
+    parser.add_argument("--out", type=baked_file, required=True, metavar="FILE.glb")
+    args = parser.parse_args(tokens)
+    if not dry_run:
+        if not args.source.lower().endswith((".blend", ".glb")) or not os.path.isfile(args.source):
+            say(f"there is no .blend or .glb file at {args.source}.")
+            return 1
+        if os.path.realpath(args.out) == os.path.realpath(args.source):
+            say(f"--out {args.out} is the source itself. Give another name, so that the source stays as it is.")
+            return 1
+        sets = read_sets(args.sets)
+        if sets is None:
+            return 1
+        for folder in sets:  # needs uv, and says so
+            code = material(["check", folder], dry_run)
+            if code:
+                return code
+    script = skill_script("scene-look", "put_on.py")
+    return blend(str(script), [args.source, args.sets, "--out", args.out], dry_run)
 
 
 # --- look -------------------------------------------------------------------------------------

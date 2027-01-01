@@ -140,7 +140,7 @@ of the repository's standards then plans and checks art with each feature. Its t
      - Pixel character: `${CLAUDE_PLUGIN_ROOT}/skills/pixel-character/SKILL.md`;
        `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py check <sheet> --expect-size <WxH> --require-alpha`.
      - Material set: `${CLAUDE_PLUGIN_ROOT}/skills/scene-look/SKILL.md`;
-       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py material check <folder> [--profile vr]`.
+       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py material check <folder> [--profile vr]`. The task of a finished level also follows this skill: `material put <LV_Name.blend> <sets.json> --out <LV_Name.glb>` and `look shot <approved look.json> <LV_Name.glb> <folder>`, also when the look was approved on the grey level.
      - Look: `${CLAUDE_PLUGIN_ROOT}/skills/scene-look/SKILL.md`;
        `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py look check <look.json>`. For a VR version, once the look is `approved` and the finished level is there, also `look bake <approved look.json> <LV_Name.glb> --out <LV_Name_VR.glb>` and `glb --scene <LV_Name_VR.glb> --profile vr`.
 
