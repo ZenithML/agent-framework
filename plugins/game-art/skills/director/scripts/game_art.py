@@ -8,6 +8,7 @@ import argparse
 import base64
 import contextlib
 import json
+import math
 import os
 import re
 import shlex
@@ -251,6 +252,12 @@ animal. Uses nb3-pixel-craft's tools at a pinned commit. Needs uv.""",
 Surface sets (colour, normal and occlusion-roughness-metal pictures, and material.json): fetch a CC0 set
 from Poly Haven by its name, or make one from a painted seamless tile. check names each picture that fails.
 Needs uv; fetch needs the network. Poly Haven is reached at https://dl.polyhaven.org and https://api.polyhaven.com only.""",
+    "look": """usage: game_art.py look check LOOK.json
+       game_art.py look shot LOOK.json SCENE.glb OUT_DIR [--size WxH]
+       game_art.py look bake LOOK.json LEVEL.glb --out FILE.glb [--detail 0.5]
+
+The light of a level as plain data: check the file and print two colours to match in any engine, render its
+views, or bake the light into a copy of the level for VR. shot and bake need Blender 5.2 or newer, or uv.""",
 }
 
 
@@ -1111,6 +1118,236 @@ def material(tokens, dry_run):
     packages = [item for package in CHARACTER_PACKAGES for item in ("--with", package)]
     argv = ["uv", "run", "--no-project", "--python", CHARACTER_PYTHON, *packages, str(script), *tokens]
     return run_tool(argv, dry_run, GET_UV)
+# --- look -------------------------------------------------------------------------------------
+
+LOOK_VERBS = ("check", "shot", "bake")
+# The numbers of a look file: field: (lowest, highest, unit). A height of 0 would put the sun on the horizon.
+LOOK_RANGES = {
+    "sun": {"azimuth": (0, 360, "degrees"), "height": (0, 90, "degrees"), "strength": (0, 20, ""),
+            "softness": (0, 20, "degrees")},
+    "sky": {"strength": (0, 5, "")},
+    "fog": {"start": (0, math.inf, "metres"), "density": (0, math.inf, "per metre")},
+    "lamps": {"strength": (0, 5000, "watts"), "radius": (0, 2, "metres")},
+    "views": {"fov": (8, 100, "degrees, top to bottom")},
+}
+LOOK_COLOUR = re.compile(r"#[0-9A-Fa-f]{6}")
+LOOK_NAME = re.compile(r"[A-Za-z0-9_-]+")
+TEST_FLOOR = 0.8  # linear; #E7E7E7 on screen
+LOOK_HELP = {
+    "check": "Check a look file and print what a near-white test floor looks like in the sun and in the shadow.\n"
+             "Exits 1 naming each wrong field. Needs only Python.",
+    "shot": "Render a GLB from every view of a look, as OUT_DIR/<look file name>-<view>.png.",
+    "bake": "Write a copy of a level with the light and shadow of the look in its corner colours and unlit "
+            "materials.\nA skinned, morphing or animated mesh is refused. Fog is not baked.",
+}
+
+
+def is_number(value):
+    """A plain number. NaN, infinity and sizes no level has are none."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and -1e9 < value < 1e9
+
+
+def number_problem(field, value, limits):
+    low, high, unit = limits
+    above = field.endswith(".height")  # the only range without its lowest value
+    if is_number(value) and (low < value if above else low <= value) and value <= high:
+        return []
+    words = f"{low} or more" if high == math.inf else f"{'above ' if above else ''}{low} to {high}"
+    return [f"{field} must be a number, {words}{' ' + unit if unit else ''}, not {json.dumps(value)}"]
+
+
+def colour_problem(field, value):
+    if isinstance(value, str) and LOOK_COLOUR.fullmatch(value):
+        return []
+    return [f"{field} must be a colour such as #FFB873, not {json.dumps(value)}"]
+
+
+def point_problem(field, value):
+    if isinstance(value, list) and len(value) == 3 and all(map(is_number, value)):
+        return []
+    return [f"{field} must be a point [x, z, y] in metres, not {json.dumps(value)}"]
+
+
+def name_problem(field, value):
+    if isinstance(value, str) and LOOK_NAME.fullmatch(value):
+        return []
+    return [f"{field} must be letters, digits, - and _ only, because it becomes a file name, not {json.dumps(value)}"]
+
+
+def text_problem(field, value):
+    return [] if isinstance(value, str) and value.strip() else [f"{field} must be a text, not {json.dumps(value)}"]
+
+
+def part_problems(field, part, checks):
+    """What is wrong with one object of the look file; checks is {name: function(field, value)}."""
+    if not isinstance(part, dict):
+        return [f"{field} must be an object with {', '.join(checks)}"]
+    problems = []
+    for name, check in checks.items():
+        problems += check(f"{field}.{name}", part[name]) if name in part else [f"{field}.{name} is missing"]
+    return problems + [f"{field}.{name} is not a field of a look; remove it" for name in part if name not in checks]
+
+
+def look_problems(look):
+    """Every problem of a look file's data, each starting with the field it is about."""
+    def ranges(part):
+        return {name: lambda field, value, limits=limits: number_problem(field, value, limits)
+                for name, limits in LOOK_RANGES[part].items()}
+
+    checks = {
+        "sun": {**ranges("sun"), "color": colour_problem},
+        "sky": {**ranges("sky"), "color": colour_problem},
+        "fog": {**ranges("fog"), "color": colour_problem},
+        "lamps": {"name": name_problem, "at": point_problem, "color": colour_problem, **ranges("lamps")},
+        "views": {"name": name_problem, "eye": point_problem, "look_at": point_problem, **ranges("views")},
+    }
+    problems = [f"{name} is missing" for name in ("version", "name", "sun", "sky", "views") if name not in look]
+    if "version" in look and (look["version"] != 1 or isinstance(look["version"], bool)):
+        problems.append(f"version must be 1, not {json.dumps(look['version'])}")
+    if "name" in look:
+        problems += text_problem("name", look["name"])
+    for part in ("sun", "sky", "fog"):
+        if part in look:
+            problems += part_problems(part, look[part], checks[part])
+    for part in ("lamps", "views"):
+        if part not in look:
+            continue
+        if not isinstance(look[part], list) or (part == "views" and not look[part]):
+            problems.append(f"{part} must be a list{' with at least one view' if part == 'views' else ''}")
+            continue
+        seen = set()
+        for index, entry in enumerate(look[part]):
+            field = f"{part}[{index}]"
+            found = part_problems(field, entry, checks[part])
+            problems += found
+            if found:
+                continue
+            if entry["name"].lower() in seen:
+                problems.append(f"{field}.name is used twice ({entry['name']}); upper and lower case count as the same")
+            seen.add(entry["name"].lower())
+            if part == "views" and math.dist(entry["eye"], entry["look_at"]) < 0.001:
+                problems.append(f"{field}.look_at is the same point as its eye")
+    known = {"version", "name", *checks}
+    return problems + [f"{name} is not a field of a look; remove it" for name in look if name not in known]
+
+
+def linear_colour(text):
+    """#RRGGBB as three linear values from 0 to 1."""
+    values = [int(text[at:at + 2], 16) / 255 for at in (1, 3, 5)]
+    return [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in values]
+
+
+def screen_colour(values):
+    """(#RRGGBB, the names of the channels that were over 1 and are cut) of three linear values."""
+    cut = [name for name, value in zip(("red", "green", "blue"), values) if value > 1 + 1e-9]
+    shown = [min(value, 1) for value in values]
+    shown = [value * 12.92 if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055 for value in shown]
+    return "#" + "".join(f"{round(value * 255):02X}" for value in shown), cut
+
+
+def look_colours(look):
+    """What a horizontal floor of linear 0.8 looks like in the sun and in the shadow."""
+    sun, sky = look["sun"], look["sky"]
+    shadow = [TEST_FLOOR * value * sky["strength"] for value in linear_colour(sky["color"])]
+    share = sun["strength"] * math.sin(math.radians(sun["height"])) / math.pi
+    lit = [dark + TEST_FLOOR * value * share for dark, value in zip(shadow, linear_colour(sun["color"]))]
+    return {"sun": screen_colour(lit), "shadow": screen_colour(shadow)}
+
+
+def read_look(path):
+    """The data of a right look file, else None after saying what is wrong."""
+    try:
+        look = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except OSError as error:
+        say(f"cannot open the look {path}: {error.strerror}")
+        return None
+    except (ValueError, RecursionError) as error:
+        say(f"{path} is not readable JSON: {error}")
+        return None
+    problems = look_problems(look) if isinstance(look, dict) else ["it must be one JSON object"]
+    for problem in problems:
+        say(f"{path}: {problem}")
+    return None if problems else look
+
+
+def print_look(path, look):
+    print(f"PASS {path} ({look['name']})")
+    for place, (colour, cut) in look_colours(look).items():
+        words = f" ({' and '.join(cut)} over the brightest value, cut; lower the strength)" if cut else ""
+        print(f"test floor in the {place + ':':<8}{colour}{words}")
+    near = f", nearer than {look['fog']['start']} m (fog.start)" if "fog" in look else ""
+    print(f"Compare with a horizontal square of base colour #E7E7E7, roughness 1, no specular, on open ground, "
+          f"without lamps and tone mapping{near}.")
+
+
+def picture_size(text):
+    if not re.fullmatch(r"[1-9]\d{0,4}x[1-9]\d{0,4}", text):
+        raise argparse.ArgumentTypeError(f"'{text}' is not a size such as 960x540")
+    return text
+
+
+def bake_detail(text):
+    if not 0.25 <= float(text) <= 4:  # a text that is no number raises ValueError, which argparse names
+        raise argparse.ArgumentTypeError("must be from 0.25 to 4 metres")
+    return text
+
+
+def baked_file(text):
+    if not text.lower().endswith(".glb"):
+        raise argparse.ArgumentTypeError(f"'{text}' does not end in .glb")
+    return text
+
+
+def look_parser(verb):
+    parser = parser_for(f"look {verb}", LOOK_HELP[verb])
+    parser.add_argument("look", metavar="LOOK.json")
+    if verb == "shot":
+        parser.add_argument("scene", metavar="SCENE.glb")
+        parser.add_argument("out_dir", metavar="OUT_DIR")
+        parser.add_argument("--size", type=picture_size, default="960x540", metavar="WxH")
+    elif verb == "bake":
+        parser.add_argument("scene", metavar="LEVEL.glb")
+        parser.add_argument("--out", type=baked_file, required=True, metavar="FILE.glb")
+        parser.add_argument("--detail", type=bake_detail, default="0.5", metavar="METRES",
+                            help="edges longer than this are split, 0.25 to 4; shadow edges are as sharp as this")
+    return parser
+
+
+def look_script():
+    """look.py beside the other skills of this plugin. A flat install names its folders `game-art-*`."""
+    skills = Path(__file__).resolve().parents[2]
+    flat = skills / "game-art-scene-look/scripts/look.py"
+    return flat if flat.is_file() else skills / "scene-look/scripts/look.py"
+
+
+def look_command(tokens, dry_run):
+    if tokens[:1] in (["-h"], ["--help"]):
+        print(HELP["look"])
+        return 0
+    if not tokens or tokens[0] not in LOOK_VERBS:
+        say(f"look needs one of these first: {', '.join(LOOK_VERBS)}. Run `game_art.py look --help`.")
+        return 2
+    verb = tokens[0]
+    args = look_parser(verb).parse_args(tokens[1:])
+    if dry_run and verb == "check":
+        print("# look check reads the file itself; it runs no command")
+        return 0
+    if not dry_run:
+        look = read_look(args.look)
+        if look is None:
+            return 1
+        if verb == "check":
+            print_look(args.look, look)
+            return 0
+        if not os.path.isfile(args.scene):
+            say(f"there is no GLB at {args.scene}; export the level as glTF Binary (.glb) first.")
+            return 1
+        if verb == "bake" and os.path.realpath(args.out) == os.path.realpath(args.scene):
+            say(f"--out {args.out} is the level itself. Give another name, so that the level can be baked again.")
+            return 1
+    options = ([args.out_dir, "--size", args.size] if verb == "shot" else
+               ["--out", args.out, "--detail", args.detail])
+    return blend(str(look_script()), [verb, args.look, args.scene, *options], dry_run)
 
 
 # --- command line -----------------------------------------------------------------------------
@@ -1129,6 +1366,7 @@ USAGE = """usage: game_art.py [--dry-run] COMMAND ...
   level     check, preview, views, finished and walk a 3D level (needs Node.js 18)
   character cut and sheet pixel characters from painted pictures
   material  fetch, make or check a surface set (Poly Haven or a tile)
+  look      check, render or bake the light of a level
 
 game_art.py COMMAND --help explains a command. --dry-run prints the command line it would run
 and runs nothing. Provider API keys are never passed to a tool."""
@@ -1201,6 +1439,7 @@ COMMANDS = {
     "level": level,
     "character": character,
     "material": material,
+    "look": look_command,
 }
 
 
