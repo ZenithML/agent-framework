@@ -421,27 +421,25 @@ class FetchTests(StandCase):
         files["nor_gl"]["1k"]["jpg"]["md5"] = "0" * 32
         self.publish(files=files)
         out = self.tmp / "cobble"
-        out.mkdir()
-        (out / "old.txt").write_text("old", encoding="utf-8")
+        older_set(out)
         with self.assertRaises(material.Failure) as context:
             material.fetch("cobble", out, api=self.base, files=self.base)
         self.assertIn("md5", str(context.exception))
         self.assertIn("normal", str(context.exception))
-        self.assertEqual([p.name for p in out.iterdir()], ["old.txt"])
-        self.assertEqual((out / "old.txt").read_text(encoding="utf-8"), "old")
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["basecolor.jpg", "material.json"])
+        self.assertEqual((out / "basecolor.jpg").read_bytes(), b"old")
         self.assertEqual(self.leftovers(), [])
 
     def test_an_unknown_name_leaves_the_folder_as_it_was(self):
         out = self.tmp / "cobble"
-        out.mkdir()
-        (out / "old.txt").write_text("old", encoding="utf-8")
+        older_set(out)
         with mock.patch.object(material, "API_ORIGIN", self.base), \
                 mock.patch.object(material, "DOWNLOAD_ORIGIN", self.base):
             code, err = self.run_main("fetch", "no_such_thing", "--out", str(out))
         self.assertEqual(code, 1)
         self.assertIn("no_such_thing", err)
         self.assertIn("does not know", err)
-        self.assertEqual([p.name for p in out.iterdir()], ["old.txt"])
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["basecolor.jpg", "material.json"])
         self.assertEqual(self.file_requests(), [])
 
     def test_a_set_without_arm_names_what_is_missing(self):
@@ -627,6 +625,13 @@ class WrapperTests(unittest.TestCase):
 
 # --- the --out folder, answers cut off, and numbers that are not finite -----------------------
 
+def older_set(folder):
+    """An older set on disk: its source file and one picture, as an earlier run left them."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "basecolor.jpg").write_bytes(b"old")
+    (folder / "material.json").write_text("{}", encoding="utf-8")
+
+
 def digest_tree(folder):
     """Every file directly in FOLDER with its bytes, so that a test can tell that nothing changed."""
     return {p.name: p.read_bytes() for p in sorted(Path(folder).iterdir()) if p.is_file()}
@@ -792,13 +797,12 @@ class RawStand(unittest.TestCase):
 class CutOffTests(RawStand):
     def test_a_cut_off_api_answer_is_named_and_the_folder_kept(self):
         out = self.tmp / "cobble"
-        out.mkdir()
-        (out / "old.txt").write_text("old", encoding="utf-8")
+        older_set(out)
         self.serve("/info/cobble", b'{"name": "cob', declared=200)
         with self.assertRaises(material.Failure) as context:
             material.fetch("cobble", out, api=self.base, files=self.base)
         self.assertIn("cut off", str(context.exception))
-        self.assertEqual(sorted(p.name for p in out.iterdir()), ["old.txt"])
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["basecolor.jpg", "material.json"])
 
     def test_a_cut_off_listing_is_named(self):
         self.serve_set(listing_body=b'{"Diffuse": {"1k"', listing_declared=300)
@@ -809,14 +813,13 @@ class CutOffTests(RawStand):
 
     def test_a_cut_off_picture_is_named_and_the_older_folder_kept(self):
         out = self.tmp / "cobble"
-        out.mkdir()
-        (out / "old.txt").write_text("old", encoding="utf-8")
+        older_set(out)
         blob = default_blobs()["Diffuse"]
         self.serve_set(pictures={"/file/cobble_Diffuse.jpg": (blob[:1000], len(blob))})
         with self.assertRaises(material.Failure) as context:
             material.fetch("cobble", out, api=self.base, files=self.base)
         self.assertIn("basecolor", str(context.exception))
-        self.assertEqual(sorted(p.name for p in out.iterdir()), ["old.txt"])
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["basecolor.jpg", "material.json"])
         self.assertEqual(self.leftovers(), [])
 
     def test_a_chunked_picture_that_breaks_off_is_refused(self):
