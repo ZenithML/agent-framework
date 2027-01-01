@@ -244,6 +244,13 @@ Needs Node.js 18 or newer, and git; walk needs Blender 5.2 or newer.""",
 Pixel characters from painted pictures: cut one picture into a strip, then sheet the strips of one movement.
 BODY is chibi_32, cozy_48, studio_64, heroic_128, side_chibi_64 or quad_pet_64; VIEW is side, top, angle or
 animal. Uses nb3-pixel-craft's tools at a pinned commit. Needs uv.""",
+    "material": """usage: game_art.py material fetch NAME --out DIR [--size 1k|2k|4k]
+       game_art.py material make COLOR.png --out DIR --metres N [--roughness R] [--metal M] [--depth D]
+       game_art.py material check DIR [--profile pc|vr]
+
+Surface sets (colour, normal and occlusion-roughness-metal pictures, and material.json): fetch a CC0 set
+from Poly Haven by its name, or make one from a painted seamless tile. check names each picture that fails.
+Needs uv; fetch needs the network. Poly Haven is reached at https://dl.polyhaven.org and https://api.polyhaven.com only.""",
 }
 
 
@@ -1078,6 +1085,34 @@ def character(tokens, dry_run):
     return run_tool(argv, dry_run, GET_UV)
 
 
+def material_script():
+    """material.py beside the other skills of this plugin. A flat install names its folders `game-art-*`."""
+    skills = Path(__file__).resolve().parents[2]
+    for folder in ("scene-look", "game-art-scene-look"):
+        if (skills / folder / "scripts/material.py").is_file():
+            return skills / folder / "scripts/material.py"
+    return skills / "scene-look/scripts/material.py"
+
+
+def material(tokens, dry_run):
+    if tokens[:1] in (["-h"], ["--help"]):
+        print(HELP["material"])
+        return 0
+    if not tokens or tokens[0] not in ("fetch", "make", "check"):
+        say("material needs fetch, make or check first. Run `game_art.py material --help`.")
+        return 2
+    if not dry_run and not shutil.which("uv"):
+        say(GET_UV)
+        return 1
+    script = material_script()
+    if not dry_run and not script.is_file():
+        say(f"there is no material script at {script}; the plugin is incomplete.")
+        return 1
+    packages = [item for package in CHARACTER_PACKAGES for item in ("--with", package)]
+    argv = ["uv", "run", "--no-project", "--python", CHARACTER_PYTHON, *packages, str(script), *tokens]
+    return run_tool(argv, dry_run, GET_UV)
+
+
 # --- command line -----------------------------------------------------------------------------
 
 USAGE = """usage: game_art.py [--dry-run] COMMAND ...
@@ -1093,6 +1128,7 @@ USAGE = """usage: game_art.py [--dry-run] COMMAND ...
   sheet     one labelled contact sheet of several images
   level     check, preview, views, finished and walk a 3D level (needs Node.js 18)
   character cut and sheet pixel characters from painted pictures
+  material  fetch, make or check a surface set (Poly Haven or a tile)
 
 game_art.py COMMAND --help explains a command. --dry-run prints the command line it would run
 and runs nothing. Provider API keys are never passed to a tool."""
@@ -1164,6 +1200,7 @@ COMMANDS = {
     "sheet": lambda tokens, dry_run: asset_script("sheet", "build_preview_sheet.py", tokens, dry_run),
     "level": level,
     "character": character,
+    "material": material,
 }
 
 
