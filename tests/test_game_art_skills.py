@@ -642,6 +642,19 @@ class DirectorStopTests(unittest.TestCase):
                 self.assertIn(phrase, tail)
 
 
+class LanguageTests(unittest.TestCase):
+    def test_the_package_holds_no_chinese_text(self):
+        for path in sorted((ROOT / "plugins/game-art").rglob("*")):
+            if path.suffix in (".md", ".json", ".py", ".mjs", ".js", ".html"):
+                with self.subTest(path=str(path.relative_to(ROOT))):
+                    self.assertNotRegex(read(path), "[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]")
+
+    def test_the_skills_on_chinese_tools_do_not_copy_their_language(self):
+        for name in NEW_SKILLS:
+            with self.subTest(skill=name):
+                self.assertRegex(flat(skill(name)), r"never copy (its|their) chinese")
+
+
 class EvalFileTests(unittest.TestCase):
     def test_game_art_init_has_a_scenario_for_the_world_rules(self):
         data = json.loads(read(SKILLS / "game-art-init/evaluations/baseline-evals.json"))

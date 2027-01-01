@@ -174,6 +174,10 @@ elif name == "agy":
     sys.exit(int(os.environ.get("FAKE_AGY", "0")))
 if name == "node":
     print(os.environ.get("FAKE_REPORT", "upstream report: 0 problems"))
+    if os.environ.get("FAKE_PAGE") and args[0].endswith("blockout.mjs"):
+        os.makedirs(args[2])
+        with open(os.path.join(args[2], "index.html"), "w", encoding="utf-8") as page:
+            page.write(os.environ["FAKE_PAGE"])
 code = int(os.environ.get("FAKE_EXIT", "0"))
 if code:
     print(name + ": upstream says no", file=sys.stderr)
@@ -2146,6 +2150,27 @@ class FlatInstallTests(unittest.TestCase):
             self.assertIn(f"{script} --tools", run.stdout)
 
 
+CHINESE = r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]"
+
+
+def upstream_page(payload):
+    """The parts of upstream's viewer page that hold text, each with a Chinese character, around a map payload."""
+    return """<html lang="zh-CN"><head><title>HD-2D \u6587</title></head><body>
+<nav><button id="overview">\u6587</button><button id="walk">\u6587</button><button id="route">\u6587</button>\
+<select id="places" aria-label="\u6587"></select><button id="home">\u6587</button></nav>
+<footer><span>WASD / \u6587</span><span>Shift \u6587</span></footer>
+<div id="message">\u6587</div>
+<script type="application/json" id="payload">PAYLOAD</script><script type="module">
+document.title=w.name+' \u6587'
+try{render()}catch(e){$('message').textContent='\u6587 WebGL 2';throw e}
+tour=null;$('route').classList.remove('on');$('route').textContent='\u6587'
+$('places').add(new Option('\u6587',''))
+$('route').textContent='\u6587 '+(which+1)+'/'+routes.length;$('route').classList.add('on')
+if(!next){stop();$('message').textContent='\u6587';$('message').hidden=false;break}
+</script></body></html>
+""".replace("PAYLOAD", payload)
+
+
 class LevelRegressionTests(ScriptCase):
     def setUp(self):
         super().setUp()
@@ -2190,6 +2215,26 @@ class LevelRegressionTests(ScriptCase):
         run = self.run_game_art("level", "check", "world.json", "routes.json")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.node_argv(), [self.script("check-world.mjs"), "world.json", "routes.json"])
+
+    def preview(self, page):
+        cache_upstream(self, "hd2d-world-builder", f"{HD2D_SCRIPTS}/blockout.mjs")
+        run = self.run_game_art("level", "preview", "world.json", "preview-1", FAKE_PAGE=page)
+        return run, (self.tmp / "preview-1/index.html").read_text(encoding="utf-8")
+
+    def test_the_preview_page_is_in_english_and_keeps_the_games_own_names(self):
+        names = '{"name":"\u6d77\u6e2f","spots":[["\u5cb8",0,0,0]]}'
+        run, page = self.preview(upstream_page(names))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('<html lang="en">', page)
+        self.assertIn('<button id="walk">Walk</button>', page)
+        self.assertIn(names, page)
+        self.assertNotRegex(page.replace(names, ""), CHINESE)
+
+    def test_a_preview_page_with_other_texts_than_the_pinned_ones_fails(self):
+        run, _ = self.preview(upstream_page("{}").replace('id="walk">', 'id="walk2">'))
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("English", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
 
 
 if __name__ == "__main__":
