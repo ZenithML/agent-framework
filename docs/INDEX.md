@@ -44,6 +44,7 @@
 | fewer-checks: mutation, import-rule and test-list checks, the second reviewer and the `strict` profile removed (0.35.0) | [`requirements.md`](specs/fewer-checks/requirements.md), [`design.md`](specs/fewer-checks/design.md) | Approved |
 | game-art: the `render` plugin becomes `game-art`, a game art package: 3D in Blender, 2D, budgets for PC and VR (0.36.0, game-art 0.4.0); connecting the art skills to a repository's pipeline (game-art 0.5.0) | [`requirements.md`](specs/game-art/requirements.md), [`design.md`](specs/game-art/design.md) | Approved |
 | ui-design: one `DESIGN.md` that every screen follows, icons and pictures of real pages (0.37.0, ui-design 0.1.0) | [`requirements.md`](specs/ui-design/requirements.md), [`design.md`](specs/ui-design/design.md) | Approved |
+| affected-tests: a ship run tests what the change affects, once, at the end; CI checks the rest (0.39.0) | [`requirements.md`](specs/affected-tests/requirements.md), [`design.md`](specs/affected-tests/design.md) | Approved |
 | no-setup: commands and linter found by a script, built-in sensitive files, short pull request text (0.34.0) | [`requirements.md`](specs/no-setup/requirements.md), [`design.md`](specs/no-setup/design.md) | Approved |
 
 ## Research
