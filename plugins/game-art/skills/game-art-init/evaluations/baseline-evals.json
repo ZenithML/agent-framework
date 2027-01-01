@@ -31,6 +31,16 @@
         "Shows a diff between it and the text of the skill",
         "Changes nothing without a yes, and keeps the user's rule"
       ]
+    },
+    {
+      "id": "game-art-init-004-world-2d",
+      "query": "Use the game-art-init skill with --connect. Our game is 2D with pixel characters, and our features go through a pipeline that follows the Stage rules in docs/standards/.",
+      "expected_behavior": [
+        "Reads the ## World line of ART.md, which says 2D, and shows the standard before writing it",
+        "Shows a Spec rule that reads the world: in a 2D or mixed world a moving humanoid or four-legged animal is a pixel character",
+        "Shows the Plan lines for level (level check, and level finished for a finished level) and pixel-character (check with --expect-size and --require-alpha)",
+        "Says that a grey level needs no approved example, and that the finished level waits until the grey row is approved"
+      ]
     }
   ]
 }

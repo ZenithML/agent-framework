@@ -29,7 +29,26 @@ UPSTREAM = {
                             "f5a1a73aad4a75911185df76dcafd60b1a506c6d"),
     "blender-skills": ("https://github.com/EL4CTEO/blender-skills",
                        "d26a1324ab74b5e1b952b1f7d5e776231d3aae8e"),
+    "hd2d-world-builder": ("https://github.com/Return7-T/hd2d-world-builder",
+                           "8d5004738401c7059b8a307de8f759d4f049c888"),
+    "nb3-pixel-craft": ("https://github.com/cayden970207/nb3-pixel-craft",
+                        "4735224b41d8a8e888bca3c7c32e063b5e872add"),
 }
+# Names fetched with only these paths (a sparse checkout). The rest of the repository is not downloaded.
+SPARSE = {"nb3-pixel-craft": ("/tools/", "/mannequins/", "/starters/", "/references/", "/SKILL.md", "/LICENSE")}
+# Names whose `upstream` output is the root folder, not its `skills` folder.
+ROOT_FOLDER = {"nb3-pixel-craft"}
+HD2D = "hd2d-world-builder"
+HD2D_SCRIPTS = Path("skills/hd2d-world-builder/scripts")
+NB3 = "nb3-pixel-craft"
+# Pixel characters: the pinned Pillow and NumPy that character.py runs with.
+CHARACTER_PACKAGES = ("pillow==13.0.0", "numpy==2.5.3")
+CHARACTER_PYTHON = "3.13"
+NODE_MIN = 18
+GET_NODE = ("Node.js 18 or newer is not installed. Install it (brew install node, or from https://nodejs.org), "
+            "then run this again.")
+NO_BLENDER_WALK = ("walk needs Blender 5.2 or newer installed (blender.org or $BLENDER_BIN). The bpy package "
+                   "cannot run it. Install Blender, then run this again.")
 BPY = "bpy==5.3.1"
 BPY_PYTHON = "3.13"
 MIN_BLENDER = (5, 2)
@@ -148,6 +167,23 @@ def run_tool(argv, dry_run, missing):
     return run_child(argv, env=child_env())
 
 
+def run_report(argv, missing):
+    """Run a check, print its report and return its exit code. A check that exits 0 without a report is no check."""
+    if not shutil.which(argv[0]):
+        say(missing)
+        return 1
+    with tempfile.TemporaryFile() as output:
+        code = run_child(argv, env=child_env(), stdout=output)
+        output.seek(0)
+        report = output.read().decode("utf-8", "replace")
+    sys.stdout.write(report)
+    if code == 0 and not report.strip():
+        say("upstream printed no report, so the level was not checked and nothing passed. Run `game_art.py upstream "
+            "hd2d-world-builder` to see the pinned copy, then run this again.")
+        return 1
+    return code
+
+
 # --- pixel, paint, edit, check, sheet ---------------------------------------------------------
 
 # The options of each upstream verb at the pinned commit: (take a value, take none). The wrapper
@@ -192,6 +228,22 @@ Check raster assets against limits; exits non-zero naming the file and the limit
     "sheet": """usage: game_art.py sheet FILE... --out FILE.png [--columns N] [--cell-size N] [--padding N]
 
 Put all the images, enlarged and labelled, on one contact sheet. Needs uv.""",
+    "level": """usage: game_art.py level VERB [args]
+
+Levels of a 3D world with hd2d-world-builder's scripts (fetched once at a pinned commit). VERB is one of
+check WORLD.json [ROUTES.json]                 the map data: routes, blocked routes
+preview WORLD.json NEW_FOLDER [ROUTES.json]    a walkable page, offline, and a Godot project
+views WORLD.json [options]                     what the game camera hides
+finished APPROVED.json WORLD.json LEVEL.glb    the approved map is the current one, the GLB has meshes
+walk SCENE.blend WORLD.json ROUTES.json        every route against the models, with an installed Blender
+
+Needs Node.js 18 or newer, and git; walk needs Blender 5.2 or newer.""",
+    "character": """usage: game_art.py character cut PICTURE --body BODY --out FILE.png
+       game_art.py character sheet --view VIEW --body BODY --strips FOLDER --name NAME --out FILE.png
+
+Pixel characters from painted pictures: cut one picture into a strip, then sheet the strips of one movement.
+BODY is chibi_32, cozy_48, studio_64, heroic_128, side_chibi_64 or quad_pet_64; VIEW is side, top, angle or
+animal. Uses nb3-pixel-craft's tools at a pinned commit. Needs uv.""",
 }
 
 
@@ -397,13 +449,14 @@ def doctor(timeout=20, dry_run=False):
     if dry_run:
         blender = find_blender()[0] or "blender"
         print("; ".join(shlex.join(argv) for argv in (
-            ["uv", "--version"], [blender, "--version"], CLAUDE_AUTH, ["agy", "models"])))
+            ["uv", "--version"], [blender, "--version"], CLAUDE_AUTH, ["agy", "models"], ["node", "--version"])))
         return 0
     uv_ready, uv_line = uv_status(timeout)
     print(f"Local tools:  {uv_line}")
     print(f"Blender:      {blender_status(timeout)}")
     print(f"Claude:       {claude_status(timeout)}")
     print(f"Antigravity:  {antigravity_status(timeout)}")
+    print(f"Levels:       {levels_status(timeout)}")
     return 0 if uv_ready else 1
 
 
@@ -426,46 +479,80 @@ def blend(script, script_args, dry_run):
 
 # --- upstream ---------------------------------------------------------------------------------
 
+def cache_folder(name):
+    """(the user cache of one upstream name, the folder of its pinned commit in it)."""
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "game-art" / name
+    return cache, cache / UPSTREAM[name][1]
+
+
+def fetch_commands(name, folder):
+    """The git commands that fetch one pinned commit into `folder`. A sparse name gets its paths only."""
+    url, commit = UPSTREAM[name]
+    if name not in SPARSE:
+        return [["git", "init", "-q", folder],
+                ["git", "-C", folder, "fetch", "-q", "--depth", "1", url, commit],
+                ["git", "-C", folder, "checkout", "-q", "--detach", "FETCH_HEAD"]]
+    # Blobs are fetched on demand (partial clone), so only the listed paths come down.
+    return [["git", "init", "-q", folder],
+            ["git", "-C", folder, "remote", "add", "origin", url],
+            ["git", "-C", folder, "config", "remote.origin.promisor", "true"],
+            ["git", "-C", folder, "config", "remote.origin.partialclonefilter", "blob:none"],
+            ["git", "-C", folder, "sparse-checkout", "set", "--no-cone", *SPARSE[name]],
+            ["git", "-C", folder, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", commit],
+            ["git", "-C", folder, "checkout", "-q", "--detach", "FETCH_HEAD"]]
+
+
+def fetch(name):
+    """(exit code, the pinned commit's folder), fetched once into the cache. Nothing is left half done."""
+    cache, final = cache_folder(name)
+    if final.is_dir():
+        return 0, final
+    if not shutil.which("git"):
+        say(GET_GIT)
+        return 1, final
+    env = dict(child_env(), GIT_TERMINAL_PROMPT="0")
+    for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(variable, None)
+    cache.mkdir(parents=True, exist_ok=True)
+    # Fetched beside the final folder and renamed when complete, so a partial one is never used.
+    temporary = tempfile.mkdtemp(prefix="fetch-", dir=cache)
+    try:
+        for argv in fetch_commands(name, temporary):
+            if run_child(argv, env=env, stdout=sys.stderr) != 0:
+                say(f"could not fetch {name} (git's message is above). Check the network and run this again.")
+                return 1, final
+        try:
+            os.rename(temporary, final)
+        except OSError:
+            if not final.is_dir():  # otherwise another run put the same commit there first
+                raise
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
+    return 0, final
+
+
+def printed_folder(name, folder):
+    return folder if name in ROOT_FOLDER else folder / "skills"
+
+
 def upstream(name, dry_run):
     if name not in UPSTREAM:
         say(f"unknown upstream name '{name}'. Known names: {', '.join(UPSTREAM)}.")
         return 2
-    url, commit = UPSTREAM[name]
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "game-art" / name
-    final = cache / commit
-
-    def commands(folder):
-        return [["git", "init", "-q", folder],
-                ["git", "-C", folder, "fetch", "-q", "--depth", "1", url, commit],
-                ["git", "-C", folder, "checkout", "-q", "--detach", "FETCH_HEAD"]]
-
     if dry_run:
-        print(" && ".join(shlex.join(argv) for argv in commands(str(final))))
+        print(" && ".join(shlex.join(argv) for argv in fetch_commands(name, str(cache_folder(name)[1]))))
         return 0
-    if not final.is_dir():
-        if not shutil.which("git"):
-            say(GET_GIT)
-            return 1
-        env = dict(child_env(), GIT_TERMINAL_PROMPT="0")
-        for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
-            env.pop(variable, None)
-        cache.mkdir(parents=True, exist_ok=True)
-        # Fetched beside the final folder and renamed when complete, so a partial one is never used.
-        temporary = tempfile.mkdtemp(prefix="fetch-", dir=cache)
-        try:
-            for argv in commands(temporary):
-                if run_child(argv, env=env, stdout=sys.stderr) != 0:
-                    say(f"could not fetch {name} (git's message is above). Check the network and run this again.")
-                    return 1
-            try:
-                os.rename(temporary, final)
-            except OSError:
-                if not final.is_dir():  # otherwise another run put the same commit there first
-                    raise
-        finally:
-            shutil.rmtree(temporary, ignore_errors=True)
-    print(final / "skills")
-    return 0
+    code, folder = fetch(name)
+    if code == 0:
+        print(printed_folder(name, folder))
+    return code
+
+
+def upstream_folder(name, dry_run):
+    """(exit code, folder). A dry run fetches nothing and names where the folder is."""
+    if dry_run:
+        return 0, cache_folder(name)[1]
+    return fetch(name)
 
 
 # --- glb --------------------------------------------------------------------------------------
@@ -743,6 +830,254 @@ def scene_entry(text):
     return match.group(1), int(match.group(2))
 
 
+# --- level and character ----------------------------------------------------------------------
+
+def node_check(timeout=20):
+    """(True, version) when Node.js 18 or newer runs; else (False, what to say)."""
+    if not shutil.which("node"):
+        return False, GET_NODE
+    answer = probe(["node", "--version"], timeout)
+    if answer is None:
+        return False, f"node: {NO_ANSWER}"
+    found = re.match(r"v?(\d+)\.(\d+)\.(\d+)", answer[1].strip()) if answer[0] == 0 else None
+    if not found:
+        return False, GET_NODE
+    version = ".".join(found.groups())
+    if int(found.group(1)) < NODE_MIN:
+        return False, (f"Node.js {version} is too old for `level`: Node.js 18 or newer is needed. "
+                       "Install a newer one, then run this again.")
+    return True, version
+
+
+def levels_status(timeout):
+    ready, detail = node_check(timeout)
+    if not ready:
+        return detail
+    return f"ready (Node.js {detail} for `level`; `level walk` also needs Blender)"
+
+
+def glb_has_images(path):
+    """True when the GLB holds images (a textured level, not the grey blockout). Raises ValueError or OSError."""
+    document, _ = read_glb(path)
+    return bool(document.get("images"))
+
+
+LEVEL_VERBS = ("check", "preview", "views", "finished", "walk")
+LEVEL_HELP = {
+    "check": "Check the map data: routes that a wall blocks, and blocked routes that are open. Exits 1 and names "
+             "the route and the place.",
+    "preview": "A walkable blockout in a new folder: index.html (works offline), plan.svg, blockout.glb and a "
+               "Godot project.",
+    "views": "What the game camera hides. Exits 2 and lists the places to look at. Options go to check-views.mjs.",
+    "finished": "Check a finished level: the approved map data must equal the current map, and the GLB must hold "
+                "a mesh. Exits 1 when the layout changed.",
+    "walk": "Walk every open route against the models in the scene, with the player's height and width. Needs an "
+            "installed Blender; never bpy.",
+}
+
+
+def level_parser(verb):
+    parser = parser_for(f"level {verb}", LEVEL_HELP[verb])
+    if verb == "check":
+        parser.add_argument("world", metavar="WORLD.json")
+        parser.add_argument("routes", nargs="?", metavar="ROUTES.json")
+    elif verb == "preview":
+        parser.add_argument("world", metavar="WORLD.json")
+        parser.add_argument("folder", metavar="NEW_FOLDER", help="a new or empty folder; an earlier preview stays")
+        parser.add_argument("routes", nargs="?", metavar="ROUTES.json")
+    elif verb == "views":
+        parser.add_argument("world", metavar="WORLD.json")
+        parser.add_argument("options", nargs=argparse.REMAINDER, help="upstream options, e.g. --model FILE.glb")
+    elif verb == "finished":
+        parser.add_argument("approved", metavar="APPROVED.json")
+        parser.add_argument("world", metavar="WORLD.json")
+        parser.add_argument("glb", metavar="LEVEL.glb")
+    else:
+        parser.add_argument("scene", metavar="SCENE.blend")
+        parser.add_argument("world", metavar="WORLD.json")
+        parser.add_argument("routes", metavar="ROUTES.json")
+    return parser
+
+
+def level_inputs(world, routes):
+    """None when the map files can be checked, else what to say. Routes default to the file beside the world."""
+    world_path = Path(world)
+    routes_path = Path(routes) if routes else world_path.with_name("routes.json")
+    if not world_path.is_file():
+        return f"there is no world file at {world_path}; give the world.json of the level."
+    if not routes_path.is_file():
+        return (f"there is no routes file at {routes_path}. A level needs a routes file with at least one route "
+                "that must work (its last point has no `false`).")
+    for path in (world_path, routes_path):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as error:
+            return f"{path} is not readable JSON: {error}"
+        if path == routes_path:
+            if not isinstance(data, list):
+                return f"{path} must be a list of routes, each a list of points."
+            if not any(isinstance(route, list) and route and isinstance(route[-1], list) and len(route[-1]) == 3
+                       for route in data):
+                return f"{path} needs at least one route that must work (its last point has no `false`)."
+    return None
+
+
+# Upstream's viewer page is in Chinese. Each row finds one text by the code around it: (before, English, after).
+PREVIEW_TEXTS = (
+    (r'<html lang="', "en", r'"'),
+    (r"<title>", "HD-2D \u00b7 walk the grey level", r"</title>"),
+    (r'<button id="overview">', "Overview", r"</button>"),
+    (r'<button id="walk">', "Walk", r"</button>"),
+    (r'<button id="route">', "Follow route", r"</button>"),
+    (r'<select id="places" aria-label="', "Choose a place", r'"'),
+    (r'<button id="home">', "Reset", r"</button>"),
+    (r"<footer>", "<span>WASD / arrows: move</span><span>Shift: run</span>"
+                  "<span>Drag: turn \u00b7 Wheel: zoom</span><span>Space: switch view</span>", r"</footer>"),
+    (r'<div id="message">', "Loading the grey level\u2026", r"</div>"),
+    (r"document\.title=w\.name\+'", " \u00b7 walk the grey level", r"'"),
+    (r"catch\(e\)\{\$\('message'\)\.textContent='", "Turn on WebGL 2, or open this folder in Godot", r"'"),
+    (r"\$\('route'\)\.textContent='", "Follow route", r"'\s"),
+    (r"new Option\('", "Go to", r"',''\)"),
+    (r"\$\('route'\)\.textContent='", "Stop ", r"'\+"),
+    (r"stop\(\);\$\('message'\)\.textContent='", "This route is blocked", r"'"),
+)
+CHINESE = re.compile("[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
+
+
+def english_preview(page):
+    """Put the viewer page of a new preview in English. The map's own names stay. None, or what to say."""
+    try:
+        text = page.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        return f"the preview has no readable page at {page}: {error}"
+    missing = []
+    for before, english, after in PREVIEW_TEXTS:
+        text, found = re.subn(f"({before})[^'\"]*?({after})" if "footer" not in before else f"({before}).*?({after})",
+                              lambda m, words=english: m[1] + words + m[2], text, count=1, flags=re.S)
+        if not found:
+            missing.append(english)
+    page.write_text(text, encoding="utf-8")
+    rest = re.sub(r'(<script type="application/json" id="payload">).*?</script>', "", text, flags=re.S)
+    if missing or CHINESE.search(rest):
+        return (f"{page} is not fully in English, because upstream's page changed. Update PREVIEW_TEXTS in "
+                f"game_art.py{': not found: ' + '; '.join(missing) if missing else ''}.")
+    return None
+
+
+def level(tokens, dry_run):
+    if tokens[:1] in (["-h"], ["--help"]):
+        print(HELP["level"])
+        return 0
+    if not tokens or tokens[0] not in LEVEL_VERBS:
+        say(f"level needs one of these first: {', '.join(LEVEL_VERBS)}. Run `game_art.py level --help`.")
+        return 2
+    verb = tokens[0]
+    args = level_parser(verb).parse_args(tokens[1:])
+    if verb == "walk":
+        return walk(args, dry_run)
+    if not dry_run and verb in ("check", "preview"):
+        problem = level_inputs(args.world, getattr(args, "routes", None))
+        if problem:
+            say(problem)
+            return 1
+    if not dry_run:
+        ready, words = node_check()
+        if not ready:
+            say(words)
+            return 1
+    images = False
+    if verb == "finished" and (not dry_run or os.path.exists(args.glb)):
+        if not dry_run and not os.path.isfile(args.glb):
+            say(f"there is no GLB at {args.glb}; export the level as glTF Binary (.glb) first.")
+            return 2
+        try:
+            images = glb_has_images(args.glb)
+        except (OSError, ValueError) as error:
+            say(f"{args.glb} is not a readable GLB: {error}. Export it again as glTF Binary (.glb).")
+            return 2
+    code, folder = upstream_folder(HD2D, dry_run)
+    if code:
+        return code
+    # Upstream runs a script only when its own path is the one node was given, and node resolves symlinks only in
+    # that path; a cache reached through a symlink would otherwise print nothing.
+    scripts = Path(os.path.realpath(folder / HD2D_SCRIPTS))
+    if verb == "check":
+        argv = ["node", str(scripts / "check-world.mjs"), args.world, *([args.routes] if args.routes else [])]
+    elif verb == "preview":
+        argv = ["node", str(scripts / "blockout.mjs"), args.world, args.folder,
+                *([args.routes] if args.routes else [])]
+    elif verb == "views":
+        argv = ["node", str(scripts / "check-views.mjs"), args.world, *args.options]
+    else:  # the stage check when the GLB holds images, else the modelling check
+        name = "check-stage.mjs" if images else "check-modeling.mjs"
+        argv = ["node", str(scripts / name), args.approved, args.world, args.glb]
+    if verb == "check" and not dry_run:
+        return run_report(argv, GET_NODE)
+    code = run_tool(argv, dry_run, GET_NODE)
+    if verb == "preview" and code == 0 and not dry_run:
+        problem = english_preview(Path(args.folder) / "index.html")
+        if problem:
+            say(problem)
+            return 1
+    return code
+
+
+def walk(args, dry_run):
+    problems = []
+    if not dry_run:
+        for what, path in (("scene", args.scene), ("world", args.world), ("routes", args.routes)):
+            if not os.path.isfile(path):
+                problems.append(f"there is no {what} file at {path}; give the .blend, world and routes files "
+                                "of the level.")
+    path, problem = find_blender()
+    if problem:
+        problems.append(problem)
+    elif not path and not dry_run:
+        problems.append(NO_BLENDER_WALK)
+    if problems:
+        for message in problems:
+            say(message)
+        return 1
+    code, folder = upstream_folder(HD2D, dry_run)
+    if code:
+        return code
+    argv = [path or "blender", "-b", "--factory-startup", args.scene, "--python-exit-code", "1", "-P",
+            str(folder / HD2D_SCRIPTS / "check-clearance.py"), "--", args.world, args.routes]
+    return run_tool(argv, dry_run, NO_BLENDER_WALK)
+
+
+def character_script():
+    """character.py beside the other skills of this plugin. A flat install names its folders `game-art-*`."""
+    skills = Path(__file__).resolve().parents[2]
+    for folder in ("pixel-character", "game-art-pixel-character"):
+        if (skills / folder / "scripts/character.py").is_file():
+            return skills / folder / "scripts/character.py"
+    return skills / "pixel-character/scripts/character.py"
+
+
+def character(tokens, dry_run):
+    if tokens[:1] in (["-h"], ["--help"]):
+        print(HELP["character"])
+        return 0
+    if not tokens or tokens[0] not in ("cut", "sheet"):
+        say("character needs cut or sheet first. Run `game_art.py character --help`.")
+        return 2
+    if not dry_run and not shutil.which("uv"):
+        say(GET_UV)
+        return 1
+    code, root = upstream_folder(NB3, dry_run)
+    if code:
+        return code
+    script = character_script()
+    if not dry_run and not script.is_file():
+        say(f"there is no character script at {script}; the plugin is incomplete.")
+        return 1
+    packages = [item for package in CHARACTER_PACKAGES for item in ("--with", package)]
+    argv = ["uv", "run", "--no-project", "--python", CHARACTER_PYTHON, *packages, str(script),
+            "--tools", str(root / "tools"), *tokens]
+    return run_tool(argv, dry_run, GET_UV)
+
+
 # --- command line -----------------------------------------------------------------------------
 
 USAGE = """usage: game_art.py [--dry-run] COMMAND ...
@@ -756,6 +1091,8 @@ USAGE = """usage: game_art.py [--dry-run] COMMAND ...
   edit      local image tools (cutout, slice-sheet, recolor, ...)
   check     check images against size, transparency and colour limits
   sheet     one labelled contact sheet of several images
+  level     check, preview, views, finished and walk a 3D level (needs Node.js 18)
+  character cut and sheet pixel characters from painted pictures
 
 game_art.py COMMAND --help explains a command. --dry-run prints the command line it would run
 and runs nothing. Provider API keys are never passed to a tool."""
@@ -825,6 +1162,8 @@ COMMANDS = {
     "edit": edit,
     "check": lambda tokens, dry_run: asset_script("check", "asset_report.py", tokens, dry_run),
     "sheet": lambda tokens, dry_run: asset_script("sheet", "build_preview_sheet.py", tokens, dry_run),
+    "level": level,
+    "character": character,
 }
 
 

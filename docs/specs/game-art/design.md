@@ -1,7 +1,7 @@
 # game-art: a game art package — Design
 
 **Status:** Approved
-**Last Updated:** 2026-12-28
+**Last Updated:** 2026-12-30
 
 ## Architecture
 
@@ -82,7 +82,7 @@
    `config.schema.json`. sdd goes to 0.36.0 because the installer and schema text ship with its release.
 
 6. **`game-art-init`, Step 8 (Story 13)**: the last step, or the only one with `--connect`. It holds the text of the standard in one
-   `markdown` block; there is no script and no setting. The standards folder is the repository's own (default `docs/standards/`). The text:
+   `markdown` block; there is no script and no setting. The standards folder is the repository's own (default `docs/standards/`). The text as of 0.5.0 (item 7 adds the worlds, levels and pixel characters; the skill holds the current text):
 
    ```markdown
    # Game art
@@ -113,6 +113,62 @@
    out as a path outside the repository (a plugin install), the agent does not write that path, because it differs per machine and version:
    it writes the skill's name, where the files are inside the plugin folder, and that the task gives their full path (tasks are local, not committed). game-art 0.5.0.
 
+7. **Worlds (Story 14)**: `ART.md` starts with `## World`, one line: `3D`, `2D` or `pixel characters in a 3D world`. In `director`:
+   - Step 1: `ART.md` without that section is not left alone: propose the world by the rule of Story 14, ask, add only that section, then go on. Step 2 asks for the world first, unless the user said it; 2D with VR is refused there.
+   - Step 3: the table of Story 14 and the rule for other creatures and figures under 32 px decide the kinds and routes, with example rows `LV_Harbour_Grey | grey level | level`, `LV_Harbour | level | level` (a finished level is a row of its own, `blocked: needs a yes on LV_Harbour_Grey` until the grey row is `approved`) and
+     `CH_Knight_Pixel | pixel character | pixel-character`. `LV_` joins the name prefixes. In a 2D world `## Scale` holds sizes in px, and `## Platforms and budgets`, the VR text and the skeleton are left out.
+   - Step 4: hero, then the first level's grey version (its yes comes in the `level` skill), then the other kinds. In a mixed world with VR, a `checked` first pixel character waits for the user's yes after a look in the headset; no headset: the user may say yes without it.
+   The world is a line in the game's own file; there is no setting. In `game-art-init` Step 8 the Spec rule reads the kinds from `## World`: in a 2D or mixed world the rule of
+   Story 14 gives `pixel character` or `sprite`, nothing in a 2D world is a model, and a 3D world has characters and creatures as before; a new level is two rows, grey and finished. The Plan rule gets two lines: `level` (the skill; `level check <world.json>` for a grey level; for
+   a finished level also `level finished`) and `pixel-character` (the skill; `check <sheet> --expect-size <WxH> --require-alpha`), and "A grey level needs no approved example: it always gets a task. The finished level and its models get tasks only when the grey row is `approved`." Every other kind, pixel characters too, keeps the rule that a first example must be approved. `draw-2d` and `model-3d` point to the new routes in one line each.
+8. **`level` skill** (Story 15) and command. `game_art.py level VERB` runs one script of `hd2d-world-builder` (`https://github.com/Return7-T/hd2d-world-builder`, 8d5004738401c7059b8a307de8f759d4f049c888, 2026-12-24; fetched on first use) and returns its exit code:
+
+   | Verb | Runs |
+   |---|---|
+   | `check WORLD.json [ROUTES.json]` | `node check-world.mjs` |
+   | `preview WORLD.json NEW_FOLDER [ROUTES.json]` | `node blockout.mjs`: `index.html` (no network), `plan.svg`, `blockout.glb`, a Godot project. Then the wrapper puts the page's own texts in English; a text it cannot find exits 1 |
+   | `views WORLD.json [upstream options]` | `node check-views.mjs`: what the game camera hides; exit 2 lists places to look at |
+   | `finished APPROVED.json WORLD.json LEVEL.glb` | `node check-stage.mjs` when the GLB holds images, else `node check-modeling.mjs` |
+   | `walk SCENE.blend WORLD.json ROUTES.json` | `blender -b --factory-startup SCENE.blend --python-exit-code 1 -P check-clearance.py -- WORLD ROUTES`; installed Blender only, never `bpy` |
+
+   For every verb but `walk`, Node is looked up on PATH and must be 18 or newer, else exit 1 with the install words doctor prints; doctor gets a `Levels:` line. Files: `art/levels/<Name>/` holds `world.json`,
+   `routes.json`, `approved/` (both files, copied after the yes), `preview-<n>/` (a new folder each time) and the `.blend`; the level GLB goes to the assets folder as `LV_<Name>.glb`.
+   The skill: read `ART.md`; two or three layouts as short text with a top-view sketch (SVG), each with a different route; map data in metres
+   (`x` right, `z` south, `y` up, points `[x,z,y]`; a last point with `false` must be blocked); check; preview; look at it in a browser; keys explained (WASD, Shift, Space, drag, wheel, R); `views` when the game camera is fixed;
+   stop for the yes; then models by `model-3d` placed at Blender `(x, -z, y)`, `finished`, `walk`, pictures of both versions from the same camera, budgets with `glb --scene`,
+   `ASSETS.md`. VR: route and scale work the same; the skill says the preview is not in VR and the `views` camera is not a headset.
+9. **`pixel-character` skill** (Story 16) and command. `nb3-pixel-craft` (`https://github.com/cayden970207/nb3-pixel-craft`, 4735224b41d8a8e888bca3c7c32e063b5e872add, 2026-12-29) is fetched with only `tools`, `mannequins`,
+   `starters`, `references`, `SKILL.md` and `LICENSE` (11 MB of 89), a sparse checkout; its sister skills, which hold the paid script, are not fetched. `upstream nb3-pixel-craft` prints the root folder, the others print `skills` as before.
+   `game_art.py character ARGS` runs `uv run --no-project --python 3.13 --with pillow==13.0.0 --with numpy==2.5.3 skills/pixel-character/scripts/character.py --tools <root>/tools ARGS`, our own script around two upstream tools:
+
+   | Verb | Does |
+   |---|---|
+   | `cut PICTURE --body BODY --out FILE.png` | checks that at least 90% of a border strip (1% of the width) is magenta, runs `extract_nb3_strip.py` into a temporary folder, checks that every frame has a figure no larger than its cell, then moves the strip to FILE |
+   | `sheet --body BODY --view side\|top\|angle\|animal --strips FOLDER --name NAME --out FILE.png` | runs `assemble_sheet.py --emit-meta` into a temporary folder, then moves FILE.png and FILE.meta.json into place |
+
+   A failed check exits 1, names the picture and the frame, direction or background, and leaves an older FILE as it was. In `sheet` a missing strip, and upstream's empty or clipped frames, fail; its floating foot and wobble
+   findings are printed as `LOOK:` lines and do not fail, because a person decides. The metadata gets `footY` (27, 40, 58, 110, 59, 51 in the order of the bodies below) and the final file name. BODY is `chibi_32`, `cozy_48`, `studio_64`,
+   `heroic_128`, `side_chibi_64` or `quad_pet_64`. Views are upstream's `side2`, `topdown4`, `iso8`, `quad_iso8`; `side` goes with `side_chibi_64`, `animal` with `quad_pet_64`, `top` and `angle` with the other four, and another pair exits 2
+   naming the right views. One sheet per movement: strips are `<Name>_<movement>_<DIR>.png` (`..._<DIR>_h0.png` and `_h1.png` for `heroic_128`) and `--name` is `<Name>_<movement>`. DIR to paint: R for side; S, E, N for top; S, SE, E, NE, N for angle and animal.
+   Pictures from 1024 to 2304 px wide work: tried with blurred JPEG copies of the pose cards.
+   The skill's references, all in the fetched folder:
+
+   | View | Character picture from | Pose card | Prompts | Ratio |
+   |---|---|---|---|---|
+   | top, angle | `starters/<body>/*_nb3_card.png` | `mannequins/<body>/<topdown4 or iso8>/cards/ref2_<movement>_<DIR>_2x4.png` | A1, B0 | 4:3 |
+   | the same, `heroic_128` | the same | `..._<DIR>_h0.png`, then `_h1.png` with the painted h0 as first picture | A1, B, C | 16:9 |
+   | side | `mannequins/side_chibi_64/side2/cards/ref_pose_idle_R.png` | `.../side2/cards/ref2_<movement>_R_1x4.png` | S1, S2 | 16:9 |
+   | animal | `starters/quad_pet_64/*_nb3_card.png` and `mannequins/quad_pet_64/<species>/iso8/ref1_pose_SE.png` | `.../<species>/iso8/cards/ref2_<movement>_<DIR>_2x4.png` | Q1, Q2 | 4:3 |
+
+   Species: `cat_chibi`, `dog_shiba`, `teacup_piggy`, `fox_spirit`, the nearest one. Steps: `ART.md`; view, body, movements; say the number of images (1 for the character, then per movement 1 for side, 3 for top, 5 for angle and animal,
+   double for `heroic_128`); paint the character at 1:1, then one direction, each `paint --ref <first> --ref <second>` and never `--transparent`, the cutter needs the magenta; cut; show both; stop for the yes; the rest; sheet; `check`; look at each row at three times its size;
+   `ASSETS.md`; import values from `references/engine-import-guide.md`. In a 3D world the sheet stands on a flat card that faces the camera. Without `agy`, or when the quota ends, the pictures made stay, and the user gets the picture paths, the prompt and the path to save
+   to for the Gemini app; else the row says `blocked` with the missing directions. When Antigravity is the agent it uses its own image tool with the same pictures.
+10. **Sources (Stories 8 and 17)**: the Upstream table in `art.md` becomes `Project | Author | Licence | Commit | Commit date | Added | Use | What we use`, `Use` being `run` or `idea`. Below it `### Ideas`:
+   `Source | Author | Page date | Read | What we took`, with Meta's Quest ranges as its first row. The image quota rule there gets its one exception, three images for a 128 px pixel character. `CONTRIBUTING.md` gets `### Adding a reference to game-art`: five checks (licence allows commercial use and is not limited by region; no
+   service beyond the user's Claude and Google plans; not covered already; scripts read before they run, and no key or network use hidden in them; one real trial) and three outcomes (`run`, `idea`, left out and why, in the pull request).
+   game-art 0.6.0; sdd stays as it is, because the installer copies every skill folder of the plugin.
+
 ### Data Model
 
 No new configuration and no stored state. Each painted image has upstream's report beside it; pixel art has
@@ -141,6 +197,11 @@ look at it in the running screen -> `ASSETS.md`
 | 5 | Keep keys away from upstream | trust upstream's order; clear the environment | clear variables and refuse options | upstream falls back to a paid key when a login is missing |
 | 6 | `render` and `commands.shoot` in the sdd config | rename; keep; remove | remove; the look standard's `## Screenshots` section holds what differs from the defaults | the two plugins stay separate; no known project sets them, and the sdd scripts ignore a leftover key |
 | 13 | Connection to a pipeline | rules inside the pipeline; a script; a standard the repository owns | a standard the repository owns | the user's choice: the packages stay separate, and any pipeline that reads Stage rules works |
+| 14 | Where a game says 2D or 3D | a setting; a flag of the init skill; a line in `ART.md` | a line in `ART.md` | the user's wish: the game says it; one file holds the art choices |
+| 15 | Levels | own map checker; upstream's scripts at a pinned commit; upstream's whole skill | upstream's scripts, our own skill text | its skill assumes HD-2D and is in Chinese; the scripts work for any 3D look |
+| 16 | Pixel characters | extend `draw-2d`; a skill of its own | a skill of its own | many more steps and images than one sprite; `draw-2d` stays short |
+| 17 | Painting them | upstream's paid script; `paint` | `paint` | no service beyond the user's plans |
+| 18 | Upstream's cutter accepts an empty picture | trust it; check its report | check its report | a bad picture must not become an asset |
 | 7 | Retry on a used-up quota | wait and retry; stop | stop and say so | the reset can be a day away and retries can use the quota |
 
 Cleared variables, matched case-insensitively: names ending in `_API_KEY`, `_API_KEY_ID`, `_API_KEY_SECRET`, `_API_TOKEN` or `_AUTH_TOKEN`, names starting with
@@ -165,6 +226,10 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 | Boundary & Payloads | a truncated, non-GLB or empty file | exit 2 naming the file | a broken GLB is refused |
 | Boundary & Payloads | API keys are set | the child process does not have them | keys are not passed on |
 | Boundary & Payloads | an option names another provider or a paid run | exit 2 before anything starts, naming the option | paid options are refused |
+| Boundary & Payloads | a picture without a figure, or without a plain background | `character cut` exits 1 naming the frame, and writes nothing | a bad picture is not cut |
+| Boundary & Payloads | a route blocked by a wall, or an open one that should be blocked | upstream's exit code and message, naming the route | a level check names the route |
+| Boundary & Payloads | Node.js is missing or older than 18 | exit 1 with the install words, nothing fetched | levels need Node.js 18 |
+| Concurrency/State | `character cut` is stopped half way | FILE is not there, or is the older one unchanged | a bad picture is not cut |
 | Boundary & Payloads | `uv` or `agy` is missing | doctor says what to install; other commands exit 1 with the same words for uv | doctor reports each route |
 | Boundary & Payloads | a prompt with quotes, newlines or a leading dash | passed as one argument, never through a shell; a leading dash as `--prompt=<text>` | prompts pass unchanged |
 
@@ -183,6 +248,13 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 - pixel passes `--subject` through and refuses both or neither of the two; paint without agy exits 1, says how to get it, starts nothing
 - doctor: a hanging check is cut off and reported (the limit can be lowered for the test through `game_art.py`'s function argument)
 - the commits in `game_art.py` and in the Upstream table of `art.md` are the same, 40 hex digits each
+- level: each verb's command line, exit code passed on, `finished` picks the script by the GLB's images, `walk` without Blender exits 1, Node missing or 17 exits 1 and 18 passes
+- character: the `uv` command line; and, with small stand-ins for the two upstream tools and real pictures (Pillow and NumPy, installed in CI): body and view pairs; a green, grey or missing background and an empty or oversized frame exit 1
+  and leave an existing FILE unchanged; upstream exit 1 and unreadable output; empty rows fail, wobble only prints `LOOK:`; `footY` in the metadata
+- the skills' text: `director` has the world step, the old `ART.md` step, the 2D and VR rules and the headset yes; the Step 8 standard has both routes with their checks and the grey-level rule; `level` stops before models, copies to `approved/`,
+  says when the walk check was not done, and writes `ASSETS.md`; `pixel-character` stops after the first direction, has the by-hand route and `blocked`; `CONTRIBUTING.md` has the five checks and three outcomes
+- upstream: sparse fetch holds only the listed paths; its folder is the root; keys are not passed to node
+- every row of the Upstream and Ideas tables has all fields and valid dates; the `run` rows are the script's pins
 - the marketplace maps `render` to `game-art`, and no live doc or skill names `/render:`
 
 `tests/install-paths.sh`: render install moves to game-art (unedited, edited, half moved), the alias flag, `--status`.
@@ -200,6 +272,24 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 - **Scenario:** upstream failure is passed on — Given upstream exits 7 When a command runs Then it exits 7 after one call
 - **Scenario:** doctor reports each route — Given a tool is missing or signed out When `doctor` runs Then that route says what to do, and the exit code is 1 only without `uv`
 - **Scenario:** check and sheet run the pinned scripts — Given files and limits When they run Then check names a failing file and limit, and sheet writes one labelled image
+- **Scenario:** a level check names the route — Given a house on a route When `level check` runs the real tool Then it exits 1 and names the route and the place
+- **Scenario:** a preview can be walked — Given valid map data When `level preview` runs Then `index.html` opens with no network request and W moves the figure
+- **Scenario:** the preview is in English — Given a map When `level preview` runs Then the page has no Chinese text outside the map's own names
+- **Scenario:** a finished level keeps its plan — Given an approved map and a changed one When `level finished` runs Then it exits 1 and says the layout changed; unchanged data passes
+- **Scenario:** levels need Node.js 18 — Given no Node.js, or 17 When a `level` command that needs it runs Then it exits 1, says what to install and fetches nothing
+- **Scenario:** a walking character from pictures — Given one picture per direction When `cut` and `sheet` run the real tool Then the sheet has 4 rows for `top` and 8 for `angle` and a metadata file
+- **Scenario:** a bad picture is not cut — Given an all-magenta or all-green picture and each body When `character cut` runs the real tool Then it exits 1, names the frame or the background and writes no file
+- **Scenario:** a picture that cannot be read — Given a missing file, or a text file named .png When `character cut` runs Then it exits 1, names it and writes nothing
+- **Scenario:** the director asks for the world — Given an idea that does not say 2D or 3D When the director asks its questions Then the world is the first one
+- **Scenario:** 2D in VR is refused — Given a 2D world and a VR version When the director plans Then it says that this is not supported and offers the mixed world
+- **Scenario:** the headset yes — Given a mixed world with VR and a `checked` first pixel character When the user has not said yes Then the director makes no second one
+- **Scenario:** a direction is missing — Given strips without E When `character sheet` runs Then it exits 1, names E and writes no file
+- **Scenario:** the walk check names places — Given Blender, and a beam at head height on a route When `level walk` runs Then it exits non-zero and names the beam and places; without Blender it exits 1 and says what to install
+- **Scenario:** an old `ART.md` gets a world — Given one without `## World` and a list with models When the director runs Then it proposes `3D`, asks, and adds only that section
+- **Scenario:** the pipeline plans a new level — Given the connected standard When a feature needs a new level Then its plan has a grey level task with `level check`, and no task for its detailed models
+- **Scenario:** the quota ends half way — Given two of three directions When the quota is used up Then the pictures stay, the user gets the by-hand route, or the row says `blocked` and names the third
+- **Scenario:** every source is dated — Given the art standard When its tables are read Then no field is missing and the `run` rows equal the script's pins
+- **Scenario:** the game says its world — Given the director skill When a game is 2D Then its list has no model, level or triangle budget
 - **Scenario:** a GLB over budget fails — Given a prop of 10,001 triangles When `glb --profile vr --kind prop` runs Then it exits 1 and names triangles; 10,000 passes
 - **Scenario:** only the most detailed LOD counts — Given LOD0 to LOD2 and a collider When `glb` runs Then only LOD0 is counted
 - **Scenario:** a VR scene is summed — Given files with counts When `glb --scene` runs Then the sums are compared with the Quest 3 range
@@ -241,6 +331,24 @@ Run `upstream blender-game-skills` twice. Both print one folder that holds `blen
 
 In an empty folder, follow the director skill for "a 3D action RPG, later also in VR", up to the first asset. `ART.md` and
 `docs/art/assets.md` exist with the fields and columns of Story 9, every 3D row has a VR version, and one weapon GLB passes `glb` for both profiles.
+
+#### A level is planned, walked and finished
+
+Follow the level skill for "a small harbour with a bridge", without the detailed models. `level check` exits 0; `level preview` gives a page that loads with the network off, where W moves the figure. Put a house on an open route: `level check`
+exits 1 and names the route. Copy the map to `approved`, run `level finished` with the preview's `blockout.glb`: exit 0. Change one floor in the current map: exit 1, the layout changed.
+
+#### A pixel character without painting
+
+Use the pose cards of `studio_64` as if they were painted pictures (`ref2_walk_S_2x4.png`, E, N). `character cut` each, `character sheet --view top`: a 512x256 transparent sheet with rows S, E, N, W and a metadata file with cell size, rows
+and `footY` 58. `check --expect-size 512x256 --require-alpha` exits 0. An all-green picture, and a run without E, exit 1 and write nothing.
+
+#### A 2D game has no 3D art
+
+In an empty folder, follow the director for "a 2D side-scroller on PC". `ART.md` starts with `## World` and `2D`; the list has no model, level or VR row, and a walking hero with the route `pixel-character`.
+
+#### A maintainer adds a reference
+
+Follow `CONTRIBUTING.md` for one repository link and one article link. Each ends in a row with every field and a date, or in a reason to leave it out. Remove a date and run `tests/test_game_art.py`: it fails and names the row.
 
 #### Nothing paid can run
 

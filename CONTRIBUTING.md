@@ -123,6 +123,24 @@ Agents live at `plugins/sdd/agents/<name>.md`. Skills spawn them by name. Before
 
 `plugins/sdd/config/config.schema.json` is the source of truth for `.claude/sdd/config.json` shape. After a schema change, update both example files (`config.example.npm.json`, `config.example.python.json`) and the placeholder table in `README.md`.
 
+### Adding a reference to game-art
+
+A tool or an idea for the art skills (`plugins/game-art/`) passes five checks before it is used:
+
+1. Its licence allows commercial use, and no region limits it.
+2. It needs no service beyond the user's Claude and Google plans, and no key.
+3. No pinned tool or listed idea already covers it.
+4. Its scripts are read before they run, and no key or network use is hidden in them.
+5. One real trial has been run, and its output has been looked at.
+
+The result is one of three outcomes, stated in the pull request:
+
+- **`run`**: pin it at one commit in the Upstream table of `plugins/game-art/standards/art.md` (`Use` is `run`), and give the script the same commit.
+- **`idea`**: take the idea only. Name the commit read in the Upstream table (`Use` is `idea`), or add an Ideas row when the source has no commit (an article, a hosted tool): link, author, the page's date or `undated`, the date read, and what was taken.
+- **Left out**: say why in the pull request, and add no row.
+
+The first two add a row to the art standard in the same pull request. The test suite checks the form of every row, not its values: all its fields, a 40-character commit, `run` or `idea`, and a date as a real `YYYY-MM-DD` (or `undated` in the Ideas table). The `run` commits must be the pins in `game_art.py`, so a new `run` row needs its pin in the script too.
+
 ### Standards
 
 `plugins/sdd/standards/` defines *what* the conventions are. Skills define *how* agents execute them. Keep the two layers separate — standards should not name specific skills as enforcement mechanisms. See `plugins/sdd/standards/harness.md` for the full design rules and known anti-patterns.

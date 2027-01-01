@@ -129,7 +129,7 @@ For domains where a failure is something you *see* rather than something that th
 ```
 plugins/game-art/
   .claude-plugin/plugin.json   — plugin manifest
-  skills/<name>/SKILL.md        — 8 slash commands (invoked as /game-art:<name>)
+  skills/<name>/SKILL.md        — 10 slash commands (invoked as /game-art:<name>)
   skills/director/scripts/      — game_art.py, the one command the art skills run
   standards/                    — agent-graphics, art, digital-content-generation, verification
 ```
@@ -145,6 +145,8 @@ code-driven rigged 3D models and procedural audio.
 | `/game-art:director` | Turn a game idea into an art direction file and an asset list, make one finished asset of each kind first, then the rest; PC and VR |
 | `/game-art:model-3d` | Build a rigged, textured GLB in Blender with pinned upstream skills, with LODs, a VR version and a triangle budget check |
 | `/game-art:draw-2d` | Sprites, icons, textures, concept images and UI art as SVG, a pixel grid or a painted image, checked before use |
+| `/game-art:level` | A walkable 3D level: two or three layouts, map data whose routes are checked, a preview to walk in a browser, then the finished level with a walk check |
+| `/game-art:pixel-character` | A pixel character that walks, runs or idles in 32 to 128 px cells: one picture and one direction first, then a transparent sheet on an exact grid |
 | `/game-art:game-art-init` | Build the apparatus: determinism, capture, the named set, budgets. Run once, **before** any perceptual work. `--connect` connects the art skills to the repository's pipeline |
 | `/game-art:frames` | Re-shoot the set, read every image, report against the look contract |
 | `/game-art:tune` | Change one theme value against the set: baseline, vary, compare, keep the winner with the frames as evidence |
@@ -156,6 +158,8 @@ boundary tests (swap, transplant, and a grep for colour literals in the engine),
 [`plugins/game-art/standards/agent-graphics.md`](../plugins/game-art/standards/agent-graphics.md) and
 [`plugins/game-art/standards/digital-content-generation.md`](../plugins/game-art/standards/digital-content-generation.md).
 
+**Worlds.** `/game-art:director` asks first whether the game is `3D`, `2D` or `pixel characters in a 3D world`, and writes that as the first section of `ART.md`. The world decides the kinds of asset that are planned: models and levels in 3D, pixel characters and sprites in 2D, both in a mixed world. A 2D world with a VR version is not supported.
+
 **Connecting to a pipeline.** `/game-art:game-art-init --connect` shows a standard,
 `game-art.md`, and writes it into the repository's standards folder after a yes. A pipeline that
 follows `## Stage rules` then lists the art a feature needs, plans one task per asset with its check,
@@ -163,7 +167,7 @@ and shows pictures in the pull request. Delete the file to disconnect.
 
 **What the three art skills need.** macOS or Linux and Python 3.9 or newer. `uv` runs the pinned
 2D tools; `git` fetches the Blender skill sets; characters and creatures need Blender 5.2 or
-newer (simple props can be made with the `bpy` package through `uv`); painted images need your
+newer (simple props can be made with the `bpy` package through `uv`); levels need Node.js 18 or newer; painted images need your
 own Antigravity (`agy`) sign-in, and `pixel --subject` a Claude sign-in. No provider API key is
 used and no paid route is started. `game_art.py doctor` says which of these work. Upstream projects,
 licences and pinned commits are in

@@ -24,7 +24,7 @@ direction.
 
 - 1 unit = 1 m. In Blender Z is up and a subject faces -Y; origin at the ground contact point,
   or at the grip for a held item. GLB is the delivery format.
-- Prefixes `CH_`, `CR_`, `WP_`, `PR_`, `AR_`, `EN_`; meshes `<Name>_<Part>_LOD<n>`; colliders
+- Prefixes `CH_`, `CR_`, `WP_`, `PR_`, `AR_`, `EN_`, `LV_` (a level's GLB); meshes `<Name>_<Part>_LOD<n>`; colliders
   `COL_<part>`; sockets `SOCKET_<role>`; clips `<Name>_<Clip>`, `_loop` when it loops.
 - One humanoid skeleton for all humanoids, one rig per creature body type.
 
@@ -51,6 +51,8 @@ the low end of Meta's published Quest 3 range. `game_art.py glb` checks both.
 | Sprites of 8 to 48 px | a pixel grid |
 | Concept images, textures, illustration | painted through Antigravity |
 | Characters, creatures, weapons, props, kits | Blender (`/game-art:model-3d`) |
+| A level in a 3D world: a grey blockout first, then the finished level | `/game-art:level` |
+| A pixel character in a 2D or mixed world | `/game-art:pixel-character` |
 | A simple shape or a sound in code | `/game-art:dcg` |
 
 ## Image quota
@@ -59,6 +61,8 @@ Antigravity's image quota is small and separate. At most two images for one asse
 sees them; edit a near-miss instead of repainting; one sheet for a set of icons. A used-up quota
 is not retried. Spending AI credits after the quota is a switch in the user's Antigravity account
 that we cannot read.
+One exception: a 128 px pixel character takes three images for its first direction, not two
+(`/game-art:pixel-character`).
 
 ## Checks
 
@@ -66,6 +70,11 @@ that we cannot read.
 - 3D: `game_art.py glb`, and renders from three views that were looked at.
 - UI art meets WCAG 2.1 AA: text stays real text (1.4.5), meaningful graphics have 3:1 contrast
   (1.4.11) and a text alternative, decorative ones are hidden from assistive technology (1.1.1).
+- Levels: `game_art.py level check` on the map data; `level preview` is walked in a browser; `level finished`
+  for the finished level; `level walk` with an installed Blender (without it the skill says the walk check was
+  not done).
+- Pixel characters: `game_art.py character cut` on each picture and `character sheet` on the strips; then
+  `game_art.py check <sheet> --expect-size <WxH> --require-alpha`, and the sheet looked at at three times its size.
 - Every asset is looked at in the real screen at its real size.
 
 ## Source record
@@ -94,13 +103,24 @@ EU, the UK or South Korea: its licence excludes them.
 ## Upstream
 
 Run or read at a pinned commit, fetched on the user's machine; none of their code is copied here.
-`game_art.py` holds the pins it uses. The last two are credited for ideas only.
+`game_art.py` holds the pins it uses. The `run` rows are exactly those pins; an `idea` row was read at the
+commit shown and is credited for ideas only. Dates are `YYYY-MM-DD`: the commit's date, and the day we added it.
 
-| Project | Author | Licence | Commit | What we use |
+| Project | Author | Licence | Commit | Commit date | Added | Use | What we use |
+|---|---|---|---|---|---|---|---|
+| [sprite-gen](https://github.com/aldegad/sprite-gen) | aldegad | Apache-2.0 | `927b393b3a105346d21c9feff90345974e3d4d62` | 2026-12-21 | 2026-12-27 | run | `pixel`, `paint` and `edit` |
+| [awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) | gamedev-skills | Apache-2.0 | `2edd54a2af7234030770e862b155057df79988be` | 2026-12-21 | 2026-12-27 | run | the asset report and contact sheet scripts (`check`, `sheet`) |
+| [blender-game-skills](https://github.com/majidmanzarpour/blender-game-skills) | Majid Manzarpour | MIT | `f5a1a73aad4a75911185df76dcafd60b1a506c6d` | 2026-12-03 | 2026-12-27 | run | `blender-image-to-3d`, the spine of the model-3d skill |
+| [blender-skills](https://github.com/EL4CTEO/blender-skills) | EL4CTEO | MIT | `d26a1324ab74b5e1b952b1f7d5e776231d3aae8e` | 2026-12-26 | 2026-12-27 | run | rigging, animation, kits, LODs, baking and export tools |
+| [hd2d-world-builder](https://github.com/Return7-T/hd2d-world-builder) | Return7-T | MIT | `8d5004738401c7059b8a307de8f759d4f049c888` | 2026-12-24 | 2026-12-30 | run | the level scripts (`level`): map check, blockout preview, views, finished check and the Blender walk check |
+| [nb3-pixel-craft](https://github.com/cayden970207/nb3-pixel-craft) | cayden970207 | MIT (code); CC0 (pictures) | `4735224b41d8a8e888bca3c7c32e063b5e872add` | 2026-12-29 | 2026-12-30 | run | the cutter and sheet tools (`character`), with its pose cards and mannequins |
+| [agent-sprite-forge](https://github.com/0x0funky/agent-sprite-forge) | 0x0funky | MIT | `d8a39eb98e0ce78d101f70b383ac660b5221348b` | 2026-12-27 | 2026-12-27 | idea | 2D game art made with agent skills from a fixed hero look |
+| [ply2d](https://github.com/danielwh2/ply2d) (formerly sprite-stacking) | Daniel White | MIT | `ff25a42226608bbe260a7e44b9a68554c56145b4` | 2026-12-26 | 2026-12-27 | idea | sprites made from a 3D model |
+
+### Ideas
+
+Sources with no commit (an article, a hosted tool). `Page date` is the date on the page, or `undated`.
+
+| Source | Author | Page date | Read | What we took |
 |---|---|---|---|---|
-| [sprite-gen](https://github.com/aldegad/sprite-gen) | aldegad | Apache-2.0 | `927b393b3a105346d21c9feff90345974e3d4d62` | `pixel`, `paint` and `edit` |
-| [awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) | gamedev-skills | Apache-2.0 | `2edd54a2af7234030770e862b155057df79988be` | the asset report and contact sheet scripts (`check`, `sheet`) |
-| [blender-game-skills](https://github.com/majidmanzarpour/blender-game-skills) | Majid Manzarpour | MIT | `f5a1a73aad4a75911185df76dcafd60b1a506c6d` | `blender-image-to-3d`, the spine of the model-3d skill |
-| [blender-skills](https://github.com/EL4CTEO/blender-skills) | EL4CTEO | MIT | `d26a1324ab74b5e1b952b1f7d5e776231d3aae8e` | rigging, animation, kits, LODs, baking and export tools |
-| [agent-sprite-forge](https://github.com/0x0funky/agent-sprite-forge) | 0x0funky | MIT | `d8a39eb98e0ce78d101f70b383ac660b5221348b` | ideas: 2D game art made with agent skills from a fixed hero look |
-| [ply2d](https://github.com/danielwh2/ply2d) (formerly sprite-stacking) | Daniel White | MIT | `ff25a42226608bbe260a7e44b9a68554c56145b4` | ideas: sprites made from a 3D model |
+| [Meta: Quest performance ranges](https://developers.meta.com/vr/documentation/unity/unity-perf/) | Meta | undated | 2026-12-27 | the scene budget: the low end of the Quest 3 range, 1,300,000 triangles and 200 draw calls (`glb --scene`) |
