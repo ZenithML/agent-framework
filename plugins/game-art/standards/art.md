@@ -1,6 +1,7 @@
 # Game art — Standard
 
-The rules behind `/game-art:director`, `/game-art:model-3d` and `/game-art:draw-2d`. A game's own art direction
+The rules behind `/game-art:director`, `/game-art:model-3d`, `/game-art:draw-2d`, `/game-art:level`,
+`/game-art:pixel-character` and `/game-art:scene-look`. A game's own art direction
 (`ART.md`, at the repository root) holds its choices and wins where it is stricter.
 
 ## Where a fact lives
@@ -24,7 +25,7 @@ direction.
 
 - 1 unit = 1 m. In Blender Z is up and a subject faces -Y; origin at the ground contact point,
   or at the grip for a held item. GLB is the delivery format.
-- Prefixes `CH_`, `CR_`, `WP_`, `PR_`, `AR_`, `EN_`, `LV_` (a level's GLB); meshes `<Name>_<Part>_LOD<n>`; colliders
+- Prefixes `CH_`, `CR_`, `WP_`, `PR_`, `AR_`, `EN_`, `LV_` (a level's GLB), `LK_` (a look file); meshes `<Name>_<Part>_LOD<n>`; colliders
   `COL_<part>`; sockets `SOCKET_<role>`; clips `<Name>_<Clip>`, `_loop` when it loops.
 - One humanoid skeleton for all humanoids, one rig per creature body type.
 
@@ -52,6 +53,7 @@ the low end of Meta's published Quest 3 range. `game_art.py glb` checks both.
 | Concept images, textures, illustration | painted through Antigravity |
 | Characters, creatures, weapons, props, kits | Blender (`/game-art:model-3d`) |
 | A level in a 3D world: a grey blockout first, then the finished level | `/game-art:level` |
+| Materials, light and shadow of a 3D level, baked for VR | `/game-art:scene-look` |
 | A pixel character in a 2D or mixed world | `/game-art:pixel-character` |
 | A simple shape or a sound in code | `/game-art:dcg` |
 
@@ -73,6 +75,8 @@ One exception: a 128 px pixel character takes three images for its first directi
 - Levels: `game_art.py level check` on the map data; `level preview` is walked in a browser; `level finished`
   for the finished level; `level walk` with an installed Blender (without it the skill says the walk check was
   not done).
+- Material sets: `game_art.py material check`. Looks: `game_art.py look check`, and the pictures of `look shot` side by
+  side; baked light: `glb --scene --profile vr` on the file of `look bake`.
 - Pixel characters: `game_art.py character cut` on each picture and `character sheet` on the strips; then
   `game_art.py check <sheet> --expect-size <WxH> --require-alpha`, and the sheet looked at at three times its size.
 - Every asset is looked at in the real screen at its real size.
@@ -85,11 +89,11 @@ One exception: a 128 px pixel character takes three images for its first directi
 
 ## Free sources
 
-Links only. Nothing is copied into this repository, and none is required.
+Nothing is copied into this repository, and none is required. Only Poly Haven is fetched by a command.
 
 | Source | What | Licence |
 |---|---|---|
-| [Poly Haven](https://polyhaven.com) | HDRIs, textures, models | CC0 |
+| [Poly Haven](https://polyhaven.com) | HDRIs, textures, models; `game_art.py material fetch` gets its textures | CC0. Its [API terms](https://github.com/Poly-Haven/Public-API/blob/master/ToS.md) (read 2027-01-01) ask for a program name and a visible credit: "Textures from Poly Haven" in the game's credits |
 | [Quaternius Universal Animation Library](https://quaternius.com) | humanoid rig with animation clips | CC0 |
 | [MakeHuman / MPFB2](https://github.com/makehumancommunity/mpfb2) | human base meshes in Blender | its [licence file](https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.md): source code GPLv3, bundled assets CC0, no claim on what you make with them |
 
@@ -112,7 +116,7 @@ commit shown and is credited for ideas only. Dates are `YYYY-MM-DD`: the commit'
 | [awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) | gamedev-skills | Apache-2.0 | `2edd54a2af7234030770e862b155057df79988be` | 2026-12-21 | 2026-12-27 | run | the asset report and contact sheet scripts (`check`, `sheet`) |
 | [blender-game-skills](https://github.com/majidmanzarpour/blender-game-skills) | Majid Manzarpour | MIT | `f5a1a73aad4a75911185df76dcafd60b1a506c6d` | 2026-12-03 | 2026-12-27 | run | `blender-image-to-3d`, the spine of the model-3d skill |
 | [blender-skills](https://github.com/EL4CTEO/blender-skills) | EL4CTEO | MIT | `d26a1324ab74b5e1b952b1f7d5e776231d3aae8e` | 2026-12-26 | 2026-12-27 | run | rigging, animation, kits, LODs, baking and export tools |
-| [hd2d-world-builder](https://github.com/Return7-T/hd2d-world-builder) | Return7-T | MIT | `8d5004738401c7059b8a307de8f759d4f049c888` | 2026-12-24 | 2026-12-30 | run | the level scripts (`level`): map check, blockout preview, views, finished check and the Blender walk check |
+| [hd2d-world-builder](https://github.com/Return7-T/hd2d-world-builder) | Return7-T | MIT | `8d5004738401c7059b8a307de8f759d4f049c888` | 2026-12-24 | 2026-12-30 | run | the level scripts (`level`): map check, blockout preview, views, finished check and the Blender walk check. Ideas only: its English `lighting.md` and `materials.md`, for `scene-look` |
 | [nb3-pixel-craft](https://github.com/cayden970207/nb3-pixel-craft) | cayden970207 | MIT (code); CC0 (pictures) | `4735224b41d8a8e888bca3c7c32e063b5e872add` | 2026-12-29 | 2026-12-30 | run | the cutter and sheet tools (`character`), with its pose cards and mannequins |
 | [agent-sprite-forge](https://github.com/0x0funky/agent-sprite-forge) | 0x0funky | MIT | `d8a39eb98e0ce78d101f70b383ac660b5221348b` | 2026-12-27 | 2026-12-27 | idea | 2D game art made with agent skills from a fixed hero look |
 | [ply2d](https://github.com/danielwh2/ply2d) (formerly sprite-stacking) | Daniel White | MIT | `ff25a42226608bbe260a7e44b9a68554c56145b4` | 2026-12-26 | 2026-12-27 | idea | sprites made from a 3D model |

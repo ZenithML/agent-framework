@@ -117,9 +117,9 @@ of the repository's standards then plans and checks art with each feature. Its t
 
    - **Spec**: add a section `Art` that lists each asset the feature needs with its kind and route, or says "no new
      art". Read `## World` in `ART.md`. In a 3D world a humanoid is a character and any other living thing a creature.
-     In a 2D world nothing goes to model-3d or level: a moving humanoid or four-legged animal of 32 to 128 px is a `pixel character`; a standing one may be a still `sprite`, route draw-2d; every other figure (a bird, a slime) is a `sprite`, route draw-2d.
+     In a 2D world nothing goes to model-3d, level or scene-look: a moving humanoid or four-legged animal of 32 to 128 px is a `pixel character`; a standing one may be a still `sprite`, route draw-2d; every other figure (a bird, a slime) is a `sprite`, route draw-2d.
      In both worlds a figure under 32 px is a frame-by-frame `sprite`, route draw-2d.
-     In the mixed world a humanoid or four-legged animal of 32 to 128 px is a `pixel character`, a standing one too (movement: idle), and never a model; other creatures are models. A new level is two rows: a grey level (`LV_<Name>_Grey`, kind `grey level`) and the finished level (`LV_<Name>`, kind `level`). When `ART.md` is missing, or a kind has no
+     In the mixed world a humanoid or four-legged animal of 32 to 128 px is a `pixel character`, a standing one too (movement: idle), and never a model; other creatures are models. A new level is two rows: a grey level (`LV_<Name>_Grey`, kind `grey level`) and the finished level (`LV_<Name>`, kind `level`). Outside a 2D world its surfaces are rows of the kind `material set` and its light is a row of the kind `look` (`LK_<Name>_<Mood>`), both route scene-look. When `ART.md` is missing, or a kind has no
      `approved` row in the asset list, say that the user must first approve one example of it, made with
      `${CLAUDE_PLUGIN_ROOT}/skills/director/SKILL.md`.
    - **Plan**: add one task per asset of an approved kind. An asset of a kind with no approved example gets no task, only a row
@@ -139,8 +139,12 @@ of the repository's standards then plans and checks art with each feature. Its t
        `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py level check <world.json>` for a grey level; a finished level also `level check <world.json>`, `level finished <approved world.json> <world.json> <LV_Name.glb>`, and, for a VR version, `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py glb --scene <LV_Name.glb> --profile vr`.
      - Pixel character: `${CLAUDE_PLUGIN_ROOT}/skills/pixel-character/SKILL.md`;
        `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py check <sheet> --expect-size <WxH> --require-alpha`.
+     - Material set: `${CLAUDE_PLUGIN_ROOT}/skills/scene-look/SKILL.md`;
+       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py material check <folder> [--profile vr]`. The task of a finished level also follows this skill: `material put <LV_Name.blend> <sets.json> --out <LV_Name.glb>` and `look shot <approved look.json> <LV_Name.glb> <folder>`, also when the look was approved on the grey level.
+     - Look: `${CLAUDE_PLUGIN_ROOT}/skills/scene-look/SKILL.md`;
+       `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py look check <look.json>`. For a VR version, once the look is `approved` and the finished level is there, also `look bake <approved look.json> <LV_Name.glb> --out <LV_Name_VR.glb>` and `glb --scene <LV_Name_VR.glb> --profile vr`.
 
-     A grey level needs no approved example: it always gets a task. The finished level and its models get tasks only when the grey row is `approved`. Every other kind, pixel characters too, keeps the rule that a first example must be approved.
+     A grey level needs no approved example: it always gets a task. The finished level and its models get tasks only when the grey row is `approved`. A look gets a task only when the grey row is `approved`. Every other kind, pixel characters too, keeps the rule that a first example must be approved.
 
      An art task has no unit test: its check fails before the file exists and passes after. It leaves pictures of the
      asset, and its row says `checked`.
@@ -151,7 +155,7 @@ of the repository's standards then plans and checks art with each feature. Its t
 
 Fill in the paths, relative to the repository. Paths outside the repository (a plugin
 install) differ per machine and version, so do not write them. Write the skill's name
-(`director`, `draw-2d`, `model-3d`, `dcg`, `level`, `pixel-character`) and `game_art.py` instead, and add this line
+(`director`, `draw-2d`, `model-3d`, `dcg`, `level`, `pixel-character`, `scene-look`) and `game_art.py` instead, and add this line
 under `## Stage rules`: "In the folder of the game-art plugin, a skill is
 `skills/<name>/SKILL.md` and the script `skills/director/scripts/game_art.py`. The task
 gives their full path on this machine."

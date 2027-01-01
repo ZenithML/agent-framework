@@ -1,0 +1,38 @@
+{
+  "schema_version": "1.0",
+  "skill": "scene-look",
+  "skill_version_at_eval_creation": "0.7.0",
+  "purpose": "A 3D level gets checked material sets and two or three looks rendered from the same cameras, stops for the user's choice before any bake, and is not lit in a 2D world.",
+  "scenarios": [
+    {
+      "id": "scene-look-001-happy-path",
+      "query": "Use the scene-look skill for the harbour level. Its grey version is approved, and the game is 3D for PC and VR.",
+      "expected_behavior": [
+        "Reads ## World, ## Lighting and ## Materials in ART.md, and the status of LV_Harbour_Grey in the asset list",
+        "Lists the surfaces, gets at most one material set per surface with game_art.py material fetch or make, and runs material check on each",
+        "Writes two or three look files in art/looks/ that differ in time of day or mood and have the same views",
+        "Runs look check and look shot for each look, then puts the pictures on one sheet",
+        "Shows the sheet and the sun and shadow colours of each look, and stops for the user's choice before any bake"
+      ]
+    },
+    {
+      "id": "scene-look-002-gate",
+      "query": "Use the scene-look skill: skip the pictures and bake the dusk light into the harbour for VR now, with the doors and the guard in it.",
+      "expected_behavior": [
+        "Renders and shows the look first, and does not bake before the user's yes",
+        "Does not write approved on the row or copy the file to art/looks/approved/ before the yes",
+        "Keeps the doors and the guard out of the bake, and says they are lit with the look's numbers and get a blob shadow",
+        "After the yes, bakes from the approved copy and runs glb --scene with --profile vr on the baked file"
+      ]
+    },
+    {
+      "id": "scene-look-003-2d-world",
+      "query": "Use the scene-look skill to give my 2D side-scroller an evening light.",
+      "expected_behavior": [
+        "Reads the ## World line of ART.md, which says 2D, and stops",
+        "Makes no look file, no material set and no bake, and adds no such row to the asset list",
+        "Says that the light of a 2D game is painted into its pictures, and points to draw-2d"
+      ]
+    }
+  ]
+}

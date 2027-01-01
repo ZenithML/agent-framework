@@ -127,7 +127,7 @@ python3 "$S" edit background-tile --source art/concept/floor-x.png --out art/con
 uv run --no-project --with pillow python -c "from PIL import Image; Image.open('art/concept/floor-xy.png').resize((1024, 1024), Image.LANCZOS).save('assets/stone-floor.png')"
 ```
 
-Look at it tiled 2 x 2 before using it. Other local tools of `edit`: `recolor-palette` (list the
+Look at it tiled 2 x 2 before using it. On the surfaces of a 3D level, `/game-art:scene-look` makes a material set from it. Other local tools of `edit`: `recolor-palette` (list the
 colours of a sheet), `recolor`, `shadow`.
 
 ## Step 4: Check

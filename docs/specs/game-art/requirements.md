@@ -1,7 +1,7 @@
 # game-art: a game art package — Requirements
 
 **Status:** Approved
-**Last Updated:** 2026-12-30
+**Last Updated:** 2027-01-01
 
 ## Problem Statement
 
@@ -25,6 +25,8 @@ checking half. Good open-source tools for the missing parts exist and need no ex
 - A game says once whether its world is 2D, 3D or pixel characters in a 3D world. The director then plans only what fits.
 - A `level` skill takes a level from a plan to a walkable grey version in the browser, checked, before any detailed model is built.
 - A `pixel-character` skill makes pixel characters that walk, run and idle in 2, 4 or 8 directions.
+- A `scene-look` skill gives a level its materials, light and shadow: a lit picture to approve, exact numbers that any engine can match, and a
+  version with the light baked in for VR.
 - A maintainer has one short routine for judging a new reference and citing it.
 - A game repository can connect these skills to the pipeline that builds its features, through one standard that it owns.
   Neither side names the other, and deleting that file disconnects them.
@@ -39,7 +41,9 @@ checking half. Good open-source tools for the missing parts exist and need no ex
 - Changing the upstream level preview beyond its language: it is a working aid that is not shipped in a game, and its accessibility is
   upstream's.
 - Upstream's scene, prop and paper-doll skills, and its script that paints through a paid image service.
-- Engine import (Godot, Unity, Unreal). Assets are plain GLB; engine steps can come later.
+- Engine import (Godot, Unity, Unreal). Assets are plain GLB; engine steps can come later. For light the skill gives numbers and two colours to
+  match, not engine project files.
+- Moving water, particles, bloom and other effects that only an engine draws; weather and a day that passes.
 - Bundling image-to-3D models. The standard names one that a user with a 24 GB NVIDIA GPU can run, and says which licence excludes the EU.
 - Replacing `dcg`: it stays for small three.js models and sound made without Blender.
 - Moving `zenith-agent-platform` to the new name; it pins an older release and is not affected.
@@ -256,8 +260,55 @@ says `run` or `idea`: the script's pins are exactly the `run` rows, and an `idea
 has no commit (an article, a hosted tool): link, author, the page's date or "undated", the date it was read, what was taken. A row
 in either table with a field missing or a date that is not `YYYY-MM-DD` (or "undated" where allowed) fails the test suite.
 
+### Story 18: material sets
+**Given** a surface a level needs (stone floor, plaster, planks)
+**When** the agent gets a set from Poly Haven by its name, or makes one from a painted seamless tile
+**Then** one folder holds the colour, the surface direction (normal, OpenGL style) and one picture with occlusion, roughness and metal as glTF packs
+them, all the same square size, and a small file with the source, the author, the licence and the size in metres. A set made from a tile says
+that its surface detail is estimated from the colour. No account or key is used.
+
+**Given** a material set
+**When** the material check runs
+**Then** it exits non-zero and names the picture when one is missing, not square, not a power of two, of another size than the others, over the profile's texture edge, has a visible
+seam, or is not a normal map.
+
+**Given** an unknown name, a name that has no such three square pictures, no network, or a download that breaks off
+**When** the agent gets a set
+**Then** it exits non-zero with the reason, and an older folder stays as it was.
+
+### Story 19: a look to approve
+**Given** an approved grey level, or a finished one
+**When** the agent follows the `scene-look` skill
+**Then** it writes two or three looks that differ in time of day or mood as plain data (sun direction, colour, strength and softness, sky, fog, lamps, cameras), renders
+each from the same cameras, shows the pictures side by side, and stops for the user's choice. The chosen look gets a row in the asset list and is
+copied to an `approved` folder that is not edited; the bake uses that copy. A look fits `## Lighting` in `ART.md`, which also names the default look file for levels without one of their own.
+
+**Given** a look file with a missing or unknown field, a value out of range, or a colour that is not `#RRGGBB`
+**When** the look check, the picture or the bake runs
+**Then** it exits non-zero before anything is rendered and names the field.
+
+**Given** an approved look
+**When** the game is set up in any engine
+**Then** the look command prints what a plain near-white test floor must look like in sun and in shadow, as two colours, so that a person can match the engine's lights to the
+picture by comparing a test square. The skill says which parts an engine must draw itself: live shadows, fog, glow.
+
+### Story 20: baked light for VR
+**Given** a level GLB and its approved look
+**When** the agent runs the bake
+**Then** it writes a second GLB in which light and shadow of things that do not move are stored in the model. The colour pictures, the names of the objects it keeps, the colliders and
+glowing surfaces stay, and no lights are needed in the engine. With tone mapping and fog off, an engine that reads vertex colours and the unlit material extension shows the same picture. The command prints the triangles before and after; the VR scene check judges them.
+
+**Given** things that move (characters, doors)
+**When** the skill is followed
+**Then** they stay out of the bake, and the skill says to light them with the look's numbers and give them a simple blob shadow in VR.
+
+**Given** a 2D world
+**When** the director plans
+**Then** it plans no look, no material set and no bake.
+
 ## Constraints
 
+- `look check` needs only Python; `material` needs `uv`, and `fetch` the network; `look shot` and `look bake` need Blender, or `uv` for the `bpy` package.
 - Our script uses the Python standard library only. `doctor`, `glb` and `upstream` need no `uv` (`upstream` needs `git`), nor does `blend` with Blender
   installed; the image commands and `pixel-character` do. The `level` commands need Node.js 18 or newer and `git`, and the walk check
   of the finished level an installed Blender.

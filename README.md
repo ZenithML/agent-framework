@@ -6,7 +6,7 @@ for driving software work with an agent.
 | Plugin | For |
 |---|---|
 | **`sdd`** | The pipeline — **spec → plan → implement → QA → publish**, with embedded critic gates and a TDD implement loop |
-| **`game-art`** (formerly `render`) | Game art and perceptual work: an art director (art direction, asset list, a 2D, 3D or mixed world, 3D models in Blender, 2D and UI art, pixel characters that walk, levels that can be walked, PC and VR budgets), visual verification (capture, frames, tune, traps) and code-driven 3D & audio (DCG). The art skills need `uv`; characters need Blender 5.2+, levels Node.js 18+, painted images an Antigravity sign-in |
+| **`game-art`** (formerly `render`) | Game art and perceptual work: an art director (art direction, asset list, a 2D, 3D or mixed world, 3D models in Blender, 2D and UI art, pixel characters that walk, levels that can be walked, their materials, light and shadow, PC and VR budgets), visual verification (capture, frames, tune, traps) and code-driven 3D & audio (DCG). The art skills need `uv`; characters need Blender 5.2+, levels Node.js 18+, painted images an Antigravity sign-in |
 | **`ui-design`** | UI of any web app: one `DESIGN.md` that every screen follows, colour drift, an SVG icon set, and pictures of real pages at desktop and phone width, light and dark. Needs no other plugin |
 | **`ci-runner`** | CI on your own machine — a `ci-runner` command that installs a self-hosted GitHub Actions runner and switches a repo between it and GitHub-hosted runners |
 | **`learn`** | Learning with an AI tutor — an evidence-based learner model, placement, session planning, Socratic tutoring and objective grading; first subject pack: cyber resilience (SOC, SIEM, NDR) |

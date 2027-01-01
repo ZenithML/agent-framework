@@ -73,6 +73,7 @@ exists, never copied: <enemy = colors.danger>.
 
 ## Lighting
 Light: <key direction and colour, ambient>. Fog: <colour, distance>. Time of day: <...>.
+Look: <art/looks/approved/<Name>.json, the default light for levels, once one is approved>.
 
 ## Silhouettes
 Read from afar by shape. Hero: <...>. Enemy: <...>. Loot: <...>.
@@ -98,7 +99,7 @@ PC and VR: one master per asset, exported as `<Name>.glb` and a lighter `<Name>_
 
 ## Naming
 `CH_` character, `CR_` creature, `WP_` weapon, `PR_` prop, `AR_` architecture kit piece,
-`EN_` environment, `LV_` level (grey and finished); PascalCase after it. Meshes `<Name>_<Part>_LOD<n>`, colliders `COL_<part>`,
+`EN_` environment, `LV_` level (grey and finished), `LK_` look; PascalCase after it. Meshes `<Name>_<Part>_LOD<n>`, colliders `COL_<part>`,
 sockets `SOCKET_<role>`, clips `<Name>_<Clip>` with `_loop` when it loops. 2D files in
 lower-case with dashes.
 
@@ -106,16 +107,16 @@ lower-case with dashes.
 Sources `art/`, delivered files `<assets/>`, source records `<assets/>ASSETS.md`.
 ```
 
-In a `2D` world the `ART.md` skeleton changes in these lines, after the block: Scale in px: hero height, tile size, screen size. Camera: side, top or angle, and the visible area. Lighting: painted light direction. Materials: left out. Animation: frames per movement. In a `pixel characters in a 3D world` with no humanoid model, leave out the shared skeleton line.
+In a `2D` world the `ART.md` skeleton changes in these lines, after the block: Scale in px: hero height, tile size, screen size. Camera: side, top or angle, and the visible area. Lighting: painted light direction, no `Look:` line. Materials: left out. Animation: frames per movement. In a `pixel characters in a 3D world` with no humanoid model, leave out the shared skeleton line.
 
 `## World` is the first section of `ART.md`: one line, `3D`, `2D` or `pixel characters in a 3D world`.
 It decides the kinds of asset the list holds:
 
 | World | Planned | Left out |
 |---|---|---|
-| `3D` | models and their animation sets, levels, 2D art | pixel characters |
-| `2D` | pixel characters, sprites, backgrounds, 2D art | models, animation sets, levels, triangle budgets, the VR fields and VR versions |
-| `pixel characters in a 3D world` | pixel characters, levels, models (with animation sets) for everything that is not a pixel character, 2D art | models of humanoids and four-legged animals |
+| `3D` | models and their animation sets, levels, material sets and looks, 2D art | pixel characters |
+| `2D` | pixel characters, sprites, backgrounds, 2D art | models, animation sets, levels, material sets and looks, triangle budgets, the VR fields and VR versions |
+| `pixel characters in a 3D world` | pixel characters, levels, material sets and looks, models (with animation sets) for everything that is not a pixel character, 2D art | models of humanoids and four-legged animals |
 
 2D art is UI, icons, single textures (one repeating tile, no tile set) and concept images: `draw-2d`. A pixel character is a humanoid (orcs and skeletons too) or a four-legged animal in cells of 32 to 128 px: `pixel-character`. In a mixed world a standing humanoid is a pixel character with the idle movement. A figure under 32 px is a sprite drawn frame-by-frame in both worlds, route `draw-2d`, as are the backgrounds. Other creatures are models in a mixed world and draw-2d sprites in a 2D world (bird, slime, spider). A `2D` world with a VR version is not supported.
 
@@ -130,12 +131,14 @@ It decides the kinds of asset the list holds:
 | PR_Barrel | prop | model-3d | PC + VR | planned |
 | AR_Dungeon | environment kit | model-3d | PC + VR | planned |
 | CH_Knight_Moves | animation set | model-3d | PC + VR | planned |
+| cobble | material set | scene-look | PC + VR | planned |
+| LK_Harbour_Dusk | look | scene-look | PC + VR | blocked: needs a yes on LV_Harbour_Grey |
 | LV_Harbour | level | level | PC + VR | blocked: needs a yes on LV_Harbour_Grey |
 | stone-floor | texture | draw-2d | PC + VR | planned |
 | icon-potion | icon | draw-2d | PC + VR | planned |
 | frame-inventory | UI frame | draw-2d | PC + VR | planned |
 
-- **route** is `model-3d`, `draw-2d`, `dcg`, `level` or `pixel-character`. Use `dcg` only for a simple shape or a sound made in
+- **route** is `model-3d`, `draw-2d`, `dcg`, `level`, `pixel-character` or `scene-look`. Use `dcg` only for a simple shape or a sound made in
   code, or when Blender cannot be installed.
 - **platform** is `PC`, `VR` or `PC + VR`. In a game with a VR version every 3D row has a VR
   version (`PC + VR`) unless the user says it is not in VR.
@@ -144,14 +147,14 @@ It decides the kinds of asset the list holds:
   the same turn as the work. Never write `approved` yourself. A row that a missing tool blocks
   gets `blocked` with the reason in the row, for example `blocked: needs Blender 5.2`.
 
-The other two worlds change this list. In a 2D world (`## World` says `2D`) there is no model, animation set, level or VR row: the hero is a pixel character (`CH_Knight_Pixel`, route `pixel-character`, platform `PC`), sprites (birds, slimes, figures under 32 px) and backgrounds are `draw-2d` rows, route `draw-2d`, `## Scale` holds sizes in px, and `## Platforms and budgets`, the VR text and the skeleton are left out. In a `pixel characters in a 3D world`, the hero is a pixel character (`CH_Knight_Pixel`, route `pixel-character`, platform `PC + VR`), a standing or walking humanoid or four-legged animal of 32 to 128 px is a pixel character, and weapons, props, environment kits, other creatures (each with its animation set), the levels and 2D art stay as in the table above.
+The other two worlds change this list. In a 2D world (`## World` says `2D`) there is no model, animation set, level, material set, look or VR row: the hero is a pixel character (`CH_Knight_Pixel`, route `pixel-character`, platform `PC`), sprites (birds, slimes, figures under 32 px) and backgrounds are `draw-2d` rows, route `draw-2d`, `## Scale` holds sizes in px, and `## Platforms and budgets`, the VR text and the skeleton are left out. In a `pixel characters in a 3D world`, the hero is a pixel character (`CH_Knight_Pixel`, route `pixel-character`, platform `PC + VR`), a standing or walking humanoid or four-legged animal of 32 to 128 px is a pixel character, and weapons, props, environment kits, other creatures (each with its animation set), the levels, material sets, looks and 2D art stay as in the table above.
 
 Order the rows: hero first (it fixes scale, skeleton and style), then the first grey level when there is one,
-then one of each other kind, then the rest. Show the user both files and wait for a yes or changes.
+then one of each other kind, then the rest. A material set (`/game-art:scene-look`, one per surface of a level) and a look (its light and shadow) come after the grey level. Show the user both files and wait for a yes or changes.
 
 ## Step 4: One finished asset of each kind
 
-For each kind, in the order above, take the first row and follow its skill up to its stop (a level's grey version and its yes come from `/game-art:level`, and a finished level is not made in this step; a pixel character comes from `/game-art:pixel-character`):
+For each kind, in the order above, take the first row and follow its skill up to its stop (a level's grey version and its yes come from `/game-art:level`, and a finished level is not made in this step; a pixel character comes from `/game-art:pixel-character`; a material set and a look come from `/game-art:scene-look`, the look once the grey row is `approved`):
 concept, build, checks, renders, `ASSETS.md` row, status `checked`. A concept image comes from
 `/game-art:draw-2d`. Without `agy` there is no painted concept: a written brief in `art/<Name>/ref/brief.md` (silhouette,
 parts, sizes, materials, colours), or the user's own reference picture, replaces it, with the user's yes. When a missing tool blocks a row (without Blender, the hero character), mark it
@@ -162,7 +165,7 @@ scale, texel density, the rig, the export command). After changes, redo only wha
 
 ## Step 5: The rest
 
-Work through the remaining rows with the approved ones as the pattern. A finished level and its models wait until the grey row is `approved`. In `/game-art:model-3d`, do not
+Work through the remaining rows with the approved ones as the pattern. A finished level and its models wait until the grey row is `approved`; its material sets are put on the finished models with `/game-art:scene-look` and it is rendered in its approved look before it is `checked`, also on PC. In `/game-art:model-3d`, do not
 stop at each gate; keep the compare sheets. After each batch of one kind, show a contact sheet
 (`game_art.py sheet` on the renders) and the rows still open.
 
