@@ -50,7 +50,7 @@ python3 "$S" material put art/levels/Harbour/Harbour.blend art/materials/sets_Ha
 
 ## Step 4: Two or three looks, checked and rendered
 
-Write two or three files `art/looks/LK_<Level>_<Mood>.json` that differ in time of day or mood. Copy the same `views` into each, from the game's real camera. The axes are those of `world.json`: points `[x,z,y]` in metres. `azimuth` is where the sun stands (0 north, 90 east), `height` its degrees above the ground, `strength` of a lamp is in watts. `fog` and `lamps` may be left out, and other fields fail.
+Write two or three files `art/looks/LK_<Level>_<Mood>.json` that differ in time of day or mood. Copy the same `views` into each, from the game's real camera. The axes are those of `world.json`: points `[x,z,y]` in metres. `azimuth` is where the sun stands (0 north, 90 east), `height` its degrees above the ground, `strength` of a lamp is in watts, and `fov` is the vertical angle in degrees. Keep every lamp outside the meshes, next to the lantern and not in it: a closed mesh keeps the light in, and `shot` and `bake` print a warning that names both. `fog` and `lamps` may be left out, and other fields fail.
 
 ```json
 {"version":1,"name":"Harbour dusk","sun":{"azimuth":250,"height":18,"color":"#FFB873","strength":3.2,"softness":3},"sky":{"color":"#8FA6D9","strength":0.6},"fog":{"color":"#C9B7B0","start":15,"density":0.01},"lamps":[{"name":"Lantern","at":[2,-3,2.4],"color":"#FFC27A","strength":60,"radius":0.1}],"views":[{"name":"gate","eye":[-9,6,5],"look_at":[4,0,1],"fov":40}]}
@@ -60,14 +60,14 @@ Write two or three files `art/looks/LK_<Level>_<Mood>.json` that differ in time 
 S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
 python3 "$S" look check art/looks/LK_Harbour_Dusk.json
 python3 "$S" look shot art/looks/LK_Harbour_Dusk.json art/levels/Harbour/Harbour_surfaced.glb art/looks/shots
-python3 "$S" sheet art/looks/shots/LK_Harbour_*.png --out art/review/looks-harbour.png
+python3 "$S" sheet art/looks/shots/LK_Harbour_*.png --out art/review/looks-harbour.png --columns 2 --cell-size 760
 ```
 
 Run `check` and `shot` for every look, on `assets/LV_Harbour.glb` when the level is finished. `check` names a wrong field, and prints two colours per look: a test floor in sun and in shadow. Read the sheet: the way is readable, shadows are not black, and bright places keep their colour.
 
 ## Step 5: Stop for the yes
 
-Show the sheet and the two colours of each look, set the row `checked`, ask which look to take or what to change, then stop here and end the work. After the user's yes, `mkdir -p art/looks/approved`, copy the chosen file there with `cp`, and set its row `approved`, with the chosen mood in its name. Never edit `approved/` by hand: a change is a new look file, new pictures and a new yes. Ask whether it is also the default, and if so write the `Look:` line.
+Show the sheet and the two colours of each look, set the row `checked`, ask which look to take or what to change, then stop here and end the work. After the user's yes, `mkdir -p art/looks/approved`, copy the chosen file there with `cp`, and set its row `approved`, with the chosen mood in its name. Never edit `approved/` by hand: a change is a new look file, new pictures and a new yes. One exception: when a finished model blocks an approved view, a copy of the look with changed `views` only needs no new yes on the light; show the new pictures all the same. Ask whether it is also the default, and if so write the `Look:` line.
 
 ## Step 6: The finished level in its look, then the bake for VR
 
@@ -78,7 +78,11 @@ S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
 python3 "$S" look shot art/looks/approved/LK_Harbour_Dusk.json assets/LV_Harbour.glb art/looks/shots/finished
 ```
 
-For a game with a VR version, bake. Things that move (characters, doors) stay out of the bake: keep them out of `LV_Harbour.glb`, each in its own file. A skinned or animated mesh exits 1 with its name; a door without animation is not noticed, so look for it yourself. The engine puts no light on the baked file. Moving things are lit with the look's numbers and get a blob shadow: a soft dark oval on the ground under them. Glowing materials light what is near them; a material that was already unlit keeps its look and takes no light. Shadow edges are as sharp as `--detail` (0.25 to 4 metres): slanting ones are jagged, and a shadow can start that much late at the foot of a thing. A smaller number makes more triangles, so raise it when the scene check fails.
+For a game with a VR version, bake. It takes seconds for a small level and up to a few minutes for a large or closed one, and prints the expected wait when that is long: give the command a long timeout (10 minutes).
+
+When it says that light is cut, look at the picture of the baked file: a little, near a lamp or on a sunlit wall, is fine. When a large part has lost its shading, lower the strength it names in a new look, with new pictures and a new yes. Bake from the level, not from a file that is baked already: that one keeps its old light.
+
+Things that move (characters, doors) stay out of the bake: keep them out of `LV_Harbour.glb`, each in its own file. A skinned or animated mesh exits 1 with its name; a door without animation is not noticed, so look for it yourself. The engine puts no light on the baked file. Moving things are lit with the look's numbers and get a blob shadow: a soft dark oval on the ground under them. Glowing materials light what is near them; a material that was already unlit keeps its look and takes no light. Shadow edges are as sharp as `--detail` (0.25 to 4 metres): slanting ones are jagged, and a shadow can start that much late at the foot of a thing. A smaller number makes more triangles, so raise it when the scene check fails.
 
 ```bash
 S="${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py"
@@ -95,6 +99,6 @@ python3 "$S" glb --scene assets/LV_Harbour_VR.glb --profile vr
 
 ## Step 8: Record and stop
 
-Rows in the asset list: kind `material set` and kind `look` (`LK_Harbour_Dusk`), both route `scene-look`. In `ASSETS.md` add a row per set and baked file, with author and licence from `material.json`: `| cobble/ | <url> | Poly Haven, game_art.py material | cobblestone_floor_08, by <author> | CC0 |`. A game with a fetched set shows "Textures from Poly Haven" in its credits.
+Rows in the asset list `docs/art/assets.md`, here and where a step sets a row: kind `material set` and kind `look` (`LK_Harbour_Dusk`), both route `scene-look`. In `ASSETS.md` next to the assets add a row per set and baked file, with author and licence from `material.json`: `| cobble/ | <url> | Poly Haven, game_art.py material | cobblestone_floor_08, by <author> | CC0 |`. A game with a fetched set shows "Textures from Poly Haven" in its credits.
 
 Stop for the user's choice (step 5), and when a check still fails after two fixes: show the output and the choices. When a tool or the network is missing, mark the row `blocked` with the reason and go on.
