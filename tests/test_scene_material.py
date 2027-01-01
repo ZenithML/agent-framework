@@ -884,5 +884,87 @@ class NumbersTests(StandCase):
 
 
 
+# --- the limits chosen from real sets, the messages, and the current folder ------------------
+
+def drawn_orm(size=256):
+    """A small packed picture: occlusion varies, roughness varies, metal is 0 (blue 0), as glTF packs them."""
+    rng = np.random.default_rng(3)
+    red = rng.integers(180, 256, (size, size), dtype=np.uint8)
+    green = rng.integers(60, 200, (size, size), dtype=np.uint8)
+    return np.stack([red, green, np.zeros((size, size), dtype=np.uint8)], axis=2)
+
+
+class LimitTests(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name).resolve()
+
+    def test_a_textured_colour_picture_is_refused_as_a_normal_map(self):
+        for seed in (3, 5, 7):
+            with self.subTest(seed=seed):
+                problem = material.picture_problems("normal.png", tile_array(256, seed), "normal", "pc", None)
+                self.assertIn("not a normal map", problem or "")
+
+    def test_an_orm_picture_is_refused_as_a_normal_map(self):
+        problem = material.picture_problems("normal.png", drawn_orm(), "normal", "pc", None)
+        self.assertIn("not a normal map", problem or "")
+
+    def test_a_metal_heavy_packed_picture_is_refused_as_a_normal_map(self):
+        corrugated = flat(256, 256, (254, 179, 251))  # red and green far from the middle, blue high
+        problem = material.picture_problems("normal.png", corrugated, "normal", "pc", None)
+        self.assertIn("not a normal map", problem or "")
+
+    def test_a_bump_map_and_a_flat_normal_pass(self):
+        out = self.tmp / "bump"
+        material.make(save(disc_array(), self.tmp / "disc.png"), out, metres=1.0)
+        for rgb in (material.read_rgb(out / "normal.png"), flat(256, 256, (128, 128, 255))):
+            self.assertIsNone(material.picture_problems("normal.png", rgb, "normal", "pc", None))
+
+    def test_blue_below_200_is_not_a_normal_map(self):
+        problem = material.picture_problems("normal.png", flat(256, 256, (128, 128, 190)), "normal", "pc", None)
+        self.assertIn("not a normal map", problem or "")
+        self.assertIsNone(material.picture_problems("normal.png", flat(256, 256, (128, 128, 215)), "normal", "pc",
+                                                    None))
+
+    def test_the_seam_message_for_a_set_picture_does_not_point_at_the_tile_command(self):
+        problem = material.picture_problems("basecolor.png", gradient_array(256), "basecolor", "pc", None)
+        self.assertIn("seam", problem or "")
+        self.assertNotIn("background-tile", problem)
+        self.assertIn("fetch", problem)
+
+    def test_the_seam_message_for_the_tile_names_the_tile_command(self):
+        problem = material.tile_problem("ramp.png", gradient_array(256))
+        self.assertIn("background-tile", problem)
+
+
+class CurrentFolderTests(StandCase):
+    def setUp(self):
+        super().setUp()
+        self.work = self.tmp / "work"
+        self.work.mkdir()
+        previous = os.getcwd()
+        os.chdir(self.work)
+        self.addCleanup(os.chdir, previous)
+
+    def test_fetch_refuses_the_current_folder_or_a_parent_before_any_request(self):
+        self.publish()
+        for out in (".", "..", "../..", "/"):
+            with self.subTest(out=out), self.assertRaises(material.Failure) as context:
+                material.fetch("cobble", out, api=self.base, files=self.base)
+            self.assertIn("current folder", str(context.exception))
+        self.assertEqual(self.server.seen, [])
+        self.assertTrue(self.work.is_dir())
+
+    def test_make_refuses_the_current_folder_or_a_parent_and_keeps_the_tile(self):
+        tile = save(tile_array(256), self.work / "tile.png")
+        for out in (".", ".."):
+            with self.subTest(out=out), self.assertRaises(material.Failure):
+                material.make(tile, out, metres=1.0)
+        self.assertTrue(tile.is_file())
+        self.assertEqual(self.leftovers(), [])
+
+
+
 if __name__ == "__main__":
     unittest.main()
