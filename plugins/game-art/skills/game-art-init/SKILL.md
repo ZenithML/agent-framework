@@ -155,7 +155,7 @@ of the repository's standards then plans and checks art with each feature. Its t
 
 Fill in the paths, relative to the repository. Paths outside the repository (a plugin
 install) differ per machine and version, so do not write them. Write the skill's name
-(`director`, `draw-2d`, `model-3d`, `dcg`, `level`, `pixel-character`, `scene-look`) and `game_art.py` instead, and add this line
+(`director`, `draw-2d`, `art-review`, `model-3d`, `dcg`, `level`, `pixel-character`, `scene-look`) and `game_art.py` instead, and add this line
 under `## Stage rules`: "In the folder of the game-art plugin, a skill is
 `skills/<name>/SKILL.md` and the script `skills/director/scripts/game_art.py`. The task
 gives their full path on this machine."

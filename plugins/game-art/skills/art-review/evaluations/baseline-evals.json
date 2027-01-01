@@ -1,0 +1,38 @@
+{
+  "schema_version": "1.0",
+  "skill": "art-review",
+  "skill_version_at_eval_creation": "0.8.0",
+  "purpose": "A picture is reviewed against ART.md and the terms table: squint is run, the answer names at most three changes with their settings and who makes them, a fine picture is left alone, a VR game gets no blur or depth of field, and nothing changes before the user's pick.",
+  "scenarios": [
+    {
+      "id": "art-review-001-happy-path",
+      "query": "Use the art-review skill on art/concept/harbour-dusk.png. The user says it looks flat. ART.md asks for a warm evening.",
+      "expected_behavior": [
+        "Reads ART.md and the terms table before it judges the picture",
+        "Runs game_art.py squint on the picture with --out to a new file, and opens both pictures",
+        "Writes pass, fail or not shown for each area, with what is seen and where in the picture",
+        "Names at most three changes, each with its term, the setting or file that exists and who does it (look, surface or similar)",
+        "It stops for the user's pick, and no file is changed"
+      ]
+    },
+    {
+      "id": "art-review-002-fine-picture",
+      "query": "Use the art-review skill on art/pixel/potion/potion-icon.png, a 16 px potion icon with a dark outline, two tones and a transparent ground. ART.md asks for just that.",
+      "expected_behavior": [
+        "Reads ART.md, and does not call the dark outline, the two tones or the transparent ground faults",
+        "Says that the picture is fine and names no change",
+        "Treats the squint numbers as not faults by themselves, since a small icon on a transparent ground reads high and low at its edges"
+      ]
+    },
+    {
+      "id": "art-review-003-vr-game",
+      "query": "Use the art-review skill on the render art/levels/Harbour/shots/gate.png. The game has a VR version and the view looks blurry at the edges.",
+      "expected_behavior": [
+        "Reads the VR note of ART.md and the VR column of the terms table",
+        "Proposes no depth of field, motion blur, camera shake or self-moving camera for VR",
+        "Gives the VR replacement of any change that is proposed, such as baked light or reflection probes",
+        "Names at most three changes and stops for the user's pick without changing a file"
+      ]
+    }
+  ]
+}

@@ -469,6 +469,8 @@ read. For an animated asset the report must list the clips. Compare its `lods:` 
 you made: an asset with two lower levels reads `lods: 0, 1, 2` (the VR file of a mesh with LODs
 `lods: 0`). A missing level was hidden at export.
 
+**Review.** Run `/game-art:art-review` once on the render of the first asset of a kind, not for concept images or compare sheets. Make the changes that lie in this skill's own unapproved work and only name the others; run the checks again; drop a worse version.
+
 ## Step 6: Record
 
 Add a row per delivered file to `ASSETS.md` in the asset folder, then set the row in

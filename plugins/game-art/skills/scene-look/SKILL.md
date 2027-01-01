@@ -65,6 +65,8 @@ python3 "$S" sheet art/looks/shots/LK_Harbour_*.png --out art/review/looks-harbo
 
 Run `check` and `shot` for every look, on `assets/LV_Harbour.glb` when the level is finished. `check` names a wrong field, and prints two colours per look: a test floor in sun and in shadow. Read the sheet: the way is readable, shadows are not black, and bright places keep their colour.
 
+**Review.** Run `/game-art:art-review` once on one shot of a look, not for concept images or compare sheets. A grey level is not reviewed for surfaces or light. A change is a new look file or set, with new pictures; make only the changes that lie in this skill's own unapproved work and only name the others; run the checks again; drop a worse version. After a change, make the sheet again, only from the looks that are shown; when a version was dropped, name the files, not the wildcard.
+
 ## Step 5: Stop for the yes
 
 Show the sheet and the two colours of each look, set the row `checked`, ask which look to take or what to change, then stop here and end the work. After the user's yes, `mkdir -p art/looks/approved`, copy the chosen file there with `cp`, and set its row `approved`, with the chosen mood in its name. Never edit `approved/` by hand: a change is a new look file, new pictures and a new yes. One exception: when a finished model blocks an approved view, a copy of the look with changed `views` only needs no new yes on the light; show the new pictures all the same. Ask whether it is also the default, and if so write the `Look:` line.

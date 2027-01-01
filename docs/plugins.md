@@ -129,7 +129,7 @@ For domains where a failure is something you *see* rather than something that th
 ```
 plugins/game-art/
   .claude-plugin/plugin.json   — plugin manifest
-  skills/<name>/SKILL.md        — 11 slash commands (invoked as /game-art:<name>)
+  skills/<name>/SKILL.md        — 12 slash commands (invoked as /game-art:<name>)
   skills/director/scripts/      — game_art.py, the one command the art skills run
   standards/                    — agent-graphics, art, digital-content-generation, verification
 ```
@@ -147,6 +147,7 @@ code-driven rigged 3D models and procedural audio.
 | `/game-art:draw-2d` | Sprites, icons, textures, concept images and UI art as SVG, a pixel grid or a painted image, checked before use |
 | `/game-art:level` | A walkable 3D level: two or three layouts, map data whose routes are checked, a preview to walk in a browser, then the finished level with a walk check |
 | `/game-art:scene-look` | Materials, light and shadow for a 3D level: checked material sets, two or three looks rendered side by side to choose from, two colours to match in any engine, and light baked into the model for VR |
+| `/game-art:art-review` | Look at one picture and name what is missing: at most three changes, each with its term, the setting that exists and who makes it; the brightness is measured with `squint` when `uv` is there; nothing changes before the user's pick |
 | `/game-art:pixel-character` | A pixel character that walks, runs or idles in 32 to 128 px cells: one picture and one direction first, then a transparent sheet on an exact grid |
 | `/game-art:game-art-init` | Build the apparatus: determinism, capture, the named set, budgets. Run once, **before** any perceptual work. `--connect` connects the art skills to the repository's pipeline |
 | `/game-art:frames` | Re-shoot the set, read every image, report against the look contract |

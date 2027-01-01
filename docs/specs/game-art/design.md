@@ -225,6 +225,20 @@
    the finished level; `bake` for VR; `glb --scene`; `ASSETS.md` rows with author and licence. Asset list: kind `material set` (route `scene-look`) and kind `look` (`LK_<Level>_<Mood>`, route `scene-look`). A look may be tried on the grey level once that is `approved`.
    `level` step 8 points to it, the director gets both kinds in the `3D` and mixed worlds, the connection standard gets the two routes with their checks. In a mixed world pixel characters are not lit by the bake: the skill says to tint them with the sun and shadow colours. game-art 0.7.0.
 
+12. **The art review** (Story 21). Three parts:
+
+   `standards/art-terms.md`: eight tables, one per area, about 60 rows in all, with the columns `Sounds like | Term | Change | Who | VR`. `Sounds like` holds the words of a person who does not know the term. `Change` names a setting, command or step that exists in this plugin,
+   or for the engine the feature to switch on. `Who` is one of `model` (model-3d), `surface` and `look` (scene-look), `layout` (level), `picture` (draw-2d, pixel-character), `animation` (model-3d, pixel-character), `engine` (the game project, its camera too, within `## Camera` of `ART.md`). `VR` is `same`, `avoid`, or `instead: <what>`. A short list under the tables gives the pages the facts were checked against, with the date read.
+   Our own words; nothing is copied from the lists named in the Ideas and Upstream tables of `art.md`.
+
+   `game_art.py squint PICTURE --out FILE.png`: runs `skills/art-review/scripts/squint.py` through `uv` (Pillow, NumPy; the same pins as `material`). FILE shows three panels side by side, each of one size: a picture with both sides at most 320 px is enlarged by the largest whole factor that keeps both sides within 640, nearest neighbour; one over 640 is made smaller to fit. The panels: the picture, its lightness in greys, and three tones (dark, middle, light) of a copy shrunk to 64 px on the longer side (no larger than the picture) and enlarged again, which shows what the eye lands on. Here the two limits follow the picture, so that a night or a pale scene shows its own light and dark places: the middle of the 5th and 95th percentile, minus and plus a sixth of their distance (a distance under 30 counts as 30).
+   It prints, over the pixels with alpha of at least 128, at the picture's own size, in CIE L* (0 to 100): the share below 5 and above 97, the 5th and 95th percentile, and the share of each tone (below 35, to 65, above). It prints numbers and no verdict, because a white icon, a night scene or a fog is right to be at an edge; the skill reads them against `ART.md` (`DESIGN.md` for UI) and the kind of asset. Transparent pixels are
+   shown as a light and dark grey checker in every panel. A 16-bit picture is scaled to 8 bits, a photo is turned as its EXIF says, of an animation the first frame is used and named. A missing folder of FILE is made. Unreadable, missing or fully transparent PICTURE, or FILE equal to PICTURE: exit 1, nothing written. FILE is written beside itself and renamed.
+
+   `skills/art-review/SKILL.md`: find the picture (the path; else the one row `checked` in `docs/art/assets.md` that has a picture; with several or none, ask which; for a GLB without a picture, `look shot` or the renders of its skill); read `ART.md` and `art-terms.md`; run `squint`; open the picture and the squint picture; write one line for each area that fails with what is seen where, one line that names the areas that pass, and one for those not shown or not applicable; then at most three changes, ordered
+   by how much they help against the work they cost; stop for the user's pick. Without `uv`: by eye, and it says so. Frames of a running app against its contract are `frames`, one value to try out is `tune`; the description says so. Used by another skill before its stop: one round inside that skill's own unapproved work, never a further `paint` or `edit` beyond the image limit (such a change is left open), 3D from the same camera, the skill's own checks again, a failing version dropped, never a second round for the same asset, the better one kept and its `ASSETS.md` row brought up to date.
+   `model-3d`, `scene-look`, `draw-2d` and `pixel-character` get one line: `model-3d` step 5 after the renders, `scene-look` step 4 after the sheet, `draw-2d` step 5, `pixel-character` step 6; for the first asset of a kind and for a look, not for concept images or compare sheets. A batch in the director's step 5 is reviewed once, on its contact sheet, as a report only. A grey level is not reviewed for surfaces or light. `frames` keeps judging the frames of a running app against its contract. game-art 0.8.0.
+
 ### Data Model
 
 No new configuration and no stored state. Each painted image has upstream's report beside it; pixel art has
@@ -261,6 +275,8 @@ look at it in the running screen -> `ASSETS.md`
 | 19 | Light for any engine | a project per engine; baked pictures only; numbers, a picture and two colours to match | numbers, a picture and two colours | the user's choice of any engine; GLB cannot carry shadows or fog, and engine light units differ |
 | 20 | Baked light | light map pictures; one baked atlas per level; corner colours with unlit materials | corner colours | light maps are not in glTF; an atlas blurs repeating textures; corner colours are core glTF and cheap in VR |
 | 21 | Free material sets | none; ambientCG; Poly Haven | Poly Haven | CC0; its [API terms](https://github.com/Poly-Haven/Public-API/blob/master/ToS.md) (read 2027-01-01) allow any use, commercial too, with a program name and a visible credit; and its packed picture already has glTF's order |
+| 22 | Knowing the words | copy a glossary; fetch a pinned list; a short table of terms our tools act on, and a review | the table and the review | models know most words already (game-polish-skill's own tests, read 2027-01-01: what helps is judgement, not vocabulary); a list of 1,600 terms would have to be kept and read |
+| 23 | Who starts a change after a review | the review itself; the user; the skill that made the picture | the user, or the skill inside its own unapproved work | the user gives the approvals, and a review that edits cannot be trusted as a review |
 | 7 | Retry on a used-up quota | wait and retry; stop | stop and say so | the reset can be a day away and retries can use the quota |
 
 Cleared variables, matched case-insensitively: names ending in `_API_KEY`, `_API_KEY_ID`, `_API_KEY_SECRET`, `_API_TOKEN` or `_AUTH_TOKEN`, names starting with
@@ -291,6 +307,9 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 | Concurrency/State | `character cut` is stopped half way | FILE is not there, or is the older one unchanged | a bad picture is not cut |
 | Transport/Network | Poly Haven is not reachable, does not know the name, or a file's md5 is wrong | exit 1 with the reason; an older folder is unchanged | a material that cannot be fetched leaves the old one |
 | Boundary & Payloads | a look file with a wrong, missing or unknown field | exit 1 naming the field, nothing rendered | a wrong look is named |
+| Boundary & Payloads | a picture that is missing, broken or fully transparent | `squint` exits 1 with the reason, writes nothing | a picture that cannot be squinted at |
+| Boundary & Payloads | `uv` is missing | `squint` exits 1 with the install words; the review goes on by eye and says so | the review without uv |
+| Concurrency/State | a change made after a review breaks a check | the skill drops that version and shows the one before | a worse version is dropped |
 | Boundary & Payloads | a level with a skinned or animated mesh | `look bake` exits 1 naming it, no file | a moving thing is not baked |
 | Boundary & Payloads | `uv` or `agy` is missing | doctor says what to install; other commands exit 1 with the same words for uv | doctor reports each route |
 | Boundary & Payloads | a prompt with quotes, newlines or a leading dash | passed as one argument, never through a shell; a leading dash as `--prompt=<text>` | prompts pass unchanged |
@@ -318,6 +337,9 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 - material: a local server stands in for Poly Haven through an argument of the function (never an option): right files, wrong md5, unknown name, no `arm`, not square, a download address on another host, the user agent; `make` keeps the seam closed, packs occlusion, roughness, metal, refuses a bad tile, and a bright disc on dark has green over 128 on its upper edge and under 128 on its lower (OpenGL); each rule of `check`; an older folder survives
 - look: every rule of `check` and its edges, the two colours against hand-worked numbers; `shot` and `bake` check first and pass exit codes on; the parts of `look.py` that need no Blender (axes, fog formula, names left out), and with `bpy` when it is installed: a cube on a floor gives a darker corner in its shadow, names, textures and colliders kept, two instances of one mesh get different colours, a metal is not black, a glow stays, a skinned mesh refused
 - `scene-look` text: 2D stops, the stop for the yes, the approved copy, what the engine draws, the blob shadow, moving things stay out; the director and the connection standard have both kinds and no such row in a 2D world
+- `squint` (`tests/test_art_review.py`): the numbers of hand-made pictures (all grey, half black and half white, a transparent border), three panels of one size, a 16 px sprite enlarged by a whole factor, alpha 127 left out and 128 counted, a broken or fully transparent picture exits 1 and leaves FILE, FILE equal to PICTURE is refused, the `uv` command line and exit code through `game_art.py`
+- `art-terms.md`: eight tables, none empty, every column filled, `Who` and `VR` from their lists, no term twice, blur, depth of field, shake and self-moving cameras are `avoid`, every `game_art.py` verb and skill named exists, the sources have dates
+- `art-review` text: reads `ART.md` and the table, runs `squint`, at most three changes, none for a fine picture, stops for the pick; the four skills have the review line in the named step, with the image limit and the checks again; the director reviews a batch once, as a report
 - upstream: sparse fetch holds only the listed paths; its folder is the root; keys are not passed to node
 - every row of the Upstream and Ideas tables has all fields and valid dates; the `run` rows are the script's pins
 - the marketplace maps `render` to `game-art`, and no live doc or skill names `/render:`
@@ -385,7 +407,24 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 - **Scenario:** render install moves to game-art — Given a flat render install with an edited skill When re-installed Then it is under `game-art-*` with the edit
 - **Scenario:** old flag still works — Given `--with-render` When installing Then game-art skills are installed; and Given an old render install When `--status` runs Then it lists the renames
 
+- **Scenario:** a picture that cannot be squinted at — Given a fully transparent PNG When `squint` runs Then it exits 1 and writes nothing
+- **Scenario:** the review without uv — Given no `uv` When the art-review skill is read Then it goes on by eye and says that the brightness was not measured
+- **Scenario:** a worse version is dropped — Given the review lines of the four skills When read Then a changed version passes the checks again or is dropped, and no image is painted beyond the limit
+- **Scenario:** the style wins — Given the art-review skill When read Then `ART.md` is read before judging, and what it asks for is never a fault
+- **Scenario:** nothing changes before the pick — Given a review the user asked for When the skill is read Then it ends with the named changes and the user's choice, and edits nothing
+- **Scenario:** no blur in VR — Given the terms table When read Then depth of field, motion blur, camera shake and self-moving cameras are `avoid`
+- **Scenario:** a word outside the table — Given the art-review skill When read Then it may use other terms, and checks documentation for a setting it is not sure of
+- **Scenario:** the terms name real tools — Given the terms table When read Then every command and skill in it exists in the plugin
+
 ### QA Scenarios
+
+#### A flat picture is reviewed
+
+Make a small scene with `blend` (a ground, three box houses, a bridge, all one pale grey) and render it with a look of strong sky and weak sun. Give the skill that picture, an `ART.md` that asks for a warm evening with a clear way to the bridge, and the words "it looks flat". `squint` exits 0 and writes three panels. The answer has at most three changes, each with what is seen and where, the term, a setting that exists and who does it; no file is changed. Repeat with an `ART.md` that says flat colours without shading are wanted: shading is not reported.
+
+#### A good picture is left alone
+
+Give it a 16 px potion icon made with `pixel` (dark outline, two tones, transparent ground) and an `ART.md` that asks for just that. It names no needed change, and says that the picture is fine.
 
 #### Pixel art from a hand-written grid
 

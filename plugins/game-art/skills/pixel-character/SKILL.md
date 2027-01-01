@@ -120,6 +120,8 @@ mkdir -p art/Knight/review && uv run --no-project --python 3.13 --with pillow==1
 
 Engine values, from `$NB3/references/engine-import-guide.md`: filter `Nearest`; in Godot, Hframes is the columns (8, or 4 for side) and Vframes the rows; the pivot is `footY`: Centered on, with Offset Y at minus (footY minus half the cell). In a 3D world the sheet stands on a flat card that faces the camera.
 
+**Review.** Run `/game-art:art-review` once on one row at three times its size, for the first character of a kind, not for concept images or compare sheets. Make the changes that lie in this skill's own unapproved work and only name the others; no further painted image in this round; such a change is left open; run the checks again; drop a worse version.
+
 ## Step 7: Record
 
 Add a row per sheet to `ASSETS.md` next to the assets: the strips, the upstream commit (`nb3-pixel-craft`, in the Upstream table of `art.md`), the brief's prompt IDs, and `made here`. Set the row to `checked` when the check passes and you have looked. Only the user writes `approved`.
