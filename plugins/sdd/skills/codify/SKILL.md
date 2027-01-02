@@ -64,7 +64,7 @@ Report-only: the same. The slug names `.review/codify/<slug>/`, the only place a
 ## Step 2: Read what already checks, then count violations
 
 Read what the project already runs: `<TEST_CMD>`, `<LINT_CMD>`, the package scripts, the CI workflow and the git
-hooks. A check that exists but that nothing runs before a push is the finding: wire it into `<TEST_CMD>` or
+hooks. A check that exists but that nothing runs before a push is a finding: wire it into `<TEST_CMD>` or
 `<LINT_CMD>` and write no second one. A repository that runs no check at all before a merge is a finding of its own.
 
 
@@ -184,11 +184,11 @@ Do not open a change whose proof in Step 5 did not pass.
 Report-only: the scan and the findings file run as below; the run then stops, and nothing is codified.
 
 1. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/recall.py scan --cwd <repo root> ~/.claude/projects ~/.codex/sessions`, with `--since N` when given. The `--cwd` filter keeps this repository's sessions only, and absent folders are skipped.
-   When the command `agx recall` exists (agent-anywhere), run `agx recall --since <N>` instead: it reads every
-   account and agent on the machine, worktrees included, and keeps only what the person typed.
-2. The script groups by shared words, so one rule said two ways stays apart, and a correction without a cue word
-   ("why did you ...?") is missed. Read the person's messages too (with `agx recall`, the copies it names; else
-   `--min-count 1`) and merge what states the same rule.
+   When the command `agx recall` exists, run `agx recall --since N` instead: it reads every account and agent on
+   the machine, worktrees included, and keeps only what the person typed.
+2. The script groups by shared words, so a rule stated in two different ways stays apart, and a correction without
+   a cue word ("why did you ...?") is missed. Read the person's messages too (with `agx recall`, the copies it
+   names; else `--min-count 1`) and merge the groups that state the same rule.
 3. Judge each group. Drop any group that is not a rule (a question, a one-off task, a status note). Order the rest
    by what a repeat costs, highest first.
 4. Write `.review/codify/findings.md` with each kept group: its count, its rule as one sentence and
