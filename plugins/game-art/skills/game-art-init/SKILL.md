@@ -130,6 +130,7 @@ of the repository's standards then plans and checks art with each feature. Its t
        and the same with `--profile vr` for the VR file.
        `--kind` is `character` for characters and creatures, `prop` for the rest.
        For animations the task lists the clips that the report must name.
+       Their check is also `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py motion <file>`.
      - Images, sprites, backgrounds, icons and UI: `${CLAUDE_PLUGIN_ROOT}/skills/draw-2d/SKILL.md`;
        `python3 ${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py check <file>` for a PNG.
        An SVG has no check command: open it in a browser and look at it.

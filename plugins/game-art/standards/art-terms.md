@@ -102,10 +102,10 @@ and what to do in VR.
 | the hit comes out of nothing | Anticipation | A small pull back before the move, in the clip of the animation set (`model-3d` step 3) | animation | same |
 | the cape stops dead when he stops | Follow-through | Hair and cloth keep moving after the body stops; set in the clip (`model-3d` step 3) | animation | same |
 | it floats, as if it has no mass | Weight | A slower start and a dip on landing in the clip; `## Animation` of `ART.md` says snappy, weighty or realistic | animation | same |
-| the arm moves in a straight line, like a robot | Arcs | Look at several frames of the clip (`model-3d` step 3, animation), not one render: hands and feet move in curves; fix the clip | animation | same |
+| the arm moves in a straight line, like a robot | Arcs | Look at several poses of the clip (`render_views.py --clip`, `model-3d` step 5), not one render: hands and feet move in curves; fix the clip | animation | same |
 | the pose sticks for too long | Holds | A held pose is kept for a beat and then moves on; the frame count of the clip | animation | same |
-| the feet skate over the ground | Foot sliding | Look at several frames of the clip (`model-3d` step 3, animation), not one render: a planted foot must not move; fix the walk clip in Blender | animation | same |
-| it jumps when the walk starts again | Loop seam | The first and last frames match; `loop_check` in the animation set of `model-3d` step 3, and the `_loop` name in `## Naming` of `ART.md` | animation | same |
+| the feet skate over the ground | Foot sliding | `game_art.py motion` names the foot and the time, and the speed at which the game must move the figure (`model-3d` step 5, clips); fix the walk clip in Blender, or the speed in the game | animation | same |
+| it jumps when the walk starts again | Loop seam | The first and last frames match; `loop_check` in the animation set of `model-3d` step 3, `game_art.py motion` on the delivered file, and the `_loop` name in `## Naming` of `ART.md` | animation | same |
 
 ## 2D and pixel art
 

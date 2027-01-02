@@ -20,6 +20,7 @@
    | `doctor` | `uv --version`, `blender --version`, `claude auth status`, `agy models` | nothing |
    | `glb FILE... --profile pc\|vr --kind prop\|character [--json]` | our own reader | nothing |
    | `glb --scene FILE[:COUNT]... --profile vr [--json]` | our own reader | nothing |
+   | `motion FILE [--clip NAMES] [--loop NAMES] [--feet BONES] [--skip CHECK] [--json]` | our own reader, `motion.py` beside it | nothing |
    | `upstream NAME` | `git fetch` of one commit into the user cache, prints the skills folder | git |
    | `blend SCRIPT [-- args]` | `blender -b --factory-startup --python-exit-code 1 -P SCRIPT -- args`, or `uv run --no-project --python 3.13 --with bpy==5.3.1 SCRIPT -- args` | Blender or uv |
    | `pixel --grid FILE --out-dir DIR [args]` | `sprite-gen pixel-draw` | uv |
@@ -239,6 +240,24 @@
    by how much they help against the work they cost; stop for the user's pick. Without `uv`: by eye, and it says so. Frames of a running app against its contract are `frames`, one value to try out is `tune`; the description says so. Used by another skill before its stop: one round inside that skill's own unapproved work, never a further `paint` or `edit` beyond the image limit (such a change is left open), 3D from the same camera, the skill's own checks again, a failing version dropped, never a second round for the same asset, the better one kept and its `ASSETS.md` row brought up to date.
    `model-3d`, `scene-look`, `draw-2d` and `pixel-character` get one line: `model-3d` step 5 after the renders, `scene-look` step 4 after the sheet, `draw-2d` step 5, `pixel-character` step 6; for the first asset of a kind and for a look, not for concept images or compare sheets. A batch in the director's step 5 is reviewed once, on its contact sheet, as a report only. A grey level is not reviewed for surfaces or light. `frames` keeps judging the frames of a running app against its contract. game-art 0.8.0.
 
+13. **The clip check** (Story 22). `skills/director/scripts/motion.py`, standard library only, imported by `game_art.py motion`. It reads the skeleton and the clips (`LINEAR`, `STEP`, `CUBICSPLINE`;
+   whole-number tracks too), works out where each bone is 30 times a second, and compares lengths with the size of the skeleton, the longest edge of the box around its bones in the rest pose.
+
+   | Check | Fails when | In |
+   |---|---|---|
+   | `still` | no bone moves 0.2% of the size | every clip |
+   | `loop` | a bone in the last pose is more than 1% from the first, and more than two steps of its own motion; what the whole figure walked on is taken out | loops |
+   | `slide` | a standing foot drifts more than 3% from the ground under it | loops, else `look` |
+   | `sink` | a foot bone goes more than 3% below its height in the rest pose | loops, else `look` |
+
+   A foot stands while its bone is within 1.2% of its rest height for at least five samples; the first and last are left out, since it lands and leaves in them. The ground's speed is the median speed
+   of all standing feet, so a walk on the spot and one that travels are measured alike. Feet are toe or ball bones, and foot, ankle, paw or hoof bones of legs without them; IK and pole bones are not. 
+   Limits were set on 10 CC0 characters by Quaternius (2027-01-02): a clean human walk drifts 0.4%, walks that visibly skate 6 to 11%. Falls and lunges there drag a foot on purpose, which is why only loops fail.
+   Exit 2: no skeleton, no clip, an unknown clip or bone, a broken file, or tracks compressed with meshopt (measure before `gltfpack`).
+
+   `render_views.py --clip NAME [--frames 8] [--view side]` plays the importer's NLA track of that name. The camera fits all its poses, so nothing leaves the picture and sizes compare.
+   Not measured: hands on what they hold, weight, anticipation. `model-3d` step 5 has the agent look for these in the pictures.
+
 ### Data Model
 
 No new configuration and no stored state. Each painted image has upstream's report beside it; pixel art has
@@ -345,6 +364,8 @@ prefix of an allowed option of that command (`--prov` refuses, `--pro` is left t
 - the marketplace maps `render` to `game-art`, and no live doc or skill names `/render:`
 
 `tests/install-paths.sh`: render install moves to game-art (unedited, edited, half moved), the alias flag, `--status`.
+
+- motion (`tests/test_motion.py`): a made-up walk, clean and with one fault each; on the spot and travelling; limits follow the size; all interpolations; what exits 2; poses with the real `bpy`
 
 ### BDD Scenarios
 
