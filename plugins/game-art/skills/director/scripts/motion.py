@@ -172,7 +172,8 @@ class Skeleton:
             if missing:
                 raise LookupError(f"it has no bone named {', '.join(missing)}. Its bones: {', '.join(sorted(by_name))}")
             return [by_name[name] for name in names]
-        named = [joint for joint in self.joints if not NOT_A_FOOT.search(self.name(joint))]
+        joints = set(self.joints)  # in the order of the tree: a file may store a child before its parent
+        named = [bone for bone in self.order if bone in joints and not NOT_A_FOOT.search(self.name(bone))]
         found = []
         for toe in (joint for joint in named if TOE.search(self.name(joint))):
             if not self.above(toe) & set(found):  # of a chain of toe bones, the first

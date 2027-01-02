@@ -218,6 +218,13 @@ class MotionTests(unittest.TestCase):
         legs.doc["skins"][0]["joints"].append(4)
         self.assertEqual(self.report(legs.clip("Walk_loop", walk()))["feet"], ["Foot.R", "Toe.L"])
 
+    def test_a_toe_tip_stored_before_its_toe_is_no_second_foot(self):
+        legs = Legs()
+        legs.doc["nodes"][1]["children"] = [5]
+        legs.doc["nodes"] += [{"name": "Toe_End.L"}, {"name": "Toe.L", "children": [4]}]
+        legs.doc["skins"][0]["joints"] += [4, 5]
+        self.assertEqual(self.report(legs.clip("Walk_loop", walk()))["feet"], ["Foot.R", "Toe.L"])
+
     def test_only_the_named_clips(self):
         legs = Legs().clip("Walk_loop", walk()).clip("Bad_loop", walk(skate=0.1))
         self.assertEqual([clip["clip"] for clip in self.report(legs, "--clip", "Walk_loop")["clips"]], ["Walk_loop"])
