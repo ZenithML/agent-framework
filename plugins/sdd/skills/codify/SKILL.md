@@ -10,11 +10,12 @@ description: >
   over an area (that is /sdd:bug-hunt), for reviewing a local diff before it goes public (that is
   /sdd:review-diff), or for changing the lint harness or the skill and agent standards (that is
   /sdd:lint-harness).
-version: 1.1.0
+version: 1.2.0
 owner: zenithml
-updated: 2026-12-03
+updated: 2027-01-02
 source: docs/specs/proof-and-checks/design.md
 changelog: |
+  1.2.0 — From mattpocock/skills `retro` (MIT): read the existing checks first; mechanical rules get a check and judgement goes to the reviewer; what to change when no check fits. Recall uses `agx recall` where it exists and reads messages, not only word groups.
   1.1.0 — Add `--escapes [--since N]`: trace fixes merged since N days to the commits that caused them, show the report, then pick escapes to codify.
   1.0.0 — Initial release.
 ---
@@ -60,7 +61,12 @@ If the correction has no testable form, ask for a rewrite before going on. Give 
 
 Report-only: the same. The slug names `.review/codify/<slug>/`, the only place a proposal goes.
 
-## Step 2: Count current violations
+## Step 2: Read what already checks, then count violations
+
+Read what the project already runs: `<TEST_CMD>`, `<LINT_CMD>`, the package scripts, the CI workflow and the git
+hooks. A check that exists but that nothing runs before a push is a finding: wire it into `<TEST_CMD>` or
+`<LINT_CMD>` and write no second one. A repository that runs no check at all before a merge is a finding of its own.
+
 
 Search `<SOURCE_DIR>` for the pattern the rule forbids (Grep or `rg`). Record the count and the
 paths. Zero is a valid answer: the rule then only needs a check that stops the next violation.
@@ -68,6 +74,11 @@ paths. Zero is a valid answer: the rule then only needs a check that stops the n
 Report-only: the same search. It only reads.
 
 ## Step 3: Walk the layers, strongest first
+
+First sort the rule. A **mechanical** rule (a fixed pattern, a banned call, an import shape, where a file may live,
+a command that must pass) always gets a deterministic check, never prose. A **judgement** rule (needs reading for
+meaning) is for the reviewer, not the implementer: put its line in the standard or guide the code review reads, not
+in the instructions every implementing agent loads.
 
 Try each layer in this order and stop at the first one that can hold the rule:
 
@@ -81,6 +92,18 @@ Write one line for every stronger layer that you rejected, and say why it cannot
 needs (a linter or checker the project does not run today).
 
 Report-only: the same. The layer and the rejected lines go in the report.
+
+### When the correction is not a rule code can break
+
+Fix what let the agent go wrong, and say in the report which of these it is. Each is a `prose` change:
+
+| What happened | Change |
+|---|---|
+| It searched long for a file or document | Add a pointer where it looked first |
+| A command cost far more time or output than its answer | Name the cheaper command |
+| It lacked information it could have had | Say where the information is, or how to reach it |
+| The always-loaded instructions are long and the rule drowned | Move detail behind a pointer; keep the map short |
+| An instruction changes nothing an agent would do anyway | Delete it |
 
 ## Human gate
 
@@ -161,12 +184,18 @@ Do not open a change whose proof in Step 5 did not pass.
 Report-only: the scan and the findings file run as below; the run then stops, and nothing is codified.
 
 1. Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/recall.py scan --cwd <repo root> ~/.claude/projects ~/.codex/sessions`, with `--since N` when given. The `--cwd` filter keeps this repository's sessions only, and absent folders are skipped.
-2. Judge each group. Drop any group that is not a rule (a question, a one-off task, a status note).
-3. Write `.review/codify/findings.md` with each kept group: its count, its rule as one sentence and
+   When the command `agx recall` exists, run `agx recall --since N` instead: it reads every account and agent on
+   the machine, worktrees included, and keeps only what the person typed.
+2. The script groups by shared words, so a rule stated in two different ways stays apart, and a correction without
+   a cue word ("why did you ...?") is missed. Read the person's messages too (with `agx recall`, the copies it
+   names; else `--min-count 1`) and merge the groups that state the same rule.
+3. Judge each group. Drop any group that is not a rule (a question, a one-off task, a status note). Order the rest
+   by what a repeat costs, highest first.
+4. Write `.review/codify/findings.md` with each kept group: its count, its rule as one sentence and
    its session references. Transcript text never leaves `.review/`: in chat, show only the
    counts and the rule sentences.
-4. The run stops for the person to pick, unless `--autonomous`, which picks every group.
-5. Codify each picked group from Step 1, one at a time, each with its own report, Human gate and ship run.
+5. The run stops for the person to pick, unless `--autonomous`, which picks every group.
+6. Codify each picked group from Step 1, one at a time, each with its own report, Human gate and ship run.
 
 With `--recall --report-only`, only `.review/codify/findings.md` is written, and nothing is codified.
 
