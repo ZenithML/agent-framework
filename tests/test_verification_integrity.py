@@ -366,8 +366,8 @@ class CodifyEscapesTests(unittest.TestCase):
 
     def test_frontmatter_version_and_changelog_bumped(self):
         fm = frontmatter("codify")
-        self.assertEqual(fm["version"], "1.1.0")
-        self.assertEqual(fm["updated"], "2026-12-03")
+        self.assertEqual(fm["version"], "1.2.0")
+        self.assertEqual(fm["updated"], "2027-01-02")
         self.assertIn("1.1.0 — ", fm["changelog"])
 
 
