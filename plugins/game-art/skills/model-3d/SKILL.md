@@ -469,6 +469,17 @@ read. For an animated asset the report must list the clips. Compare its `lods:` 
 you made: an asset with two lower levels reads `lods: 0, 1, 2` (the VR file of a mesh with LODs
 `lods: 0`). A missing level was hidden at export.
 
+**Clips.** For an animated asset, measure the clips, then look at the poses of each one that moves the feet or hits:
+
+```bash
+. art/build/env.sh
+python3 "$S" motion assets/CH_Knight.glb
+python3 "$S" blend "$VIEWS" -- assets/CH_Knight.glb art/CH_Knight/review --clip CH_Knight_Walk_loop --frames 8
+```
+
+Exit 1 names the clip, the bone and the time: fix the clip, not the limit. `--skip slide` is for a slide that is meant; say so in the report. Give the game
+the printed speed of each walk, or its feet skate. The pictures answer what numbers cannot: pull-back before a hit, weight, hands on what they hold.
+
 **Review.** Run `/game-art:art-review` once on the render of the first asset of a kind, not for concept images or compare sheets. Make the changes that lie in this skill's own unapproved work and only name the others; run the checks again; drop a worse version.
 
 ## Step 6: Record

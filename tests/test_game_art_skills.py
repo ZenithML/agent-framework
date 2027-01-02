@@ -973,8 +973,8 @@ class ArtTermsTests(unittest.TestCase):
             "Follow camera": ["lags", "a little ahead"],
             "Tracking shot": ["show me the street as we walk past"],
             "Weight": ["a slower start", "dip on landing"],
-            "Arcs": ["several frames"],
-            "Foot sliding": ["several frames"],
+            "Arcs": ["several poses"],
+            "Foot sliding": ["game_art.py motion", "speed"],
             "Selective outline": ["darker tone", "## style", "harsh"],
             "Dithering": ["screen door", "rough material", "middle colour"],
             "Pillow shading": ["like a pillow", "palette keys"],
@@ -1289,12 +1289,12 @@ class ArtReviewDocsTests(unittest.TestCase):
         row, = [line for line in read(ROOT / "README.md").splitlines() if line.startswith("| **`game-art`**")]
         self.assertIn("a review of a picture that names what is missing", row)
 
-    def test_the_manifest_and_the_listing_are_0_8_0(self):
+    def test_the_manifest_and_the_listing_are_0_9_0(self):
         manifest = json.loads(read(ROOT / "plugins/game-art/.claude-plugin/plugin.json"))
         listing = json.loads(read(ROOT / ".claude-plugin/marketplace.json"))
         entry, = [item for item in listing["plugins"] if item["name"] == "game-art"]
-        self.assertEqual(manifest["version"], "0.8.0")
-        self.assertEqual(entry["version"], "0.8.0")
+        self.assertEqual(manifest["version"], "0.9.0")
+        self.assertEqual(entry["version"], "0.9.0")
 
 
 class ArtStandardTests(unittest.TestCase):

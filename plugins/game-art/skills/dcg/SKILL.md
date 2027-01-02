@@ -42,6 +42,14 @@ Target benchmarks:
 - Characters: < 30 KB compressed.
 - Props/Objects: < 100 KB compressed.
 
+Measure the clips of a rigged model on the raw file, since a compressed one cannot be read:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/director/scripts/game_art.py" motion character-raw.glb --loop Idle,Run
+```
+
+Exit 1 names a frozen clip, a loop that jumps, or a foot that slides or sinks. Name the foot bones with `--feet` when it finds none.
+
 ---
 
 ## Step 3: Runtime Integration with AnimationMixer

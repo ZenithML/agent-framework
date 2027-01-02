@@ -1,12 +1,15 @@
 """Render a GLB from front, side and three-quarter, to look at it without opening Blender.
 
     game_art.py blend render_views.py -- FILE.glb OUT_DIR [--size 768]
+    game_art.py blend render_views.py -- FILE.glb OUT_DIR --clip NAME [--frames 8] [--view side]
 
-It writes FILE-front.png, FILE-side.png and FILE-three_quarter.png into OUT_DIR.
+It writes FILE-front.png, FILE-side.png and FILE-three_quarter.png into OUT_DIR. With --clip it writes
+FILE-NAME-01.png and so on instead: that clip at even times from its first to its last pose, all from one
+camera, with the ground where the model stands in its rest pose.
 
 Runs inside Blender 5.x or with the bpy package. Cycles on the CPU, so it needs no screen or GPU. It
 shows the file as `game_art.py glb` counts it (only the lowest `_LOD<n>`, no colliders) and a rigged
-file in its rest pose.
+file in its rest pose, unless --clip names a clip.
 """
 import argparse
 import math
@@ -46,6 +49,9 @@ def parse_args(argv):
     parser.add_argument("file", help="the GLB to look at")
     parser.add_argument("out_dir", help="where FILE-front.png, FILE-side.png and FILE-three_quarter.png go")
     parser.add_argument("--size", type=positive, default=768, help="edge of each picture in pixels")
+    parser.add_argument("--clip", help="show this clip of the file instead of the rest pose")
+    parser.add_argument("--frames", type=positive, default=8, help="pictures of the clip, first and last pose included")
+    parser.add_argument("--view", choices=list(VIEWS), default="side", help="where the camera of a clip stands")
     return parser.parse_args(argv[argv.index("--") + 1:] if "--" in argv else argv[1:])
 
 
@@ -66,6 +72,16 @@ def left_out(parents):
         return False
 
     return {name for name in parents if hidden(name)}
+
+
+def moments(start, end, count):
+    """`count` even times from start to end, both included."""
+    return [start + (end - start) * number / max(count - 1, 1) for number in range(count)]
+
+
+def file_part(name):
+    """A clip's name as a part of a file name."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_.") or "clip"
 
 
 def camera_distance(points, half_width):
@@ -101,6 +117,36 @@ def load(path):
     if not shown:
         fail(f"{path} has no mesh to render.")
     return shown
+
+
+def play(clip):
+    """Pose every object as `clip` says, and return its first and last frame.
+
+    The importer puts each clip on a muted NLA track of its name, on every object that the clip moves."""
+    import bpy
+
+    names, spans = set(), []
+    for obj in bpy.context.scene.objects:
+        if obj.type == "ARMATURE":
+            obj.data.pose_position = "POSE"
+        if not obj.animation_data:
+            continue
+        obj.animation_data.action = None
+        for track in obj.animation_data.nla_tracks:
+            names.add(track.name)
+            track.is_solo = False
+            track.mute = track.name != clip
+            if not track.mute:
+                spans += [(strip.frame_start, strip.frame_end) for strip in track.strips]
+    if not spans:
+        fail(f"there is no clip {clip}. The clips: {', '.join(sorted(names)) or 'none'}")
+    return min(start for start, _ in spans), max(end for _, end in spans)
+
+
+def go_to(moment):
+    import bpy
+
+    bpy.context.scene.frame_set(math.floor(moment), subframe=moment - math.floor(moment))
 
 
 def world_points(objects):
@@ -188,18 +234,29 @@ def studio_scene(floor, extent, size):
     return camera, lights
 
 
-def render(path, out_dir, size):
+def render(path, out_dir, size, clip=None, frames=8, view="side"):
     import bpy
     from mathutils import Vector
 
-    points = world_points(load(path))
+    shown = load(path)
+    points = world_points(shown)
+    floor = min(point[2] for point in points)
+    times = [None]
+    if clip is not None:
+        times = moments(*play(clip), frames)
+        points = []
+        for moment in times:
+            go_to(moment)
+            points += world_points(shown)
     low = Vector([min(point[axis] for point in points) for axis in range(3)])
     high = Vector([max(point[axis] for point in points) for axis in range(3)])
     centre, extent = (low + high) / 2, max(max(high - low), 1e-4)
-    camera, lights = studio_scene(low.z - extent * 0.002, extent, size)
+    camera, lights = studio_scene(floor - extent * 0.002, extent, size)
     os.makedirs(out_dir, exist_ok=True)
+    # a contact sheet labels a picture with its file name only, so the name says which model
+    stem = os.path.splitext(os.path.basename(path))[0]
 
-    for name, (turn, height) in VIEWS.items():
+    for name, (turn, height) in VIEWS.items() if clip is None else [(view, VIEWS[view])]:
         back = direction(turn, height)
         aim = (-back).to_track_quat("-Z", "Y")
         right, up = aim @ Vector((1, 0, 0)), aim @ Vector((0, 1, 0))
@@ -212,12 +269,14 @@ def render(path, out_dir, size):
         for light, (light_turn, light_height, _, _) in LIGHTS.items():
             towards = direction(turn + light_turn, light_height)
             lights[light].rotation_euler = (-towards).to_track_quat("-Z", "Y").to_euler()
-        # a contact sheet labels a picture with its file name only, so the name says which model
-        stem = os.path.splitext(os.path.basename(path))[0]
-        picture = os.path.join(out_dir, f"{stem}-{name}.png")
-        bpy.context.scene.render.filepath = picture
-        bpy.ops.render.render(write_still=True)
-        print(picture, flush=True)
+        for number, moment in enumerate(times, 1):
+            if moment is not None:
+                go_to(moment)
+                name = f"{file_part(clip)}-{number:02d}"
+            picture = os.path.join(out_dir, f"{stem}-{name}.png")
+            bpy.context.scene.render.filepath = picture
+            bpy.ops.render.render(write_still=True)
+            print(picture, flush=True)
 
 
 def main(argv):
@@ -229,7 +288,7 @@ def main(argv):
         start = stream.read(4)
     if path.lower().endswith(".glb") and start != b"glTF":
         fail(f"{args.file} is not a GLB file.")
-    render(path, os.path.abspath(args.out_dir), args.size)
+    render(path, os.path.abspath(args.out_dir), args.size, args.clip, args.frames, args.view)
 
 
 if __name__ == "__main__":

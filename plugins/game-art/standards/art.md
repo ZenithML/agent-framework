@@ -69,7 +69,8 @@ One exception: a 128 px pixel character takes three images for its first directi
 ## Checks
 
 - 2D: `game_art.py check` (size, transparency, colours) and a contact sheet with `game_art.py sheet`.
-- 3D: `game_art.py glb`, and renders from three views that were looked at.
+- 3D: `game_art.py glb`, and renders from three views that were looked at. With clips also `game_art.py motion`, and
+  pictures of their poses (`render_views.py --clip`): a render of the rest pose says nothing about a movement.
 - UI art meets WCAG 2.1 AA: text stays real text (1.4.5), meaningful graphics have 3:1 contrast
   (1.4.11) and a text alternative, decorative ones are hidden from assistive technology (1.1.1).
 - Levels: `game_art.py level check` on the map data; `level preview` is walked in a browser; `level finished`

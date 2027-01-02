@@ -29,6 +29,7 @@ checking half. Good open-source tools for the missing parts exist and need no ex
   version with the light baked in for VR.
 - An `art-review` skill looks at a picture, says in the words of the trade what is missing and names at most three changes that help most, so that
   nobody has to know the words first.
+- The clips of an animated model are measured and their poses looked at before anyone is told that it is finished.
 - A maintainer has one short routine for judging a new reference and citing it.
 - A game repository can connect these skills to the pipeline that builds its features, through one standard that it owns.
   Neither side names the other, and deleting that file disconnects them.
@@ -340,6 +341,28 @@ the user sees it with what was left open.
 **Given** a term that the plugin's table does not hold
 **When** it is the right one
 **Then** the agent uses it all the same, and checks the documentation of the tool or engine before naming a setting it is not sure of.
+
+### Story 22: a movement is checked, not trusted
+**Given** a rigged GLB with clips
+**When** `game_art.py motion` runs on it
+**Then** it names for each clip that fails the check, the bone and the time, and exits 1: nothing moves; the last pose of a loop is not its first; in a loop, a foot slides while it
+stands or goes below the height where it stands. A clip named `*_loop`, or given with `--loop`, is a loop.
+
+**Given** a walk made on the spot
+**When** it is measured
+**Then** the ground passing evenly under the feet is not sliding, and the report gives the speed at which the game must move the figure.
+
+**Given** a clip that plays once (a fall, a lunge), a loop that ends one frame early, or a bone that jumps in one frame
+**When** it is measured
+**Then** it is a thing to look at, and no failure.
+
+**Given** feet that cannot be found by name, or that never come down to their standing height
+**When** the file is measured
+**Then** the report says that sliding was not measured. It is never silent about a check it did not make.
+
+**Given** a clip name
+**When** `render_views.py --clip` runs
+**Then** it writes pictures of that clip at even times, from one camera, with the ground where the model stands.
 
 ## Constraints
 

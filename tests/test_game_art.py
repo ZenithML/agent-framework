@@ -78,7 +78,7 @@ class MarketplaceTests(unittest.TestCase):
     def test_game_art_manifest_agrees_with_its_listing(self):
         manifest = json.loads((GAME_ART / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "game-art")
-        self.assertEqual(manifest["version"], "0.8.0")
+        self.assertEqual(manifest["version"], "0.9.0")
         self.assertEqual(self.entries["game-art"]["version"], manifest["version"])
 
     def test_sdd_is_0_36_0_everywhere(self):

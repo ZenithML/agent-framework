@@ -1422,6 +1422,7 @@ USAGE = """usage: game_art.py [--dry-run] COMMAND ...
 
   doctor    say which routes work on this machine
   glb       check GLB files against a PC or VR budget
+  motion    measure the clips of a rigged GLB: frozen, loop seam, sliding and sinking feet
   upstream  fetch a pinned Blender skill set and print its folder
   blend     run a bpy script with Blender, or with the bpy package
   pixel     pixel art from a grid you wrote, or drawn by Claude
@@ -1475,6 +1476,62 @@ def command_glb(tokens, dry_run):
     return glb_assets(args.files, args.profile, args.kind, args.json)
 
 
+def command_motion(tokens, dry_run):
+    import motion
+
+    parser = parser_for("motion", "Measure the clips of a rigged GLB: a frozen clip, a loop whose last pose is not its "
+                                  "first,\nand, in loops, feet that slide or go into the ground. The same of other clips, "
+                                  "and pops, are\nthings to look at. Prints the speed at which the game must move a walk.\n"
+                                  "Exits 0 when nothing fails, 1 when a clip does, 2 for a file that cannot be measured.")
+    names = {"type": lambda text: [name for name in text.split(",") if name], "default": [], "action": "extend"}
+    parser.add_argument("file", metavar="FILE", help="a GLB, before gltfpack compresses it")
+    parser.add_argument("--clip", metavar="NAME,...", help="only these clips", **names)
+    parser.add_argument("--loop", metavar="NAME,...", help="these clips loop too; *_loop always do", **names)
+    parser.add_argument("--feet", metavar="BONE,...", help="the bones that stand on the ground, when their names do "
+                                                           "not say foot, toe, ankle, paw or hoof", **names)
+    parser.add_argument("--skip", action="append", default=[], choices=motion.CHECKS,
+                        help="leave out a check that the movement breaks on purpose (a slide, a limp)")
+    parser.add_argument("--json", action="store_true", help="print the report as JSON")
+    args = parser.parse_args(tokens)
+    if dry_run:
+        print("# motion reads the file itself; it runs no command")
+        return 0
+    try:
+        document, binary = read_glb(args.file)
+        report = motion.inspect(document, binary, args.clip, args.feet, args.loop, args.skip)
+    except OSError as error:
+        say(f"cannot open {args.file}: {error.strerror}")
+        return 2
+    except LookupError as error:
+        if isinstance(error, (KeyError, IndexError)):
+            say(f"{args.file} is not a readable GLB: {error!r}. Export it again as glTF Binary (.glb).")
+        else:
+            say(f"{args.file}: {error}.")
+        return 2
+    except (ValueError, TypeError, AttributeError, RecursionError, struct.error) as error:
+        say(f"{args.file} cannot be measured: {error}.")
+        return 2
+    failed = any(clip["failures"] for clip in report["clips"])
+    if args.json:
+        print(json.dumps({"ok": not failed, "path": args.file, "skipped": args.skip, **report}, indent=2))
+        return int(failed)
+    print(f"{args.file}: skeleton {report['size_m']} m, feet: {', '.join(report['feet']) or 'none found'}")
+    if not report["feet"]:
+        print("  ! sliding and sinking feet were not measured: name the bones with --feet")
+    if args.skip:
+        print(f"  ! not checked: {', '.join(args.skip)}")
+    for clip in report["clips"]:
+        speed = clip.get("ground_speed", 0)
+        pace = f", move it at {speed} m/s" if clip["loops"] and speed >= 0.1 else ""
+        print(f"{'FAIL' if clip['failures'] else 'PASS'} {clip['clip']}: {clip['seconds']} s"
+              f"{', loops' if clip['loops'] else ''}{pace}")
+        for failure in clip["failures"]:
+            print(f"  - {failure['check']}: {failure['text']}")
+        for text in clip["look"]:
+            print(f"  ? look: {text}")
+    return int(failed)
+
+
 def command_upstream(tokens, dry_run):
     parser = parser_for("upstream", "Fetch one pinned commit of a skill set into the user cache (once) and print "
                                     "its skills folder.\nNeeds git.")
@@ -1496,6 +1553,7 @@ def command_blend(tokens, dry_run):
 COMMANDS = {
     "doctor": command_doctor,
     "glb": command_glb,
+    "motion": command_motion,
     "upstream": command_upstream,
     "blend": command_blend,
     "pixel": pixel,
